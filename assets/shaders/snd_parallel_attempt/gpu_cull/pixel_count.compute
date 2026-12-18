@@ -31,6 +31,9 @@ void main() {
     // Obtener el índice de la esfera desde la matriz
     uint index = pixelOwnershipBuffer[y * screenResolution.x + x];
 
+    // pixels without entity (cleared) do not count for anyone
+    if (index == 0xFFFFFFFFu) return;
+
     // Incrementar el contador correspondiente de forma segura
     atomicAdd(visibilityFrameBuffer[index].pixels, 1);
 }

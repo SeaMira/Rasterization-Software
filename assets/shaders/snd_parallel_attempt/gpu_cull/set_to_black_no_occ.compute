@@ -11,6 +11,7 @@ uniform ivec2 screenResolution;
 
 void main() {
     ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y) return;
     imageStore(depthData, coords, vec4(far));
     imageStore(outputImage, coords, vec4(1.0, 1.0, 0.0, 1.0)); 
 }
