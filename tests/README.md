@@ -1,0 +1,38 @@
+# Unit tests
+
+CPU-only tests (CTest + [doctest](https://github.com/doctest/doctest) 2.4.12,
+vendored in `third_party/`). They need no GPU, no window and no network, and run
+in a few seconds. Each test compiles the module under test directly, so SDL,
+OpenGL, chemfiles and CUDA are never linked.
+
+## Build and run
+
+From a VS developer prompt (`vcvars64.bat`) at the repository root:
+
+```bat
+cmake -S . -B out/build/tests -G "Visual Studio 17 2022"
+cmake --build out/build/tests --config Release --target test_morton test_preprocessor test_block_file_io test_camera test_frustum_cull test_occlusion_cull test_scene_config_loader test_ray_intersection
+ctest --test-dir out/build/tests -C Release --output-on-failure
+```
+
+Building everything (no `--target`) also builds the tests. Pass
+`-DBUILD_TESTING=OFF` to leave them out.
+
+The test binaries are in `out/build/tests/tests/bin/`; run one with
+`--list-test-cases` or `--test-case="..."`.
+
+## Skipped tests
+
+Tests marked `doctest::skip()` document known bugs in application code (see the
+comment above each one). Reproduce them with `--no-skip`.
+
+## Adding a test
+
+Create `test_<module>.cpp` and register it with `add_unit_test` in
+`CMakeLists.txt`, listing the application sources it needs.
+
+## Not covered without refactoring
+
+Modules that need a window, a GL/CUDA context or chemfiles: `vis/`, `ui/`,
+`appSDL*`, `core/rendering`, `core/shader`, `streaming_manager`,
+`molecule_loader`, and the scene generators in `benchmark_resources.cpp`.
