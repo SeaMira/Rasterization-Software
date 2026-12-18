@@ -34,5 +34,5 @@ Create `test_<module>.cpp` and register it with `add_unit_test` in
 ## Not covered without refactoring
 
 Modules that need a window, a GL/CUDA context or chemfiles: `vis/`, `ui/`,
-`appSDL*`, `core/rendering`, `core/shader`, `streaming_manager`,
+`appSDL*`, `streaming_manager`,
 `molecule_loader`, and the scene generators in `benchmark_resources.cpp`.

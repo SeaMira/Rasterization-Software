@@ -8,7 +8,7 @@
 #   2. FST_PARALLEL  - Primera versión con OpenGL compute shaders
 #   3. SND_PARALLEL  - Segunda versión con OpenGL compute shaders
 #   4. STANDARD      - Pipeline estándar de OpenGL
-#   5. CUDA          - Interop CUDA-OpenGL para kernels de rasterización
+#   5. CUDA_HYBRID_BINNING - Rasterización híbrida por tiles con CUDA
 #   6. CUDA_OUTOFCORE - Out-of-core octree streaming con CUDA
 #
 # Uso:
@@ -86,9 +86,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/CUDASettings.cmake)
 endif()
 
 add_subdirectory(src)
-
-# Funciones helper para crear targets
-include(${CMAKE_SOURCE_DIR}/cmake/BuildTargets.cmake)
 
 # Configuración de directorios de salida
 include(${CMAKE_SOURCE_DIR}/cmake/OutputDirectories.cmake)
