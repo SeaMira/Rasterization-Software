@@ -7,6 +7,14 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "molecule_loader/frame_mode.h"
+
+/** True for the scene types SceneSettings::sceneType may hold. */
+inline bool isKnownSceneType(const std::string& type)
+{
+    return type == "LOADED_SCENE" || type == "GRID_SCENE" || type == "PACKAGE_SCENE";
+}
+
 /**
  * @struct SceneSettings
  * @brief Structure containing all scene configuration parameters.

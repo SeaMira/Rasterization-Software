@@ -15,6 +15,7 @@ Kind parseKind(const std::string& sceneType)
     if (sceneType == "LOADED_SCENE") return Kind::Loaded;
     if (sceneType == "GRID_SCENE") return Kind::Grid;
     if (sceneType == "PACKAGE_SCENE") return Kind::Package;
+    // Keep in step with isKnownSceneType in utils/scene_config_loader.h.
     throw std::runtime_error("Unknown scene.type '" + sceneType +
                              "' (expected LOADED_SCENE, GRID_SCENE or PACKAGE_SCENE)");
 }

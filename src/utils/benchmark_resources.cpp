@@ -38,6 +38,12 @@ void setLegacySceneSettings(const SceneSettings& settings)
     g_legacySettings = settings;
 }
 
+void SceneConfigLoader::applyToGlobals(const SceneSettings& settings)
+{
+    setLegacySceneSettings(settings);
+    std::cout << "Global variables updated from configuration." << std::endl;
+}
+
 std::vector<glm::vec4> getScene(int sphere_count)
 {
     using namespace scene::detail;

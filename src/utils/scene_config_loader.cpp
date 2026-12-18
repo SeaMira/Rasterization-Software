@@ -1,10 +1,8 @@
 #include "utils/scene_config_loader.h"
-#include "utils/benchmark_resources.h"
-#include "molecule_loader/basic_loader.h"
-#include "../scene/scene_internal.h"
 #include <sstream>
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 // Helper function to trim whitespace
 static std::string trim(const std::string& str) 
@@ -15,15 +13,16 @@ static std::string trim(const std::string& str)
     return str.substr(first, (last - first + 1));
 }
 
-// Helper function to find a value in JSON by key
-static std::string findJsonValue(const std::string& json, const std::string& key) 
+// Helper function to find a value in JSON by key. std::nullopt means the key is absent
+// (or malformed); an empty string value ("") is a value like any other.
+static std::optional<std::string> findJsonValue(const std::string& json, const std::string& key) 
 {
     std::string searchKey = "\"" + key + "\"";
     size_t keyPos = json.find(searchKey);
-    if (keyPos == std::string::npos) return "";
+    if (keyPos == std::string::npos) return std::nullopt;
 
     size_t colonPos = json.find(':', keyPos);
-    if (colonPos == std::string::npos) return "";
+    if (colonPos == std::string::npos) return std::nullopt;
 
     size_t valueStart = colonPos + 1;
     
@@ -33,13 +32,13 @@ static std::string findJsonValue(const std::string& json, const std::string& key
         valueStart++;
     }
 
-    if (valueStart >= json.length()) return "";
+    if (valueStart >= json.length()) return std::nullopt;
 
     // Check if value is a string (starts with quote)
     if (json[valueStart] == '"') 
     {
         size_t valueEnd = json.find('"', valueStart + 1);
-        if (valueEnd == std::string::npos) return "";
+        if (valueEnd == std::string::npos) return std::nullopt;
         return json.substr(valueStart + 1, valueEnd - valueStart - 1);
     }
     
@@ -75,14 +74,14 @@ static std::string findJsonValue(const std::string& json, const std::string& key
 
 std::string SceneConfigLoader::parseString(const std::string& json, const std::string& key, const std::string& defaultValue) 
 {
-    std::string value = findJsonValue(json, key);
-    return value.empty() ? defaultValue : value;
+    return findJsonValue(json, key).value_or(defaultValue);
 }
 
 int SceneConfigLoader::parseInt(const std::string& json, const std::string& key, int defaultValue) 
 {
-    std::string value = findJsonValue(json, key);
-    if (value.empty()) return defaultValue;
+    std::optional<std::string> found = findJsonValue(json, key);
+    if (!found || found->empty()) return defaultValue;
+    const std::string& value = *found;
     try 
     {
         return std::stoi(value);
@@ -95,8 +94,9 @@ int SceneConfigLoader::parseInt(const std::string& json, const std::string& key,
 
 float SceneConfigLoader::parseFloat(const std::string& json, const std::string& key, float defaultValue) 
 {
-    std::string value = findJsonValue(json, key);
-    if (value.empty()) return defaultValue;
+    std::optional<std::string> found = findJsonValue(json, key);
+    if (!found || found->empty()) return defaultValue;
+    const std::string& value = *found;
     try 
     {
         return std::stof(value);
@@ -109,8 +109,9 @@ float SceneConfigLoader::parseFloat(const std::string& json, const std::string& 
 
 bool SceneConfigLoader::parseBool(const std::string& json, const std::string& key, bool defaultValue) 
 {
-    std::string value = findJsonValue(json, key);
-    if (value.empty()) return defaultValue;
+    std::optional<std::string> found = findJsonValue(json, key);
+    if (!found || found->empty()) return defaultValue;
+    std::string value = *found;
     
     std::transform(value.begin(), value.end(), value.begin(), ::tolower);
     return value == "true" || value == "1";
@@ -136,9 +137,10 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     std::cout << "Loading configuration from: " << configPath << std::endl;
 
     // Parse scene section
-    std::string sceneSection = findJsonValue(json, "scene");
-    if (!sceneSection.empty()) 
+    std::optional<std::string> sceneSectionOpt = findJsonValue(json, "scene");
+    if (sceneSectionOpt) 
     {
+        const std::string& sceneSection = *sceneSectionOpt;
         settings.sceneType = parseString(sceneSection, "type", settings.sceneType);
         settings.sceneFile = parseString(sceneSection, "file", settings.sceneFile);
         settings.sphereCount = parseInt(sceneSection, "sphere_count", settings.sphereCount);
@@ -149,7 +151,9 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     // Fail here, with the offending file named, rather than render a different scene.
     try
     {
-        scene::detail::parseKind(settings.sceneType);
+        if (!isKnownSceneType(settings.sceneType))
+            throw std::runtime_error("Unknown scene.type '" + settings.sceneType +
+                                     "' (expected LOADED_SCENE, GRID_SCENE or PACKAGE_SCENE)");
         parseFrameMode(settings.frameMode);
     }
     catch (const std::runtime_error& e)
@@ -159,18 +163,20 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     }
 
     // Parse grid section
-    std::string gridSection = findJsonValue(json, "grid");
-    if (!gridSection.empty()) 
+    std::optional<std::string> gridSectionOpt = findJsonValue(json, "grid");
+    if (gridSectionOpt) 
     {
+        const std::string& gridSection = *gridSectionOpt;
         settings.gridWidth = parseInt(gridSection, "width", settings.gridWidth);
         settings.gridHeight = parseInt(gridSection, "height", settings.gridHeight);
         settings.gridDepth = parseInt(gridSection, "depth", settings.gridDepth);
     }
 
     // Parse benchmark section
-    std::string benchmarkSection = findJsonValue(json, "benchmark");
-    if (!benchmarkSection.empty()) 
+    std::optional<std::string> benchmarkSectionOpt = findJsonValue(json, "benchmark");
+    if (benchmarkSectionOpt) 
     {
+        const std::string& benchmarkSection = *benchmarkSectionOpt;
         settings.interleaveWidth = parseInt(benchmarkSection, "interleave_width", settings.interleaveWidth);
         settings.interleaveHeight = parseInt(benchmarkSection, "interleave_height", settings.interleaveHeight);
         settings.interleaveAngle = parseInt(benchmarkSection, "interleave_angle", settings.interleaveAngle);
@@ -180,18 +186,20 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     }
 
     // Parse geometry section
-    std::string geometrySection = findJsonValue(json, "geometry");
-    if (!geometrySection.empty()) 
+    std::optional<std::string> geometrySectionOpt = findJsonValue(json, "geometry");
+    if (geometrySectionOpt) 
     {
+        const std::string& geometrySection = *geometrySectionOpt;
         settings.separation = parseFloat(geometrySection, "separation", settings.separation);
         settings.sphereRadius = parseFloat(geometrySection, "sphere_radius", settings.sphereRadius);
         settings.cylinderRadius = parseFloat(geometrySection, "cylinder_radius", settings.cylinderRadius);
     }
 
     // Parse render section
-    std::string renderSection = findJsonValue(json, "render");
-    if (!renderSection.empty()) 
+    std::optional<std::string> renderSectionOpt = findJsonValue(json, "render");
+    if (renderSectionOpt) 
     {
+        const std::string& renderSection = *renderSectionOpt;
         settings.screenWidth = parseInt(renderSection, "screen_width", settings.screenWidth);
         settings.screenHeight = parseInt(renderSection, "screen_height", settings.screenHeight);
         settings.withOcclusionCulling = parseBool(renderSection, "with_occlusion_culling", settings.withOcclusionCulling);
@@ -203,17 +211,19 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     }
 
     // Parse profiler section
-    std::string profilerSection = findJsonValue(json, "profiler");
-    if (!profilerSection.empty()) 
+    std::optional<std::string> profilerSectionOpt = findJsonValue(json, "profiler");
+    if (profilerSectionOpt) 
     {
+        const std::string& profilerSection = *profilerSectionOpt;
         settings.timerDuration = parseFloat(profilerSection, "timer_duration", settings.timerDuration);
         settings.benchmarkingEnabled = parseBool(profilerSection, "benchmarking_enabled", settings.benchmarkingEnabled);
     }
 
     // Parse out-of-core section
-    std::string oocSection = findJsonValue(json, "outofcore");
-    if (!oocSection.empty()) 
+    std::optional<std::string> oocSectionOpt = findJsonValue(json, "outofcore");
+    if (oocSectionOpt) 
     {
+        const std::string& oocSection = *oocSectionOpt;
         settings.oocAtomsPerBlock       = parseInt(oocSection, "atoms_per_block", settings.oocAtomsPerBlock);
         settings.oocMaxOctreeDepth      = parseInt(oocSection, "max_octree_depth", settings.oocMaxOctreeDepth);
         settings.oocBlocksPerLeaf       = parseInt(oocSection, "blocks_per_leaf", settings.oocBlocksPerLeaf);
@@ -238,12 +248,6 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
 SceneSettings SceneConfigLoader::loadDefault() 
 {
     return loadFromFile("assets/config/scene_config.json");
-}
-
-void SceneConfigLoader::applyToGlobals(const SceneSettings& settings) 
-{
-    setLegacySceneSettings(settings);
-    std::cout << "Global variables updated from configuration." << std::endl;
 }
 
 void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::string& configPath) 

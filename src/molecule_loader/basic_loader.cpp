@@ -1,22 +1,7 @@
-#include <charconv>
 #include <filesystem>
 #include <stdexcept>
 #include "molecule_loader/basic_loader.h"
 #include "utils/math_defines.h"
-
-int parseFrameMode(const std::string& mode)
-{
-    if (mode == "merge_all") return kMergeAllFrames;
-    if (mode == "first") return 0;
-
-    int index = -1;
-    const char* end = mode.data() + mode.size();
-    const auto [parsed, error] = std::from_chars(mode.data(), end, index);
-    if (error != std::errc{} || parsed != end || index < 0)
-        throw std::runtime_error("Invalid scene.frame_mode '" + mode +
-                                 "' (expected merge_all, first or a frame index)");
-    return index;
-}
 
 ChemFilesLoader::ChemFilesLoader(const std::filesystem::path & path, int frame)
 {
