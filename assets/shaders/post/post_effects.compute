@@ -1,0 +1,129 @@
+#version 460
+
+// Screen-space ambient occlusion and outlines over a rendered frame.
+// Images are used instead of samplers: the renderer's textures need not be sampler complete.
+layout(local_size_x = 16, local_size_y = 16) in;  // Keep in step with GROUP in post_effects.cpp.
+
+layout(rgba8, binding = 0) uniform readonly image2D uColor;
+layout(r32f, binding = 1) uniform readonly image2D uViewDepth;
+layout(r32ui, binding = 2) uniform readonly uimage2D uEntityId;
+layout(rgba8, binding = 3) uniform writeonly image2D uOut;
+
+uniform int uAmbientOcclusion;
+uniform int uOutlines;
+uniform float uAoRadius;
+uniform float uEdgeDepth;
+uniform uint uSelected;
+uniform uint uNoEntity;
+uniform float uFar;
+uniform vec2 uTanHalfFov;  // (tan(fovY/2) * aspect, tan(fovY/2))
+
+const int AO_SAMPLES = 8;
+// Directions in the +Z hemisphere, all shorter than 1 so the samples spread over its depth.
+const vec3 KERNEL[AO_SAMPLES] = vec3[AO_SAMPLES](
+    vec3( 0.355,  0.327, 0.120), vec3(-0.529,  0.178, 0.250),
+    vec3( 0.103, -0.609, 0.350), vec3(-0.213, -0.318, 0.520),
+    vec3( 0.591,  0.012, 0.620), vec3(-0.100,  0.642, 0.700),
+    vec3( 0.280, -0.150, 0.880), vec3(-0.410, -0.380, 0.800));
+
+ivec2 gSize;
+
+bool isEmpty(float d) { return d <= 0.0 || d >= uFar * 0.999; }
+
+float depthAt(ivec2 p)
+{
+    return imageLoad(uViewDepth, clamp(p, ivec2(0), gSize - 1)).r;
+}
+
+// View space: x right, y up, z forward (the stored depth is the distance to the camera plane).
+vec3 viewPosition(ivec2 p, float d)
+{
+    vec2 ndc = (vec2(p) + 0.5) / vec2(gSize) * 2.0 - 1.0;
+    return vec3(ndc * uTanHalfFov * d, d);
+}
+
+float occlusion(ivec2 p, float d)
+{
+    vec3 P = viewPosition(p, d);
+
+    // Normal from the smaller depth step on each axis, so it does not smear over silhouettes.
+    float dl = depthAt(p - ivec2(1, 0)), dr = depthAt(p + ivec2(1, 0));
+    float db = depthAt(p - ivec2(0, 1)), dt = depthAt(p + ivec2(0, 1));
+    vec3 dx = abs(dr - d) < abs(d - dl) ? viewPosition(p + ivec2(1, 0), dr) - P : P - viewPosition(p - ivec2(1, 0), dl);
+    vec3 dy = abs(dt - d) < abs(d - db) ? viewPosition(p + ivec2(0, 1), dt) - P : P - viewPosition(p - ivec2(0, 1), db);
+    vec3 N = cross(dx, dy);
+    if (dot(N, N) < 1e-12) return 0.0;
+    N = normalize(N);
+    if (N.z > 0.0) N = -N;  // Face the camera.
+
+    // Per-pixel rotation of the kernel hides the banding of so few samples.
+    float angle = 6.2831853 * fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+    vec3 rv = vec3(cos(angle), sin(angle), 0.0);
+    vec3 T = rv - N * dot(rv, N);
+    T = dot(T, T) < 1e-6 ? vec3(1.0, 0.0, 0.0) : normalize(T);
+    vec3 B = cross(N, T);
+
+    float occluded = 0.0;
+    for (int i = 0; i < AO_SAMPLES; i++)
+    {
+        vec3 S = P + (T * KERNEL[i].x + B * KERNEL[i].y + N * KERNEL[i].z) * uAoRadius;
+        if (S.z < 0.01) continue;
+        vec2 ndc = S.xy / (S.z * uTanHalfFov);
+        ivec2 q = ivec2((ndc * 0.5 + 0.5) * vec2(gSize));
+        if (q.x < 0 || q.y < 0 || q.x >= gSize.x || q.y >= gSize.y) continue;
+        float sceneDepth = depthAt(q);
+        if (isEmpty(sceneDepth)) continue;
+        // Count only surfaces in front of the sample that are close enough to matter.
+        float range = smoothstep(0.0, 1.0, uAoRadius / max(abs(d - sceneDepth), 1e-4));
+        occluded += (sceneDepth < S.z - 0.02 * uAoRadius) ? range : 0.0;
+    }
+    return occluded / float(AO_SAMPLES);
+}
+
+void main()
+{
+    gSize = imageSize(uColor);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= gSize.x || p.y >= gSize.y) return;
+
+    vec4 color = imageLoad(uColor, p);
+    float d = depthAt(p);
+    uint id = imageLoad(uEntityId, p).r;
+
+    if (!isEmpty(d))
+    {
+        if (uAmbientOcclusion != 0)
+            color.rgb *= pow(1.0 - occlusion(p, d), 1.5);
+
+        if (uOutlines != 0)
+        {
+            if (uSelected != uNoEntity && id == uSelected)
+                color.rgb = mix(color.rgb, vec3(1.0, 0.75, 0.1), 0.3);
+
+            // The nearer side of every discontinuity gets the line, so it is one pixel wide.
+            const ivec2 OFFSETS[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+            // A step smaller than a pixel's footprint is surface slope, not a border.
+            float thr = uEdgeDepth + d * uTanHalfFov.y * 2.0 / float(gSize.y);
+            bool edge = false;
+            bool selectedEdge = false;
+            for (int i = 0; i < 4; i++)
+            {
+                ivec2 q = p + OFFSETS[i];
+                if (q.x < 0 || q.y < 0 || q.x >= gSize.x || q.y >= gSize.y) continue;
+                float dn = depthAt(q);
+                if (isEmpty(dn)) dn = uFar;
+                uint idn = imageLoad(uEntityId, q).r;
+                float jump = dn - d;
+                // Different entities need only a small step: this keeps the sphere/bond joints clean.
+                bool hit = jump > thr || (idn != id && jump > 0.25 * thr);
+                if (hit)
+                {
+                    edge = true;
+                    if (uSelected != uNoEntity && (id == uSelected || idn == uSelected)) selectedEdge = true;
+                }
+            }
+            if (edge) color.rgb = selectedEdge ? vec3(1.0, 0.75, 0.1) : color.rgb * 0.1;
+        }
+    }
+    imageStore(uOut, p, color);
+}
