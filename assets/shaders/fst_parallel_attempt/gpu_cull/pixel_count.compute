@@ -32,6 +32,9 @@ void main() {
     // Obtener el índice de la esfera desde la matriz
     uint index = pixelOwnershipBuffer[y * screenResolution.x + x];
 
-    // Incrementar el contador correspondiente de forma segura
-    visibilityFrameBuffer[index].pixels += 1;
+    // pixels without entity (cleared) do not count for anyone
+    if (index == 0xFFFFFFFFu) return;
+
+    // many threads can own pixels of the same entity: the counter must be atomic
+    atomicAdd(visibilityFrameBuffer[index].pixels, 1u);
 }
