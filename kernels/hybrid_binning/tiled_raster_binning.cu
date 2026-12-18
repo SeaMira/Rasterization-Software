@@ -36,6 +36,7 @@ __global__ void expandWorkGroupsKernel(
     if (runIdx >= *d_numRuns) return;
 
     const unsigned int tileId   = d_runTileId[runIdx];
+    if (tileId >= (unsigned int)hybridCst.totalTiles) return;  // padding of the graph version
     const unsigned int count    = d_runCount[runIdx];
     const unsigned int runStart = d_runStart[runIdx];
     const unsigned int numWG    = (count + SHARED_BATCH_SIZE - 1) / SHARED_BATCH_SIZE;

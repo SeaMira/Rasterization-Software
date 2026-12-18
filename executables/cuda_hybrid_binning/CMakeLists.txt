@@ -18,6 +18,8 @@ set(CUDA_HYBRID_BINNING_KERNELS
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/tiled_raster_binning.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/resolve.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/binning_pipeline.cu"
+    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/binning_graph.cu"
+    "${CMAKE_SOURCE_DIR}/kernels/common/graph_buckets.cu"
 )
 
 add_executable(cuda_hybrid_binning_pipeline

@@ -1,6 +1,7 @@
 #include "hybrid_binning_renderer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -98,9 +99,10 @@ int HybridBinningRenderer::selectDevice()
     return glDevice;
 }
 
-HybridBinningRenderer::HybridBinningRenderer(const SceneSettings&, bool forceNoSpheres)
-    : m_forceNoSpheres(forceNoSpheres), m_device(selectDevice())
+HybridBinningRenderer::HybridBinningRenderer(const SceneSettings&, bool forceNoSpheres, bool useGraph)
+    : m_forceNoSpheres(forceNoSpheres), m_device(selectDevice()), m_useGraph(useGraph)
 {
+    for (GraphFrame& frame : m_graphFrames) frame.counters.allocate(2);
     std::cout << "=============================================\n"
               << "  Hybrid CUDA Binning Pipeline\n"
               << "  (Sort-based tile binning, no linked lists)\n"
@@ -113,12 +115,52 @@ HybridBinningRenderer::~HybridBinningRenderer()
     // Nothing may still run on memory or surfaces that are about to be released.
     cudaStreamSynchronize(m_stream.get());
     destroySurfaces();
+    for (GraphFrame& frame : m_graphFrames)
+        for (cudaSurfaceObject_t surface : frame.surfaces)
+            if (surface) cudaDestroySurfaceObject(surface);
+    if (m_graph) cudaGraphExecDestroy(m_graph);
 }
 
 void HybridBinningRenderer::waitForGpu()
 {
     CUDA_CHECK(cudaStreamSynchronize(m_stream.get()));
     destroySurfaces();
+    retireGraphFrames(true);
+    // Whoever waits is about to replace buffers, and the graph holds pointers to them.
+    if (m_graph) cudaGraphExecDestroy(m_graph);
+    m_graph = nullptr;
+}
+
+void HybridBinningRenderer::retireGraphFrames(bool all)
+{
+    while (m_graphCount > 0) {
+        GraphFrame& frame = m_graphFrames[m_graphFirst];
+        if (all || m_graphCount == kGraphFrames) CUDA_CHECK(cudaEventSynchronize(frame.done.get()));
+        else if (cudaEventQuery(frame.done.get()) != cudaSuccess) {
+            cudaGetLastError();
+            return;
+        }
+        for (cudaSurfaceObject_t& surface : frame.surfaces) {
+            if (surface) cudaDestroySurfaceObject(surface);
+            surface = 0;
+        }
+        const BinningCounters* counters = frame.counters.get();
+        setStats(counters[0], counters[1]);
+        for (int i = 0; i < 2; ++i)
+            if (frame.types[i]) *frame.types[i]->h_counters = counters[i];
+        m_graphFirst = (m_graphFirst + 1) % kGraphFrames;
+        --m_graphCount;
+    }
+}
+
+void HybridBinningRenderer::setStats(const BinningCounters& spheres, const BinningCounters& cylinders)
+{
+    m_stats.visibleSpheres = static_cast<int>(spheres.frustumPassed);
+    m_stats.drawnSpheres = static_cast<int>(spheres.smallEntities + spheres.tiledEntities);
+    m_stats.visibleCylinders = static_cast<int>(cylinders.frustumPassed);
+    m_stats.drawnCylinders = static_cast<int>(cylinders.smallEntities + cylinders.tiledEntities);
+    m_pairs[0] = spheres.pairs;
+    m_pairs[1] = cylinders.pairs;
 }
 
 void HybridBinningRenderer::destroySurfaces()
@@ -220,6 +262,76 @@ void HybridBinningRenderer::rebuildBinning()
               << " cylinders, " << pairCapacity << " initial pairs per type" << std::endl;
 }
 
+bool HybridBinningRenderer::renderWithGraph(BinningResources* const active[2])
+{
+    retireGraphFrames(false);
+    // The counters are those of a finished frame: grow now what it lacked.
+    for (int i = 0; i < 2; ++i) {
+        if (!active[i] || active[i]->capacityExhausted ||
+            active[i]->h_counters->pairs <= active[i]->pairCapacity) continue;
+        waitForGpu();
+        growPairBufferIfNeeded(active[i]);
+    }
+
+    BinningGraphKey key = m_graphKey;  // caps was set by render()
+    key.spheres = m_spheres.get();
+    key.cylinders = m_cylinders.get();
+    key.visibility = m_visibility.get();
+    key.width = m_width;
+    key.height = m_height;
+    for (int i = 0; i < 2; ++i) {
+        key.types[i] = active[i];
+        key.capacities[i] = active[i] ? active[i]->pairCapacity : 0;
+    }
+    if (!m_graph || !(key == m_graphKey)) {
+        waitForGpu();
+        const auto start = std::chrono::steady_clock::now();
+        m_graph = buildBinningGraph(key);
+        m_graphBuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (!m_graph) return false;
+        m_graphKey = key;
+        std::cout << "[binning] CUDA graph built in " << m_graphBuildMs << " ms" << std::endl;
+    }
+    CUDA_CHECK(cudaGraphLaunch(m_graph, m_stream.get()));
+    return true;
+}
+
+void HybridBinningRenderer::renderWithStream(BinningResources* const types[2], int activeCount, bool caps)
+{
+    const cudaStream_t stream = m_stream.get();
+    const glm::vec4* d_spheres = m_spheres.get();
+    const Cylinder* d_cylinders = m_cylinders.get();
+    BinningResources* active[2] = {nullptr, nullptr};
+    for (int i = 0, n = 0; i < 2; ++i)
+        if (types[i]) active[n++] = types[i];
+
+    {
+        NvtxRange range("Clear");
+        launchVisibilityClear(m_visibility.get(), m_width, m_height, stream);
+    }
+    {
+        NvtxRange range("Classify");
+        for (int i = 0; i < activeCount; ++i) classifyPrimitives(active[i], d_spheres, d_cylinders, stream);
+        // The only sync point: the sorts take their item count on the host, and a stale
+        // count would drop primitives.
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        // A full pair buffer is grown and the type classified again, so nothing is dropped.
+        for (int i = 0; i < activeCount; ++i) {
+            for (int attempt = 0; attempt < 2 && growPairBufferIfNeeded(active[i]); ++attempt) {
+                classifyPrimitives(active[i], d_spheres, d_cylinders, stream);
+                CUDA_CHECK(cudaStreamSynchronize(stream));
+            }
+        }
+    }
+    // Everything queued before the sync is done, including the last frame's resolve.
+    destroySurfaces();
+
+    setStats(*m_sphereBinning->resources.h_counters, *m_cylinderBinning->resources.h_counters);
+
+    for (int i = 0; i < activeCount; ++i)
+        rasterizePrimitives(active[i], d_spheres, d_cylinders, m_visibility.get(), caps, stream);
+}
+
 void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& options)
 {
     if (m_width == 0) return;  // resize() has not run
@@ -253,51 +365,35 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
         NvtxRange range("Upload Constants");
         uploadHybridConstants(constants, stream);
     }
-    {
-        NvtxRange range("Clear");
-        launchVisibilityClear(m_visibility.get(), m_width, m_height, stream);
-    }
-
     // A disabled type is neither classified nor rasterized, and reports nothing.
     BinningResources* active[2] = {nullptr, nullptr};
     int activeCount = 0;
     const bool drawSpheres = options.spheres && !m_forceNoSpheres && m_sphereCount > 0;
     const bool drawCylinders = options.cylinders && m_cylinderCount > 0;
-    BinningResources& sphereResources = m_sphereBinning->resources;
-    BinningResources& cylinderResources = m_cylinderBinning->resources;
-    if (drawSpheres) active[activeCount++] = &sphereResources;
-    else *sphereResources.h_counters = BinningCounters{};
-    if (drawCylinders) active[activeCount++] = &cylinderResources;
-    else *cylinderResources.h_counters = BinningCounters{};
+    if (drawSpheres) { active[0] = &m_sphereBinning->resources; ++activeCount; }
+    else *m_sphereBinning->resources.h_counters = BinningCounters{};
+    if (drawCylinders) { active[1] = &m_cylinderBinning->resources; ++activeCount; }
+    else *m_cylinderBinning->resources.h_counters = BinningCounters{};
 
+    const bool wantGraph = m_useGraph && !m_graphFailed;
+    if (wantGraph != m_lastUsedGraph) waitForGpu();  // the two modes track the frames in flight differently
+    m_lastUsedGraph = wantGraph;
+    bool graphFrame = false;
+    if (wantGraph) {
+        NvtxRange range("CUDA graph");
+        if (m_graph && m_graphKey.caps != options.cylinderCaps) waitForGpu();
+        m_graphKey.caps = options.cylinderCaps;
+        graphFrame = renderWithGraph(active);
+        m_graphFailed = !graphFrame;
+    }
+    if (!graphFrame) {
+        m_lastUsedGraph = false;
+        renderWithStream(active, activeCount, options.cylinderCaps);
+    }
+    GraphFrame& record = m_graphFrames[(m_graphFirst + m_graphCount) % kGraphFrames];
+    cudaSurfaceObject_t* const surfaces = graphFrame ? record.surfaces : m_surfaces;
     const glm::vec4* d_spheres = m_spheres.get();
     const Cylinder* d_cylinders = m_cylinders.get();
-    {
-        NvtxRange range("Classify");
-        for (int i = 0; i < activeCount; ++i) classifyPrimitives(active[i], d_spheres, d_cylinders, stream);
-        // The only sync point: the sorts take their item count on the host, and a stale
-        // count would drop primitives.
-        CUDA_CHECK(cudaStreamSynchronize(stream));
-        // A full pair buffer is grown and the type classified again, so nothing is dropped.
-        for (int i = 0; i < activeCount; ++i) {
-            for (int attempt = 0; attempt < 2 && growPairBufferIfNeeded(active[i]); ++attempt) {
-                classifyPrimitives(active[i], d_spheres, d_cylinders, stream);
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-            }
-        }
-    }
-    // Everything queued before the sync is done, including the last frame's resolve.
-    destroySurfaces();
-
-    m_stats.visibleSpheres = static_cast<int>(sphereResources.h_counters->frustumPassed);
-    m_stats.drawnSpheres = static_cast<int>(sphereResources.h_counters->smallEntities + sphereResources.h_counters->tiledEntities);
-    m_stats.visibleCylinders = static_cast<int>(cylinderResources.h_counters->frustumPassed);
-    m_stats.drawnCylinders = static_cast<int>(cylinderResources.h_counters->smallEntities + cylinderResources.h_counters->tiledEntities);
-    m_pairs[0] = sphereResources.h_counters->pairs;
-    m_pairs[1] = cylinderResources.h_counters->pairs;
-
-    for (int i = 0; i < activeCount; ++i)
-        rasterizePrimitives(active[i], d_spheres, d_cylinders, m_visibility.get(), options.cylinderCaps, stream);
 
     NvtxRange resolveRange("Resolve");
     // Map around the resolve only, and the auxiliary targets only when the viewer reads
@@ -310,7 +406,7 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
         resources[mapped++] = m_entityId.resource();
     }
     CUDA_CHECK(cudaGraphicsMapResources(mapped, resources, stream));
-    for (int i = 0; i < mapped; ++i) m_surfaces[i] = createSurface(resources[i]);
+    for (int i = 0; i < mapped; ++i) surfaces[i] = createSurface(resources[i]);
 
     ResolveParams params = {};
     params.visibility = m_visibility.get();
@@ -322,11 +418,24 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
     params.sphereCount = m_sphereCount;
     params.farDepth = camera.getFar();
     params.caps = options.cylinderCaps ? 1 : 0;
-    params.color = m_surfaces[0];
-    params.viewDepth = options.auxiliaryTargets ? m_surfaces[1] : 0;
-    params.entityId = options.auxiliaryTargets ? m_surfaces[2] : 0;
+    params.color = surfaces[0];
+    params.viewDepth = options.auxiliaryTargets ? surfaces[1] : 0;
+    params.entityId = options.auxiliaryTargets ? surfaces[2] : 0;
     launchResolve(params, stream);
     CUDA_CHECK(cudaGraphicsUnmapResources(mapped, resources, stream));
+
+    if (graphFrame) {
+        // Read by retireGraphFrames once this frame is done.
+        for (int i = 0; i < 2; ++i) {
+            record.types[i] = active[i];
+            record.counters.get()[i] = BinningCounters{};
+            if (active[i])
+                CUDA_CHECK(cudaMemcpyAsync(record.counters.get() + i, active[i]->d_counters,
+                                           sizeof(BinningCounters), cudaMemcpyDeviceToHost, stream));
+        }
+        CUDA_CHECK(cudaEventRecord(record.done.get(), stream));
+        ++m_graphCount;
+    }
 }
 
 render::RenderTargets HybridBinningRenderer::targets() const
@@ -336,8 +445,19 @@ render::RenderTargets HybridBinningRenderer::targets() const
 
 render::RenderStats HybridBinningRenderer::stats() const { return m_stats; }
 
+bool HybridBinningRenderer::toggleOption(const std::string& name)
+{
+    if (name != "cuda_graph") return false;
+    m_useGraph = !m_useGraph;
+    return true;
+}
+
 void HybridBinningRenderer::drawGui()
 {
+    ImGui::BeginDisabled(m_graphFailed);
+    ImGui::Checkbox("CUDA graph (no host sync)", &m_useGraph);
+    ImGui::EndDisabled();
+    if (m_graph) ImGui::Text("Graph built in %.1f ms", m_graphBuildMs);
     ImGui::SliderInt("Small entity threshold", &m_smallThreshold, 1, 2048);
     ImGui::Text("Tile size: %d px, %d x %d tiles", TILE_SIZE, m_tilesX, m_tilesY);
     if (m_sphereBinning && m_cylinderBinning) {
