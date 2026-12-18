@@ -16,9 +16,18 @@ set(CUDA_OOC_KERNELS_DIR "${CMAKE_SOURCE_DIR}/kernels/outofcore")
 
 set(CUDA_OOC_KERNELS
     "${CUDA_OOC_KERNELS_DIR}/outofcore_kernels.cu"
-    "${CUDA_OOC_KERNELS_DIR}/screen_clear_ooc.cu"
-    "${CUDA_OOC_KERNELS_DIR}/sphere_raster_ooc.cu"
+    "${CUDA_OOC_KERNELS_DIR}/visibility_ooc.cu"
     "${CUDA_OOC_KERNELS_DIR}/streaming_scatter.cu"
+)
+
+# The renderer (viewer-facing class), its frame passes and logging
+set(CUDA_OOC_HOST_SOURCES
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/outofcore_pipeline.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/outofcore_renderer.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_frame_passes.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_gpu_resources.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_stats_log.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_targets.cpp"
 )
 
 set(CUDA_OOC_SOURCES
@@ -30,18 +39,15 @@ set(CUDA_OOC_SOURCES
 )
 
 add_executable(cuda_outofcore_pipeline
-    ${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/outofcore_pipeline.cpp
+    ${CUDA_OOC_HOST_SOURCES}
     ${CUDA_OOC_KERNELS}
     ${CUDA_OOC_SOURCES}
 )
 
 set_source_files_properties(${CUDA_OOC_KERNELS} PROPERTIES LANGUAGE CUDA)
 
-# The main executable uses thrust headers, so it must be compiled as CUDA
-set_source_files_properties(
-    ${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/outofcore_pipeline.cpp
-    PROPERTIES LANGUAGE CUDA
-)
+# The host sources include CUDA headers and common/raycast.cuh: compile them as CUDA
+set_source_files_properties(${CUDA_OOC_HOST_SOURCES} PROPERTIES LANGUAGE CUDA)
 # streaming_manager.cpp uses cuda_runtime.h
 set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/src/outofcore/streaming_manager.cpp
@@ -55,6 +61,7 @@ target_link_libraries(cuda_outofcore_pipeline PRIVATE
 )
 
 target_include_directories(cuda_outofcore_pipeline PRIVATE
+    ${CMAKE_SOURCE_DIR}/executables/cuda_outofcore
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/kernels
     ${EXTERN_INCLUDE_DIRS}

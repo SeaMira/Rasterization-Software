@@ -1,0 +1,430 @@
+#include "outofcore_renderer.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+
+#include <imgui.h>
+#include <nvtx3/nvToolsExt.h>
+
+#include "ooc_kernels.h"
+#include "outofcore/preprocessor.h"
+
+namespace ooc
+{
+
+namespace
+{
+
+/** Where the block file is written (relative to the working directory). */
+constexpr const char* kBlockDirectory = "ooc_data";
+
+constexpr float kCameraPositionEpsilon = 1e-4f;
+constexpr float kCameraDotThreshold = 0.99999f;
+
+const char* methodName(OocOcclusionMethod method)
+{
+    static const char* names[] = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic"};
+    return names[static_cast<int>(method)];
+}
+
+} // namespace
+
+OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings)
+    : m_settings(settings)
+{
+    int deviceCount = 0;
+    cudaGetDeviceCount(&deviceCount);
+    if (deviceCount == 0)
+        throw std::runtime_error("[OOC] No CUDA devices found");
+    cudaCheck(cudaSetDevice(0), "cudaSetDevice");
+
+    m_config.atomsPerBlock       = std::max(1, settings.oocAtomsPerBlock);
+    m_config.maxOctreeDepth      = settings.oocMaxOctreeDepth;
+    m_config.blocksPerLeaf       = settings.oocBlocksPerLeaf;
+    m_config.maxBlockPoolSlots   = std::max(1, settings.oocMaxBlockPoolSlots);
+    m_config.maxRequestsPerFrame = std::max(1, settings.oocMaxRequestsPerFrame);
+    m_config.visibilityThreshold = settings.oocVisibilityThreshold;
+    m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
+    m_visibilityThreshold        = m_config.visibilityThreshold;
+    m_useHiz = m_config.occlusionMethod == OocOcclusionMethod::HIZ ||
+               m_config.occlusionMethod == OocOcclusionMethod::HIZ_PROBABILISTIC;
+    m_verbose = std::getenv("OOC_VERBOSE") != nullptr;
+
+    std::cout << "[OOC] Config: atomsPerBlock=" << m_config.atomsPerBlock
+              << " maxDepth=" << m_config.maxOctreeDepth
+              << " blocksPerLeaf=" << m_config.blocksPerLeaf
+              << " poolSlots=" << m_config.maxBlockPoolSlots
+              << " maxReq=" << m_config.maxRequestsPerFrame
+              << " visThreshold=" << m_config.visibilityThreshold
+              << " occlusion=" << methodName(m_config.occlusionMethod) << std::endl;
+
+    m_one.allocate(1);
+    m_one[0] = 1;
+    m_syncCounts.allocate(2);
+}
+
+OutOfCoreRenderer::~OutOfCoreRenderer()
+{
+    // Let the finished frames reach the statistics file, then free what the GPU may still use.
+    try {
+        m_stream.synchronize();
+        consumeFinishedFrames(false);
+        discardFrames();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << std::endl;
+    }
+    m_statsLog.flush();
+
+    const StreamingStats& ss = m_streaming.stats();
+    std::cout << "[OOC] Streaming totals: uploaded=" << ss.blocksUploaded
+              << " evicted=" << ss.blocksEvicted << " dropped=" << ss.blocksDropped << std::endl;
+}
+
+// ───────────────────────── scene ─────────────────────────
+
+void OutOfCoreRenderer::waitIdle()
+{
+    m_stream.synchronize();
+    discardFrames();
+}
+
+void OutOfCoreRenderer::discardFrames()
+{
+    while (m_frameCount > 0) {
+        Targets::destroySurfaces(m_frames[m_frameFirst].surfaces);
+        m_frames[m_frameFirst].surfaces = {};
+        m_frameFirst = (m_frameFirst + 1) % kFramesInFlight;
+        m_frameCount--;
+    }
+}
+
+void OutOfCoreRenderer::allocateFrameRecords()
+{
+    for (FrameRecord& frame : m_frames) {
+        frame.counters.allocate(4);
+        frame.filteredIds.allocate(static_cast<std::size_t>(m_poolSlots));
+        frame.requests.allocate(static_cast<std::size_t>(m_config.maxRequestsPerFrame));
+    }
+}
+
+void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
+{
+    waitIdle();
+    m_statsLog.flush();
+    m_ready = false;
+    m_streaming.destroy();
+    m_gpu.destroy();
+    m_colors.reset();
+    m_stats = {};
+    resetTemporalState();
+
+    const std::size_t atomCount = scene.spheres.size();
+    m_atomCount = static_cast<int>(atomCount);
+    std::cout << "[OOC] setScene: preprocessing " << atomCount
+              << " atoms (octree, block file, LOD); rendering resumes when it finishes." << std::endl;
+    if (atomCount == 0) return;
+    if (atomCount > 0x7FFFFFFFu)
+        throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
+
+    const bool hasColors = scene.colors.size() == atomCount;
+    if (!scene.colors.empty() && !hasColors)
+        std::cerr << "[OOC] setScene: " << scene.colors.size() << " colors for " << atomCount
+                  << " atoms; the colors are ignored." << std::endl;
+
+    PreprocessResult prep = preprocess(scene.spheres.data(), static_cast<uint32_t>(atomCount), kBlockDirectory,
+                                       m_config, m_verbose, hasColors ? scene.colors.data() : nullptr);
+    if (prep.blocks.empty())
+        throw std::runtime_error("[OOC] preprocessing produced no blocks");
+
+    m_totalBlocks = static_cast<int>(prep.blocks.size());
+    m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
+    const int maxActiveAtoms = m_poolSlots * m_config.atomsPerBlock;
+
+    m_gpu.create(prep, maxActiveAtoms, m_config.maxRequestsPerFrame);
+    m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
+                           m_config.atomsPerBlock, m_config.maxRequestsPerFrame);
+    if (hasColors) {
+        m_colors.allocate(atomCount);
+        cudaCheck(cudaMemcpy(m_colors.get(), scene.colors.data(), atomCount * sizeof(uint32_t),
+                             cudaMemcpyHostToDevice), "upload colors");
+    }
+    allocateFrameRecords();
+
+    // One-time setup sync so that cudaMemGetInfo sees every allocation.
+    cudaCheck(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+    VramEstimate vram;
+    vram.pipelineBytes   = m_gpu.deviceBytes() + m_colors.bytes();
+    vram.streamingBytes  = m_streaming.deviceMemoryBytes();
+    vram.visibilityBytes = m_visibility.bytes();
+    vram.hizBytes        = (m_useHiz && m_hiz) ? static_cast<std::size_t>(m_hizWidth) * m_hizHeight * sizeof(float) : 0;
+    vram.colorBytes      = static_cast<std::size_t>(m_width) * m_height * 4;
+    cudaMemGetInfo(&vram.cudaFreeBytes, &vram.cudaTotalBytes);
+    std::cout << "[OOC] VRAM (estimated device buffers): pipeline=" << vram.pipelineBytes
+              << " B, streaming=" << vram.streamingBytes << " B, visibility=" << vram.visibilityBytes
+              << " B, HiZ=" << vram.hizBytes << " B, color~RGBA8=" << vram.colorBytes << " B" << std::endl;
+    appendPreprocessAndVramCsv(m_settings.oocPreprocessStatsCsvPath, m_settings.sceneType, m_atomCount, prep, vram);
+
+    m_statsLog.configure(m_settings.oocStatsAccumulateFrames, m_settings.oocStatsCsvPath,
+                         m_settings.sceneType, m_atomCount, m_totalBlocks, m_poolSlots);
+    m_frameId = 0;
+    m_ready = true;
+}
+
+// ───────────────────────── screen ─────────────────────────
+
+void OutOfCoreRenderer::resize(int width, int height)
+{
+    waitIdle();
+    m_width = std::max(1, width);
+    m_height = std::max(1, height);
+    resetTemporalState();
+
+    // Before the first frame an "empty" view depth is just a very large distance.
+    m_targets.resize(m_width, m_height, 1.0e30f);
+    m_visibility.allocate(static_cast<std::size_t>(m_width) * m_height);
+    launchClearVisibility(m_visibility.get(), m_width, m_height, m_stream.get());
+
+    m_hiz.reset();
+    m_hizWidth = m_hizHeight = 0;
+    if (m_useHiz) {
+        const int level = std::max(0, m_settings.downsampleLevel);
+        m_hizWidth = m_width >> level;
+        m_hizHeight = m_height >> level;
+        if (m_hizWidth >= 1 && m_hizHeight >= 1) {
+            m_hiz = std::make_unique<DepthDownsampleCUDA>(level, m_width, m_height);
+            // An empty frame is +infinity everywhere: nothing is occluded before the first frame.
+            launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
+                                m_hizWidth, m_hizHeight, m_stream.get());
+        } else {
+            std::cerr << "[OOC] the window is too small for HiZ level " << level
+                      << "; occlusion falls back to none/probabilistic." << std::endl;
+        }
+    }
+    m_stream.synchronize();
+}
+
+HizView OutOfCoreRenderer::hizView() const
+{
+    HizView view;
+    if (m_hiz && m_hiz->isValid()) {
+        view.texture = m_hiz->getTexture();
+        view.width = m_hizWidth;
+        view.height = m_hizHeight;
+    }
+    return view;
+}
+
+// ───────────────────────── frames ─────────────────────────
+
+void OutOfCoreRenderer::consumeFinishedFrames(bool waitForOldest)
+{
+    while (m_frameCount > 0) {
+        FrameRecord& record = m_frames[m_frameFirst];
+        if (!record.done.done()) {
+            if (!waitForOldest) break;
+            record.done.synchronize();
+            waitForOldest = false;
+        }
+        retire(record);
+        m_frameFirst = (m_frameFirst + 1) % kFramesInFlight;
+        m_frameCount--;
+    }
+}
+
+void OutOfCoreRenderer::retire(FrameRecord& record)
+{
+    Targets::destroySurfaces(record.surfaces);
+    record.surfaces = {};
+
+    unsigned int numFiltered = 0;
+    unsigned int numRequests = 0;
+    unsigned int drawn = 0;
+    if (record.streamed) {
+        numFiltered = std::min(record.counters[0], record.blockBound);
+        numRequests = std::min(record.counters[1], static_cast<unsigned int>(m_config.maxRequestsPerFrame));
+        // Hands the visible list and the misses to the LRU and the I/O thread.
+        m_streaming.endFrame(record.filteredIds.get(), numFiltered, record.requests.get(), numRequests);
+    }
+    if (record.streamed || record.lodCount > 0)
+        drawn = record.counters[3];
+
+    m_stats.visibleSpheres = static_cast<int>(record.numVisible) * m_config.atomsPerBlock + static_cast<int>(record.lodCount);
+    m_stats.drawnSpheres = static_cast<int>(drawn);
+    m_stats.visibleCylinders = 0;
+    m_stats.drawnCylinders = 0;
+
+    m_statsLog.addFrame(record.numVisible, numFiltered, numRequests, drawn, record.frameMs, record.frameId);
+}
+
+void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& options)
+{
+    const auto start = std::chrono::steady_clock::now();
+    const double periodMs = m_hasLastStart ? std::chrono::duration<double, std::milli>(start - m_lastStart).count() : 0.0;
+    m_lastStart = start;
+    m_hasLastStart = true;
+    if (!m_targets.valid()) return;
+
+    nvtxRangePushA("OOC Frame");
+    const cudaStream_t stream = m_stream.get();
+
+    // Make room for this frame; a frame that finished earlier feeds the LRU and the statistics.
+    consumeFinishedFrames(m_frameCount == kFramesInFlight);
+    FrameRecord& record = m_frames[(m_frameFirst + m_frameCount) % kFramesInFlight];
+    record.streamed = false;
+    record.cameraStatic = false;
+    record.numVisible = record.blockBound = record.lodCount = 0;
+    record.frameId = m_frameId++;
+    record.frameMs = periodMs;
+
+    const bool drawSpheres = m_ready && options.spheres;
+    unsigned int blockBound = 0;
+    unsigned int lodCount = 0;
+
+    nvtxRangePushA("Upload Constants");
+    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height), stream);
+    nvtxRangePop();
+    launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
+
+    if (drawSpheres) {
+        uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
+                                             m_visibilityThreshold), stream);
+
+        const glm::vec3 position = camera.getPosition();
+        const glm::vec3 front = camera.getFront();
+        bool cameraStatic = false;
+        if (m_hasHistory) {
+            const float dist = glm::length(position - m_prevPosition);
+            const float dotFront = glm::dot(glm::normalize(front), glm::normalize(m_prevFront));
+            cameraStatic = dist < kCameraPositionEpsilon && dotFront > kCameraDotThreshold &&
+                           m_prevThreshold == m_visibilityThreshold &&
+                           (m_lastBlockBound > 0 || m_lastLodCount > 0);
+        }
+        record.cameraStatic = cameraStatic;
+
+        if (cameraStatic) {
+            // The previous frame's block list and LOD proxies are still on the device (a
+            // still camera runs none of the passes that overwrite them): draw them again.
+            blockBound = m_lastBlockBound;
+            lodCount = m_lastLodCount;
+            record.numVisible = m_lastNumVisible;
+            consumeFinishedFrames(false);
+            nvtxRangePushA("Stream Uploads");
+            m_streaming.beginUploads();
+            nvtxRangePop();
+        } else {
+            traverseOctree(m_gpu, m_config.maxOctreeDepth, m_one.get(), stream);
+
+            cudaMemcpyAsync(&m_syncCounts[0], m_gpu.visibleBlockCount.get(), sizeof(unsigned int),
+                            cudaMemcpyDeviceToHost, stream);
+            cudaMemcpyAsync(&m_syncCounts[1], m_gpu.lodActiveCount.get(), sizeof(unsigned int),
+                            cudaMemcpyDeviceToHost, stream);
+            m_stream.synchronize();  // the only sync of the frame: the counts size the launches
+
+            record.numVisible = std::min(m_syncCounts[0], static_cast<unsigned int>(m_gpu.maxBlocks));
+            lodCount = std::min(m_syncCounts[1], static_cast<unsigned int>(m_gpu.maxLodActiveAtoms));
+            blockBound = std::min(record.numVisible, static_cast<unsigned int>(m_poolSlots));
+
+            // Everything before the sync has finished, so the frame before this one is readable.
+            consumeFinishedFrames(false);
+
+            // The upload overlaps with the culling below.
+            nvtxRangePushA("Stream Uploads");
+            m_streaming.beginUploads();
+            nvtxRangePop();
+
+            cullByOcclusion(m_gpu, m_config.occlusionMethod, hizView(), record.numVisible, stream);
+        }
+
+        // Make the uploaded blocks resident: the stream waits for the copy, not the host.
+        m_streaming.publishUploads(stream);
+        buildDrawList(m_gpu, m_streaming, blockBound, m_config.maxRequestsPerFrame, stream);
+        // The pool and the slot map are not read again this frame, so the next scatter may start.
+        m_streaming.markFrameEnd(stream);
+        rasterize(m_gpu, blockBound, m_config.atomsPerBlock, lodCount, m_visibility.get(), stream);
+
+        m_prevPosition = position;
+        m_prevFront = front;
+        m_prevThreshold = m_visibilityThreshold;
+        m_hasHistory = true;
+        m_lastBlockBound = blockBound;
+        m_lastLodCount = lodCount;
+        m_lastNumVisible = record.numVisible;
+    } else {
+        // Nothing is culled, so there is no list to reuse next frame.
+        resetTemporalState();
+    }
+
+    // HiZ of this frame, used by the culling of the next one.
+    if (m_useHiz && m_hiz && m_hiz->isValid()) {
+        nvtxRangePushA("HiZ Downsample");
+        launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
+                            m_hizWidth, m_hizHeight, stream);
+        nvtxRangePop();
+    }
+
+    // Resolve into the GL textures. They are mapped for this pass only; unmapping on the
+    // stream makes the GL work that follows wait for it without a host synchronization.
+    {
+        nvtxRangePushA("Resolve");
+        const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
+        launchResolveOoc(m_visibility.get(), m_gpu.drawAtoms.get(), m_gpu.drawInfo.get(), m_colors.get(),
+                         m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+                         options.auxiliaryTargets, stream);
+        m_targets.unmap(stream);
+        record.surfaces = surfaces;  // the kernel may still be running: destroyed in retire()
+        nvtxRangePop();
+    }
+
+    // Results the host needs a frame or two later.
+    record.blockBound = blockBound;
+    record.lodCount = lodCount;
+    record.streamed = drawSpheres && blockBound > 0;
+    if (record.streamed) {
+        cudaMemcpyAsync(&record.counters[0], m_gpu.filteredCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(&record.counters[1], m_gpu.requestCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(&record.counters[2], m_gpu.activeCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(record.filteredIds.get(), m_gpu.filteredBlockIds.get(), blockBound * sizeof(unsigned int),
+                        cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(record.requests.get(), m_gpu.requestBuffer.get(),
+                        static_cast<std::size_t>(m_config.maxRequestsPerFrame) * sizeof(unsigned int),
+                        cudaMemcpyDeviceToHost, stream);
+    }
+    if (drawSpheres && (blockBound > 0 || lodCount > 0))
+        cudaMemcpyAsync(&record.counters[3], m_gpu.rasterAtomCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+    record.done.record(stream);
+    m_frameCount++;
+
+    if (m_verbose && record.frameId % 60 == 0) {
+        const StreamingStats& ss = m_streaming.stats();
+        std::cout << "[OOC] Frame " << record.frameId << " visible=" << record.numVisible
+                  << " bound=" << blockBound << " lod=" << lodCount
+                  << " uploaded=" << ss.blocksUploaded << " evicted=" << ss.blocksEvicted
+                  << " dropped=" << ss.blocksDropped << (record.cameraStatic ? " [CACHED]" : "") << std::endl;
+    }
+    nvtxRangePop();  // OOC Frame
+}
+
+// ───────────────────────── gui ─────────────────────────
+
+void OutOfCoreRenderer::drawGui()
+{
+    ImGui::TextWrapped("Only spheres are drawn. Bonds are not part of the octree: the cylinder and cap "
+                       "toggles have no effect and their counters stay at 0. Trajectory playback is not supported.");
+    ImGui::Separator();
+    ImGui::Text("Occlusion: %s", methodName(m_config.occlusionMethod));
+    ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
+    if (m_ready) {
+        const StreamingStats& ss = m_streaming.stats();
+        ImGui::Text("Uploaded %llu, evicted %llu, dropped %llu",
+                    static_cast<unsigned long long>(ss.blocksUploaded),
+                    static_cast<unsigned long long>(ss.blocksEvicted),
+                    static_cast<unsigned long long>(ss.blocksDropped));
+    }
+    ImGui::TextUnformatted("visibility_threshold: probabilistic / HiZ tile tests");
+    ImGui::SliderFloat("Visibility threshold", &m_visibilityThreshold, 1e-10f, 1.0f, "%.5f",
+                       ImGuiSliderFlags_Logarithmic);
+}
+
+} // namespace ooc
