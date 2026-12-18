@@ -22,6 +22,7 @@ set(CUDA_HYBRID_BINNING_KERNELS
 
 add_executable(cuda_hybrid_binning_pipeline
     ${CMAKE_SOURCE_DIR}/executables/cuda_hybrid_binning/hybrid_binning_pipeline.cpp
+    ${CMAKE_SOURCE_DIR}/executables/cuda_hybrid_binning/hybrid_binning_renderer.cpp
     ${CUDA_HYBRID_BINNING_KERNELS}
 )
 
