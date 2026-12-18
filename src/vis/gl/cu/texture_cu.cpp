@@ -80,6 +80,15 @@ void TextureCUDAWrapper::cudaMapResources()
     }
 }
 
+void TextureCUDAWrapper::cudaMapResources(cudaStream_t stream)
+{
+    if (!m_mapped) {
+        CUDA_CHECK(cudaGraphicsMapResources(1, &m_cudaResource, stream));
+        CUDA_CHECK(cudaGraphicsSubResourceGetMappedArray(&m_textureArray, m_cudaResource, 0, 0));
+        m_mapped = true;
+    }
+}
+
 void TextureCUDAWrapper::cudaCreateSurfaceObj()
 {
     // std::cout << "Creating surface object for texture (ID: " << m_texture->getId() << ")." << std::endl;
@@ -102,6 +111,21 @@ void TextureCUDAWrapper::cudaUnmapResources()
         CUDA_CHECK(cudaGraphicsUnmapResources(1, &m_cudaResource));
         m_mapped = false;
     }
+}
+
+void TextureCUDAWrapper::cudaUnmapResources(cudaStream_t stream)
+{
+    if (m_mapped) {
+        CUDA_CHECK(cudaGraphicsUnmapResources(1, &m_cudaResource, stream));
+        m_mapped = false;
+    }
+}
+
+cudaSurfaceObject_t TextureCUDAWrapper::releaseSurfaceObj()
+{
+    const cudaSurfaceObject_t released = m_surfaceObj;
+    m_surfaceObj = 0;
+    return released;
 }
 
 void TextureCUDAWrapper::cudaUnregisterTex()

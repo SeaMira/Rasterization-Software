@@ -1,35 +1,21 @@
 /**
  * @file screen_clear.cu
- * @brief Screen clearing for hybrid binning pipeline.
+ * @brief Visibility buffer clear for the hybrid binning pipeline.
+ * The background color is produced by the resolve pass.
  */
 
 #include <cuda_runtime.h>
-#include <device_launch_parameters.h>
 
-__global__ void clearScreenKernel(
-    cudaSurfaceObject_t outputImage,
-    unsigned int* __restrict__ depthBuffer,
+#include "raster_kernels.cuh"
+
+static_assert(rc::kEmptyVisibility == ~0ull, "The clear relies on an all-ones empty value");
+
+extern "C" void launchVisibilityClear(
+    unsigned long long* d_visibility,
     unsigned int screenWidth,
     unsigned int screenHeight,
-    float farPlane)
-{
-    unsigned int px = blockIdx.x * blockDim.x + threadIdx.x;
-    unsigned int py = blockIdx.y * blockDim.y + threadIdx.y;
-    if (px >= screenWidth || py >= screenHeight) return;
-    uchar4 clearColor = make_uchar4(255, 255, 0, 255);
-    surf2Dwrite(clearColor, outputImage, px * sizeof(uchar4), py);
-    depthBuffer[py * screenWidth + px] = __float_as_uint(farPlane);
-}
-
-extern "C" void launchScreenClear(
-    cudaSurfaceObject_t outputImage,
-    unsigned int* d_depthBuffer,
-    unsigned int screenWidth,
-    unsigned int screenHeight,
-    float farPlane,
     cudaStream_t stream)
 {
-    dim3 block(16, 16);
-    dim3 grid((screenWidth + block.x - 1) / block.x, (screenHeight + block.y - 1) / block.y);
-    clearScreenKernel<<<grid, block, 0, stream>>>(outputImage, d_depthBuffer, screenWidth, screenHeight, farPlane);
+    cudaMemsetAsync(d_visibility, 0xFF,
+                    (size_t)screenWidth * screenHeight * sizeof(unsigned long long), stream);
 }

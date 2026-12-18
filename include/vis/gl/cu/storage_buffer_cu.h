@@ -29,6 +29,9 @@ public:
 
     void cudaMapResources();
     void cudaUnmapResources();
+    /** Stream variants: map before the CUDA work and unmap after it, every frame. */
+    void cudaMapResources(cudaStream_t stream);
+    void cudaUnmapResources(cudaStream_t stream);
 
     template<typename T>
     T* getDevicePointer(size_t* sizeInBytes = nullptr)

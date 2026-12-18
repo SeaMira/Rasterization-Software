@@ -7,8 +7,11 @@
 #ifndef HYBRID_BINNING_TYPES_H
 #define HYBRID_BINNING_TYPES_H
 
+#include <cstdio>
 #include <cuda_runtime.h>
 #include <glm/glm.hpp>
+
+#include "common/raycast.cuh"
 
 #define SMALL_ENTITY_THRESHOLD 256
 #define TILE_SIZE 16
@@ -56,13 +59,8 @@ struct HybridConstants {
     glm::mat4 view;
     glm::mat4 proj;
     glm::vec4 frustumPlanes[6];
-    glm::vec3 front;
-    glm::vec3 up;
-    glm::vec3 right;
-    glm::vec3 cameraPos;
     int screenWidth;
     int screenHeight;
-    float fov;
     int sphereCount;
     int cylinderCount;
     int tilesX;
@@ -70,26 +68,28 @@ struct HybridConstants {
     int totalTiles;
     int smallEntityThreshold;
     int benchmark;
-    /** Max (tile_id, entity_id) pairs = avgEntitiesPerTile * totalTiles */
-    int avgEntitiesPerTile;
-
-    /** Pre-computed screen ray casting vectors (camera space).
-     *  ray(px,py) = rayStart + px*dx + py*dy  (unnormalized direction).
-     *  Hit point in camera space: hit = ray(px,py) * t.
-     *  Depth from camera-space hit: (hit.z * proj[2][2] + proj[3][2]) / -hit.z */
-    glm::vec3 rayStart; ///< Corner (0,0) ray direction in camera space
-    glm::vec3 dx;       ///< Per-pixel delta along x in camera space
-    glm::vec3 dy;       ///< Per-pixel delta along y in camera space
-
-    /** Vertical pixel angular size = 2*tan(fov/2)/screenHeight. World-space
-     *  pixel size at depth `dist` is `dist * pxScale`. Used for sub-pixel
-     *  radius clamping (anti-alias) and point-fallback decisions. */
-    float pxScale;
+    /** Primary-ray generator used by the raster and resolve passes. */
+    rc::RayCamera camera;
 };
 
-/** Device-side color constants for raster (atoms/bonds); defined in small_entity_raster.cu */
-extern __device__ __constant__ float atomsColor[3];
-extern __device__ __constant__ float bondsColor[3];
-extern __device__ __constant__ float diffuse;
+/** Per primitive type counters written by the classify pass. */
+struct BinningCounters {
+    unsigned int smallEntities;        ///< Primitives sent to the small-entity raster
+    unsigned int pairs;          ///< (tile, primitive) pairs requested, may exceed the buffer
+    unsigned int frustumPassed;  ///< Primitives that passed frustum culling
+};
+
+/** Error check after kernel launches, enabled in debug builds or with HB_CHECK_KERNELS. */
+#if !defined(NDEBUG) || defined(HB_CHECK_KERNELS)
+#define HB_CHECK_LAUNCH(name)                                                          \
+    do {                                                                               \
+        const cudaError_t hbError = cudaGetLastError();                                \
+        if (hbError != cudaSuccess)                                                    \
+            fprintf(stderr, "CUDA launch error (%s): %s\n", name,                      \
+                    cudaGetErrorString(hbError));                                      \
+    } while (0)
+#else
+#define HB_CHECK_LAUNCH(name) ((void)0)
+#endif
 
 #endif
