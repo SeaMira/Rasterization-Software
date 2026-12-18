@@ -1,8 +1,8 @@
 #ifndef SCENE_INTERNAL_H
 #define SCENE_INTERNAL_H
 
-// Generators and camera paths behind scene::loadScene. Only the scene module and the
-// deprecated wrappers in utils/benchmark_resources.cpp include this header.
+// Generators and camera paths behind scene::loadScene. Only the scene module
+// includes this header.
 
 #include "scene/scene_data.h"
 
@@ -17,14 +17,7 @@ Kind parseKind(const std::string& sceneType);
 /** Loads the molecule file, truncated to the requested counts. checkpoints stays empty. */
 SceneData loadMolecule(const SceneSettings& settings, int sphereCount, int cylinderCount);
 
-// Sphere-only and cylinder-only grid layouts (used by the legacy getScene/getCylinderScene).
-// The sphere layout differs from completeGrid on purpose: both are benchmarked scenes.
-std::vector<glm::vec4> gridSpheres(const SceneSettings& settings, int sphereCount);
-std::vector<CylinderIndex> gridCylinders(const SceneSettings& settings, int cylinderCount);
 SceneData completeGrid(const SceneSettings& settings, int sphereCount, int cylinderCount);
-
-std::vector<glm::vec4> packageSpheres(const SceneSettings& settings, int sphereCount);
-std::vector<CylinderIndex> packageCylinders(const SceneSettings& settings, int cylinderCount);
 SceneData completePackage(const SceneSettings& settings, int sphereCount, int cylinderCount);
 
 std::vector<Checkpoint> gridCheckpoints(const SceneSettings& settings, const std::vector<glm::vec4>& spheres);

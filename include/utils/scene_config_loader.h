@@ -47,9 +47,7 @@ struct ViewSettings
  * @struct SceneSettings
  * @brief Structure containing all scene configuration parameters.
  * 
- * This structure holds all the configuration parameters that were previously
- * global variables in benchmark_resources. It allows loading configuration
- * from a JSON file without recompiling the project.
+ * Loaded from a JSON file, so that nothing has to be recompiled to change them.
  */
 struct SceneSettings
 {
@@ -156,15 +154,6 @@ public:
      * @return SceneSettings structure with loaded values.
      */
     static SceneSettings loadDefault();
-
-    /**
-     * @brief Installs the settings used by the deprecated wrappers in benchmark_resources.
-     * 
-     * @deprecated Pass the SceneSettings to scene::loadScene instead.
-     * 
-     * @param settings The settings to apply.
-     */
-    static void applyToGlobals(const SceneSettings& settings);
 
     /**
      * @brief Saves current settings to a JSON file.

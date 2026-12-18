@@ -4,7 +4,7 @@
 #
 # Este proyecto implementa varias versiones de un rasterizador:
 #
-#   1. SEQUENTIAL    - Rasterización en CPU (SDL Renderer)
+#   1. SEQUENTIAL    - Rasterización en CPU (OpenMP)
 #   2. FST_PARALLEL  - Primera versión con OpenGL compute shaders
 #   3. SND_PARALLEL  - Segunda versión con OpenGL compute shaders
 #   4. STANDARD      - Pipeline estándar de OpenGL

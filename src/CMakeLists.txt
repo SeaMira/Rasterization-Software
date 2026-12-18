@@ -21,7 +21,6 @@ set(CORE_HEADERS
     
     # Geometry
     ${CMAKE_SOURCE_DIR}/include/geometry/cylinder/cylinder.h
-    ${CMAKE_SOURCE_DIR}/include/geometry/sphere/sphere.h
     
     # Molecule Loader
     ${CMAKE_SOURCE_DIR}/include/molecule_loader/basic_loader.h
@@ -43,7 +42,6 @@ set(CORE_HEADERS
 
     # Utils
     ${CMAKE_SOURCE_DIR}/include/utils/math_defines.h
-    ${CMAKE_SOURCE_DIR}/include/utils/benchmark_resources.h
     ${CMAKE_SOURCE_DIR}/include/utils/scene_config_loader.h
     
     # UX
@@ -59,16 +57,9 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/vis/compute_shader_program.h
     ${CMAKE_SOURCE_DIR}/include/vis/shader_program.h
     ${CMAKE_SOURCE_DIR}/include/vis/window.h
-    ${CMAKE_SOURCE_DIR}/include/vis/canvas.h
-    ${CMAKE_SOURCE_DIR}/include/vis/gl/frame_buffer.h
-    ${CMAKE_SOURCE_DIR}/include/vis/gl/texture.h
-    ${CMAKE_SOURCE_DIR}/include/vis/gl/storage_buffer.h
-    ${CMAKE_SOURCE_DIR}/include/vis/gl/depth_downsample.h
-    ${CMAKE_SOURCE_DIR}/include/vis/gl/depth_data.h
     
     # Application
     ${CMAKE_SOURCE_DIR}/include/appSDLGL.h
-    ${CMAKE_SOURCE_DIR}/include/appSDLRenderer.h
 
     # Renderer interface and the viewer shared by every pipeline
     ${CMAKE_SOURCE_DIR}/include/render/renderer.h
@@ -85,7 +76,6 @@ set(CORE_SOURCES
     
     # Geometry
     ${CMAKE_SOURCE_DIR}/src/geometry/cylinder/cylinder.cpp
-    ${CMAKE_SOURCE_DIR}/src/geometry/sphere/sphere.cpp
     
     # Molecule Loader
     ${CMAKE_SOURCE_DIR}/src/molecule_loader/basic_loader.cpp
@@ -107,7 +97,6 @@ set(CORE_SOURCES
 
     # Utils
     ${CMAKE_SOURCE_DIR}/src/utils/math_defines.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/benchmark_resources.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/scene_config_loader.cpp
     
     # UX
@@ -123,12 +112,6 @@ set(CORE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/vis/compute_shader_program.cpp
     ${CMAKE_SOURCE_DIR}/src/vis/shader_program.cpp
     ${CMAKE_SOURCE_DIR}/src/vis/window.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/canvas.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/gl/frame_buffer.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/gl/texture.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/gl/storage_buffer.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/gl/depth_downsample.cpp
-    ${CMAKE_SOURCE_DIR}/src/vis/gl/depth_data.cpp
     
     # Viewer
     ${CMAKE_SOURCE_DIR}/src/render/viewer.cpp
@@ -136,7 +119,6 @@ set(CORE_SOURCES
 
     # Application
     ${CMAKE_SOURCE_DIR}/src/appSDLGL.cpp
-    ${CMAKE_SOURCE_DIR}/src/appSDLRenderer.cpp
 )
 
 add_library(lib_core STATIC ${CORE_HEADERS} ${CORE_SOURCES} ${EXTERN_INCLUDE_DIRS})
@@ -233,18 +215,10 @@ set_target_properties(lib_parallel PROPERTIES
 
 if(BUILD_CUDA_VERSION)
     set(CUDA_INTEROP_HEADERS
-        ${CMAKE_SOURCE_DIR}/include/vis/gl/cu/canvas_cu.h
-        ${CMAKE_SOURCE_DIR}/include/vis/gl/cu/texture_cu.h
-        ${CMAKE_SOURCE_DIR}/include/vis/gl/cu/depth_data_cu.h
-        ${CMAKE_SOURCE_DIR}/include/vis/gl/cu/storage_buffer_cu.h
         ${CMAKE_SOURCE_DIR}/include/vis/gl/cu/depth_downsample_cu.h
     )
 
     set(CUDA_INTEROP_SOURCES
-        ${CMAKE_SOURCE_DIR}/src/vis/gl/cu/canvas_cu.cpp
-        ${CMAKE_SOURCE_DIR}/src/vis/gl/cu/texture_cu.cpp
-        ${CMAKE_SOURCE_DIR}/src/vis/gl/cu/depth_data_cu.cpp
-        ${CMAKE_SOURCE_DIR}/src/vis/gl/cu/storage_buffer_cu.cpp
         ${CMAKE_SOURCE_DIR}/src/vis/gl/cu/depth_downsample_cu.cpp
     )
 

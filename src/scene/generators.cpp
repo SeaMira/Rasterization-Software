@@ -9,31 +9,6 @@
 namespace scene::detail
 {
 
-std::vector<glm::vec4> gridSpheres(const SceneSettings& settings, int sphereCount)
-{
-    std::vector<glm::vec4> spheres;
-    for (int i = 0; i < sphereCount; i++)
-    {
-        const int column = i % settings.gridWidth;
-        spheres.push_back({(float)column * settings.separation,
-                           (float)(i / settings.gridWidth) * settings.separation,
-                           (float)column * settings.separation,
-                           settings.sphereRadius});
-    }
-    return spheres;
-}
-
-std::vector<CylinderIndex> gridCylinders(const SceneSettings& settings, int cylinderCount)
-{
-    std::vector<CylinderIndex> cylinders;
-    for (int i = 0; i < cylinderCount; i++)
-    {
-        // Connect sphere i to sphere i+1
-        cylinders.push_back(CylinderIndex(i, i + 1, settings.cylinderRadius));
-    }
-    return cylinders;
-}
-
 SceneData completeGrid(const SceneSettings& settings, int sphereCount, int cylinderCount)
 {
     SceneData data;
@@ -96,16 +71,6 @@ SceneData completePackage(const SceneSettings& settings, int sphereCount, int cy
     }
     data.atomicNumbers.assign(data.spheres.size(), 0);
     return data;
-}
-
-std::vector<glm::vec4> packageSpheres(const SceneSettings& settings, int sphereCount)
-{
-    return completePackage(settings, sphereCount, 0).spheres;
-}
-
-std::vector<CylinderIndex> packageCylinders(const SceneSettings& settings, int cylinderCount)
-{
-    return completePackage(settings, 0, cylinderCount).cylinders;
 }
 
 } // namespace scene::detail

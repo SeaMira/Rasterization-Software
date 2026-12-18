@@ -51,7 +51,7 @@ just that case. If a crashed worker left the lock behind and nothing is running,
 `src/ux/harness/harness.cpp` (declared in `include/ux/harness/harness.h`). Options come from
 the command line or from `RS_<NAME>` environment variables. **Without any option the
 applications behave exactly as before.** They are called from `AppOpenGL::update`
-(`include/appSDLGL.h`), `AppRenderer::update` (`include/appSDLRenderer.h`),
+(`include/appSDLGL.h`),
 `Benchmark::update`, `Profiler::updateProfiler` and `SceneConfigLoader::loadDefault`, so a
 new executable that uses those classes gets them for free.
 
