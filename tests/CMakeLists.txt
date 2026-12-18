@@ -61,10 +61,16 @@ add_unit_test(test_occlusion_cull
 
 add_unit_test(test_scene_config_loader
     test_scene_config_loader.cpp
+    support/harness_stub.cpp
     ${SRC}/utils/scene_config_loader.cpp
 )
 target_compile_definitions(test_scene_config_loader PRIVATE
     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
+add_unit_test(test_style
+    test_style.cpp
+    ${SRC}/scene/style.cpp
 )
 
 add_unit_test(test_ray_intersection

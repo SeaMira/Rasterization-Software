@@ -17,6 +17,8 @@ Camera::Camera(int SCR_WIDTH, int SCR_HEIGHT, const glm::vec3 Pos, const glm::ve
     this->cameraPos = Pos;
     this->cameraFront = Front;
     this->cameraUp = Up;
+    // The default right vector is only valid for front = +Z.
+    this->cameraRight = glm::normalize(glm::cross(Front, Up));
 }
 
 glm::vec3 Camera::getPosition() {
