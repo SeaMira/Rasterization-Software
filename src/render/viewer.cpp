@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -292,9 +293,14 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
             if (window.getInput().isKeyDown(toggle.key)) *toggle.value = !*toggle.value;
         std::string flipped;
         if (harness::consumeToggles(flipped))
+        {
             for (const Toggle& toggle : toggles)
                 if (("," + flipped + ",").find("," + std::string(toggle.name) + ",") != std::string::npos)
                     *toggle.value = !*toggle.value;
+            // Whatever is not a view toggle may be an option of the pipeline.
+            std::istringstream names(flipped);
+            for (std::string name; std::getline(names, name, ',');) renderer->toggleOption(name);
+        }
 
         if (occlusion != activeOcclusion)
         {
