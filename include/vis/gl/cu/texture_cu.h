@@ -36,11 +36,20 @@ public:
     GLenum getTarget() const;
 
     void cudaMapResources();
+    /** Maps on @p stream. Map before the CUDA work and unmap after it, every frame. */
+    void cudaMapResources(cudaStream_t stream);
     void cudaCreateSurfaceObj();
     void cudaDestroySurfaceObj();
     void cudaUnmapResources();
+    /** Unmaps on @p stream: GL work issued afterwards waits for the CUDA work queued on it. */
+    void cudaUnmapResources(cudaStream_t stream);
     void cudaUnregisterTex();
     cudaSurfaceObject_t getSurfaceObject() const;
+    /**
+     * Hands the surface object over to the caller, who must destroy it with
+     * cudaDestroySurfaceObject once no kernel uses it. The wrapper forgets it.
+     */
+    cudaSurfaceObject_t releaseSurfaceObj();
 
 private:
 
