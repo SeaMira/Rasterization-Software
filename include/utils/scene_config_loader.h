@@ -15,6 +15,34 @@ inline bool isKnownSceneType(const std::string& type)
     return type == "LOADED_SCENE" || type == "GRID_SCENE" || type == "PACKAGE_SCENE";
 }
 
+/** True for the view.color_mode values ViewSettings::colorMode may hold. */
+inline bool isKnownColorMode(const std::string& mode)
+{
+    return mode == "uniform" || mode == "cpk";
+}
+
+/** True for the view.representation values ViewSettings::representation may hold. */
+inline bool isKnownRepresentation(const std::string& name)
+{
+    return name == "default" || name == "ball_and_stick" || name == "space_filling" || name == "licorice";
+}
+
+/**
+ * @struct ViewSettings
+ * @brief Initial state of the viewer's view controls (optional "view" section).
+ *
+ * The defaults reproduce the picture of a config that has no such section.
+ */
+struct ViewSettings
+{
+    std::string colorMode = "uniform";       ///< "uniform" or "cpk".
+    std::string representation = "default";  ///< "default", "ball_and_stick", "space_filling" or "licorice".
+    bool cylinderCaps = false;
+    bool ambientOcclusion = false;
+    bool outlines = false;
+    float trajectoryFps = 10.0f;             ///< Playback speed of multi-frame files.
+};
+
 /**
  * @struct SceneSettings
  * @brief Structure containing all scene configuration parameters.
@@ -64,6 +92,9 @@ struct SceneSettings
     // Profiler settings
     float timerDuration = 48.0f;
     bool benchmarkingEnabled = false;
+
+    // Viewer settings
+    ViewSettings view;
 
     // Out-of-core settings
     int oocAtomsPerBlock       = 512;
