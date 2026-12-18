@@ -114,6 +114,12 @@ class Window
      */
     inline const Input & getInput() const { return m_input; }
 
+    /** @brief Adds a section to the control panel, drawn by @p draw while it is open. */
+    inline void addGuiSection(std::string name, std::function<void()> draw)
+    {
+        m_ui->addCallbackComponent(std::move(name), std::move(draw));
+    }
+
   protected:
     /**
      * @brief Updates application execution times.

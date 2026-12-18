@@ -26,6 +26,7 @@ struct SceneData
     std::vector<glm::vec4> spheres;        ///< Center (xyz) and radius (w).
     std::vector<CylinderIndex> cylinders;  ///< Bonds as indices into spheres.
     std::vector<uint8_t> atomicNumbers;    ///< One per sphere; 0 if synthetic or unknown.
+    std::vector<uint32_t> colors;          ///< One per sphere, 0xAABBGGRR (bytes R,G,B,A); empty: uniform colors.
     std::vector<Checkpoint> checkpoints;   ///< Benchmark camera path for this scene.
 };
 

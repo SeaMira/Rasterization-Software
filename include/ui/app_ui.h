@@ -12,6 +12,7 @@
 #include "ui/components/benchmark_info.h"
 #include "ui/components/pipeline_config.h"
 #include "ui/components/ooc_tuning.h"
+#include "ui/components/callback.h"
 
 /**
  * @class AppUI
@@ -72,6 +73,12 @@ public:
 
     /** Out-of-core: live `visibility_threshold` for GPU kernels. */
     void addOocTuningComponent(std::string name, float& visibilityThreshold);
+
+    /** @brief Adds a section whose widgets are drawn by @p draw on every frame it is open. */
+    void addCallbackComponent(std::string name, std::function<void()> draw)
+    {
+        components.push_back(std::make_unique<CallbackComponent>(std::move(name), std::move(draw)));
+    }
 
     /**
      * @brief Renders the UI app by rendering all its associated components.

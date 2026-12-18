@@ -6,10 +6,13 @@ param(
     [string[]]$Targets = @(
         'seq_cylinder_proj', 'fst_gpu_cylinders', 'snd_gpu_cylinders',
         'std_gpu_cull', 'cuda_hybrid_binning_pipeline', 'cuda_outofcore_pipeline'),
+    # Parallel compile jobs; 0 = all cores. Lower it when several worktrees build at once.
+    [int]$Jobs = 0,
     [switch]$Clean
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Jobs -gt 0) { $env:CMAKE_BUILD_PARALLEL_LEVEL = $Jobs }
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
@@ -63,6 +66,12 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 & $cmake @configureArgs
 if ($LASTEXITCODE -ne 0) { Write-Host "CONFIGURE FAILED"; exit 1 }
 Write-Host ("configure: {0:n0} s" -f $sw.Elapsed.TotalSeconds)
+
+# All targets in one call, so that Ninja runs them in parallel. The loop below only
+# finds out which target failed; for the ones already built it has nothing to do.
+$keepGoing = if ($Preset -like 'ninja*') { @('--', '-k', '0') } else { @() }
+& $cmake --build $buildDir --config Release --target @Targets @keepGoing
+Write-Host ("parallel build: {0:n0} s" -f $sw.Elapsed.TotalSeconds)
 
 $failed = @()
 $status = [ordered]@{}
