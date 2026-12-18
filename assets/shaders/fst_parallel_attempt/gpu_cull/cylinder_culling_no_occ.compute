@@ -20,8 +20,10 @@ layout(std430, binding = 7) buffer CylinderBuffer
     CylinderIndex cylinderIndices[];
 };
 
-layout(binding = 8) buffer CounterBuffer {
-    uint counter;
+// [counterBase] frustum visible, [counterBase + 1] drawn after occlusion culling.
+// Spheres use base 0 and cylinders base 2.
+layout(std430, binding = 8) buffer CounterBuffer {
+    uint counters[4];
 };
 
 
@@ -44,9 +46,15 @@ uniform ivec2 screenResolution;
 uniform float fov;
 
 uniform int cylinderCount;
-uniform int benchmark;
+uniform int countStats;     // 0 in the second pass of the fallback path
+uniform uint counterBase;
+uniform int caps;           // close the cylinders with flat discs
+uniform uint visibilityFrameBufferIndexOffset;  // entity id of cylinder 0
 
 const float diffuseI = 0.9;
+shared uint localVisible;
+shared uint localDrawn;
+bool wasDrawn = false;  // passed occlusion culling (always true without it)
 
 // frustum culling
 struct BBox3D
@@ -113,8 +121,11 @@ vec4 iCylinder(vec3 ro, vec3 rd, vec3 pa, vec3 pb, float ra)
     if( y>0.0f && y<baba ) return vec4( t, oc+t*rd - ba*y/baba );
     
     // caps
-    // t = ( ((y<0.0f) ? 0.0f : baba) - baoc)/bard;
-    // if( abs(k1+k2*t)<h ) return vec4( t, ba*sign(y)/sqrt(baba) );
+    if (caps != 0 && bard != 0.0f)
+    {
+        t = ( ((y<0.0f) ? 0.0f : baba) - baoc)/bard;
+        if( abs(k1+k2*t)<h ) return vec4( t, ba*sign(y)/sqrt(baba) );
+    }
 
     return vec4(-1.0f);
 }
@@ -142,10 +153,12 @@ void getCylinderBbox(out vec2 projectedPoints[4], vec3 pa, vec3 pb, vec3 center,
     const vec3 x3		 = x * ( dV1 - cylRadius ) * tan( angle );
 
     // Compute impostors vertices.
-    const vec3 v1 = pa - x2 + y2;
-    const vec3 v2 = pa + x2 + y2;
-    const vec3 v3 = pb - x3 + y1;
-    const vec3 v4 = pb + x3 + y1;
+    // With caps the quad grows by one radius along the axis at both ends so it covers the discs.
+    const vec3 capExt = (caps != 0) ? z * cylRadius : vec3(0.0f);
+    const vec3 v1 = pa - x2 + y2 - capExt;
+    const vec3 v2 = pa + x2 + y2 - capExt;
+    const vec3 v3 = pb - x3 + y1 + capExt;
+    const vec3 v4 = pb + x3 + y1 + capExt;
 
     const vec4 v1Proj = proj * vec4(v1, 1.0f);
     const vec4 v2Proj = proj * vec4(v2, 1.0f);
@@ -273,7 +286,7 @@ void drawCylinder(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
                     // rd is normalized
                     const vec3 normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
                     const float lambertCos = dot(normal, -rd);
-                    emitFragment(index, tnor.x, cylinderIndex, lambertCos * diffuseI);
+                    emitFragment(index, tnor.x, visibilityFrameBufferIndexOffset + cylinderIndex, lambertCos * diffuseI);
                 }
             }
 
@@ -282,24 +295,36 @@ void drawCylinder(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
 }
 
 
-void main() 
+// Returns true if the entity passed frustum culling.
+bool processCylinder(uint index)
 {
-    uint index = gl_GlobalInvocationID.x;
+    CylinderIndex c = cylinderIndices[index];
+    const vec3 pa = spheres[c.sphereIndexA].xyz;
+    const vec3 pb = spheres[c.sphereIndexB].xyz;
+    const float ra = c.radius;
+    const bool inside = isCylinderInside(pa, pb, ra);
+    if (inside) drawCylinder(pa, pb, ra, index);
+    return inside;
+}
 
-    // Check if the index is out of bounds
-    if (index >= cylinderCount) {
-        return;  // If index is greater that the amount of cylinders, return
+void main()
+{
+    const uint index = gl_GlobalInvocationID.x;
+    const bool valid = index < uint(cylinderCount);
+
+    if (countStats == 0)
+    {
+        if (valid) processCylinder(index);
+        return;
     }
 
-    // Get cylidner
-    CylinderIndex c = cylinderIndices[index];
-    vec3 pa = spheres[c.sphereIndexA].xyz;
-    vec3 pb = spheres[c.sphereIndexB].xyz;
-    float ra = c.radius;
-
-    if (isCylinderInside(pa, pb, ra)) 
+    // One global atomic per work group instead of one per entity.
+    if (gl_LocalInvocationIndex == 0u) { localVisible = 0u; localDrawn = 0u; }
+    barrier();
+    if (valid && processCylinder(index)) atomicAdd(localVisible, 1u);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u)
     {
-        if (benchmark == 1) atomicAdd(counter, 1);
-        drawCylinder(pa, pb, ra, index);
+        if (localVisible != 0u) atomicAdd(counters[counterBase], localVisible);
     }
 }

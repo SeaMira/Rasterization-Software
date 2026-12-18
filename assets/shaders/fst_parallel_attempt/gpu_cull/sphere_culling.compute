@@ -27,12 +27,10 @@ layout(std430, binding = 6) buffer SphereBuffer
     Sphere spheres[];
 };
 
-layout(binding = 8) buffer FrustumCounterBuffer {
-    uint frustCullcounter;
-};
-
-layout(binding = 9) buffer OcclusionCounterBuffer {
-    uint occCullcounter;
+// [counterBase] frustum visible, [counterBase + 1] drawn after occlusion culling.
+// Spheres use base 0 and cylinders base 2.
+layout(std430, binding = 8) buffer CounterBuffer {
+    uint counters[4];
 };
 
 uniform mat4 view;
@@ -55,9 +53,13 @@ uniform float fov;
 
 uniform int sphereCount;
 uniform uint visibilityFrameBufferIndexOffset;
-uniform int benchmark;
+uniform int countStats;     // 0 in the second pass of the fallback path
+uniform uint counterBase;
 
 const float diffuseI = 0.9;
+shared uint localVisible;
+shared uint localDrawn;
+bool wasDrawn = false;  // passed occlusion culling (always true without it)
 const int pixelsToCheck = 5;
 
 struct bboxCorners
@@ -233,7 +235,7 @@ void drawSphere(Sphere sphere, uint sphereIndex)
         
     } else visibilityFrameBuffer[visFrameBufferId].frames = 10;
     
-    if (benchmark == 1) atomicAdd(occCullcounter, 1);
+    wasDrawn = true;
     }
 
     for (int px = max(0, screenMin.x); px < min(screenMax.x, screenResolution.x); px++)
@@ -260,21 +262,36 @@ void drawSphere(Sphere sphere, uint sphereIndex)
 }
 
 
-void main() 
+// Returns true if the entity passed frustum culling.
+bool processSphere(uint index)
 {
-    uint index = gl_GlobalInvocationID.x;
+    Sphere s = spheres[index];
+    const bool inside = isSphereInside(s);
+    if (inside) drawSphere(s, index);
+    visibilityFrameBuffer[visibilityFrameBufferIndexOffset + index].pixels = 0;
+    return inside;
+}
 
-    // Check if the index is out of bounds
-    if (index >= sphereCount) {
-        return;  // If index is greater that the amount of spheres, return
+void main()
+{
+    const uint index = gl_GlobalInvocationID.x;
+    const bool valid = index < uint(sphereCount);
+
+    if (countStats == 0)
+    {
+        if (valid) processSphere(index);
+        return;
     }
 
-    // Get sphere
-    Sphere s = spheres[index];
-    if (isSphereInside(s))
+    // One global atomic per work group instead of one per entity.
+    if (gl_LocalInvocationIndex == 0u) { localVisible = 0u; localDrawn = 0u; }
+    barrier();
+    if (valid && processSphere(index)) atomicAdd(localVisible, 1u);
+    if (wasDrawn) atomicAdd(localDrawn, 1u);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u)
     {
-        if (benchmark == 1) atomicAdd(frustCullcounter, 1);
-        drawSphere(s, index);
-    } 
-    visibilityFrameBuffer[visibilityFrameBufferIndexOffset + index].pixels = 0;
+        if (localVisible != 0u) atomicAdd(counters[counterBase], localVisible);
+        if (localDrawn != 0u) atomicAdd(counters[counterBase + 1u], localDrawn);
+    }
 }

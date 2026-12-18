@@ -220,6 +220,36 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.benchmarkingEnabled = parseBool(profilerSection, "benchmarking_enabled", settings.benchmarkingEnabled);
     }
 
+    // Parse view section
+    std::optional<std::string> viewSectionOpt = findJsonValue(json, "view");
+    if (viewSectionOpt)
+    {
+        const std::string& viewSection = *viewSectionOpt;
+        ViewSettings& view = settings.view;
+        view.colorMode = parseString(viewSection, "color_mode", view.colorMode);
+        view.representation = parseString(viewSection, "representation", view.representation);
+        view.cylinderCaps = parseBool(viewSection, "cylinder_caps", view.cylinderCaps);
+        view.ambientOcclusion = parseBool(viewSection, "ambient_occlusion", view.ambientOcclusion);
+        view.outlines = parseBool(viewSection, "outlines", view.outlines);
+        view.trajectoryFps = parseFloat(viewSection, "trajectory_fps", view.trajectoryFps);
+
+        // Same policy as scene.type: name the file instead of drawing something else.
+        try
+        {
+            if (!isKnownColorMode(view.colorMode))
+                throw std::runtime_error("Unknown view.color_mode '" + view.colorMode +
+                                         "' (expected uniform or cpk)");
+            if (!isKnownRepresentation(view.representation))
+                throw std::runtime_error("Unknown view.representation '" + view.representation +
+                                         "' (expected default, ball_and_stick, space_filling or licorice)");
+        }
+        catch (const std::runtime_error& e)
+        {
+            std::cerr << "Error in " << configPath << ": " << e.what() << std::endl;
+            throw;
+        }
+    }
+
     // Parse out-of-core section
     std::optional<std::string> oocSectionOpt = findJsonValue(json, "outofcore");
     if (oocSectionOpt) 
@@ -310,6 +340,16 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "    \"profiler\": {\n";
     file << "        \"timer_duration\": " << settings.timerDuration << ",\n";
     file << "        \"benchmarking_enabled\": " << (settings.benchmarkingEnabled ? "true" : "false") << "\n";
+    file << "    },\n";
+
+    // View section
+    file << "    \"view\": {\n";
+    file << "        \"color_mode\": \"" << settings.view.colorMode << "\",\n";
+    file << "        \"representation\": \"" << settings.view.representation << "\",\n";
+    file << "        \"cylinder_caps\": " << (settings.view.cylinderCaps ? "true" : "false") << ",\n";
+    file << "        \"ambient_occlusion\": " << (settings.view.ambientOcclusion ? "true" : "false") << ",\n";
+    file << "        \"outlines\": " << (settings.view.outlines ? "true" : "false") << ",\n";
+    file << "        \"trajectory_fps\": " << settings.view.trajectoryFps << "\n";
     file << "    },\n";
 
     // Out-of-core section

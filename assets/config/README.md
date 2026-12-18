@@ -22,3 +22,33 @@ Only affects `LOADED_SCENE`.
   It is the default because the thesis benchmarks were measured this way.
 - `first` loads only the first frame. This is the correct choice for visualization.
 - A number loads that frame only; it is an error if the file does not have it.
+
+## view (optional)
+
+Initial state of the viewer controls. A config without this section draws exactly what it
+always did. The same options can be changed at run time in the "View" panel.
+
+| Key | Values | Default |
+|---|---|---|
+| `color_mode` | `uniform` (the pipeline's own colors), `cpk` (Jmol colors by element) | `uniform` |
+| `representation` | `default` (as loaded), `ball_and_stick`, `space_filling` (van der Waals radii, no bonds), `licorice` (atoms as wide as bonds) | `default` |
+| `cylinder_caps` | close the open ends of bonds | `false` |
+| `ambient_occlusion` | screen-space ambient occlusion post effect | `false` |
+| `outlines` | silhouette/edge outlines post effect | `false` |
+| `trajectory_fps` | playback speed of multi-frame files | `10` |
+
+An unknown `color_mode` or `representation` stops the program with an error.
+
+Post effects cost one extra compute pass and make the pipeline write its depth and entity id
+targets; they are off by default so benchmarks are unaffected.
+
+### Viewer interaction
+
+- **Right mouse button (held)** + mouse/WASD: camera, as before.
+- **Left click** on the image (outside the control panel): picks the atom or bond under the
+  cursor and shows it in the "Selection" section; clicking on empty space clears it. The
+  selection is highlighted when outlines are on.
+- **Trajectories**: with `frame_mode` set to `first` or a frame index on a multi-frame
+  `LOADED_SCENE` file, the "Trajectory" section plays the frames in order (atom count and
+  order must match the loaded frame). `merge_all` has no playback because it superimposes
+  all the frames.

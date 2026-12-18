@@ -10,12 +10,22 @@ smooth in vec3 f_impCamPos;	   // Impostor position in view space.
 flat in float	f_sphereRad;
 flat in uint   f_id;
 
-out vec4 FragColor;
+// Locations 1 and 2 only reach memory when the FBO lists them in glDrawBuffers.
+layout(location = 0) out vec4 FragColor;
+layout(location = 1) out uint FragID;
+layout(location = 2) out float FragViewDepth;
+
+layout(std430, binding = 8) readonly buffer ColorBuffer
+{
+    uint colors[]; // 0xAABBGGRR per sphere
+};
 
 uniform mat4 proj;
+uniform uint indexOffset;
+uniform bool hasColors;
 
-vec3 lightColor = vec3(0.01, 1.0, 0.05);
-float diffuseI = 0.9;
+const vec3 lightColor = vec3(0.01, 1.0, 0.05);
+const float diffuseI = 0.9;
 
 void main()
 {
@@ -35,7 +45,10 @@ void main()
 
         gl_FragDepth = 0.5f * ((hit.z * proj[2].z + proj[3].z) / -hit.z) + 0.5f;
 
+        const vec3 baseColor = hasColors ? unpackUnorm4x8(colors[f_id]).rgb : lightColor;
         const float lambertCos = dot(normal, -normalize(hit));
-        FragColor = vec4(lambertCos * lightColor * diffuseI, 1.0);
+        FragColor = vec4(lambertCos * baseColor * diffuseI, 1.0);
+        FragID = indexOffset + f_id;
+        FragViewDepth = -hit.z;
     } else discard;
 }

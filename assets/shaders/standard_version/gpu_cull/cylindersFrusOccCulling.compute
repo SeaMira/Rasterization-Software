@@ -12,7 +12,7 @@ struct CylinderIndex
     uint _padding;
 };
 
-layout(std430, binding = 6) buffer SphereBuffer
+layout(std430, binding = 1) buffer SphereBuffer
 {
     vec4 spheres[];
 };

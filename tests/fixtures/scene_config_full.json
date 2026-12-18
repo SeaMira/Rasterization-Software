@@ -34,6 +34,14 @@
         "timer_duration": 12.5,
         "benchmarking_enabled": true
     },
+    "view": {
+        "color_mode": "cpk",
+        "representation": "ball_and_stick",
+        "cylinder_caps": true,
+        "ambient_occlusion": true,
+        "outlines": true,
+        "trajectory_fps": 24.5
+    },
     "outofcore": {
         "atoms_per_block": 1024,
         "max_octree_depth": 6,
