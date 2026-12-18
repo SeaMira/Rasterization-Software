@@ -23,6 +23,7 @@ struct BinningResources {
     PrimitiveType type = PrimitiveType::Sphere;
     int primitiveCount = 0;
     int totalTiles = 0;
+    unsigned int tileBits = 1;  ///< Bits needed by a tile id: the sort only looks at those
 
     unsigned int* d_smallIndices = nullptr;
     BinningCounters* d_counters = nullptr;
@@ -71,6 +72,6 @@ bool growPairBufferIfNeeded(BinningResources* r);
 /** Bins and rasterizes into the visibility buffer. Needs the counters on the host. */
 void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
                          const Cylinder* d_cylinders, unsigned long long* d_visibility,
-                         cudaStream_t stream);
+                         bool caps, cudaStream_t stream);
 
 #endif

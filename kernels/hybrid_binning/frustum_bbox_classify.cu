@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include "raster_kernels.cuh"
+#include "screen_bounds.cuh"
 
 __constant__ HybridConstants hybridCst;
 
@@ -61,122 +62,6 @@ __device__ inline bool isCylinderInsideFrustum(const glm::vec3 pa,
     isOnOrForwardPlaneAABB(hybridCst.frustumPlanes[5], bbox3d);
 }
 
-__device__ inline void computeSphereBBox(
-    const glm::vec4& spherePosR,
-    glm::vec2& screenMin,
-    glm::vec2& screenMax,
-    float& centerDepth)
-{
-    glm::vec4 camSpace4 = hybridCst.view * glm::vec4(glm::vec3(spherePosR), 1.0f);
-    glm::vec3 cameraSpaceSphere = glm::vec3(camSpace4);
-    glm::vec3 normCamSpaceSphere = glm::normalize(cameraSpaceSphere);
-    glm::vec3 camImposPos = cameraSpaceSphere - normCamSpaceSphere * spherePosR.w;
-    
-    float dist = glm::length(cameraSpaceSphere) + 1e-6f;
-    float sinAngle = spherePosR.w / dist;
-    float tanAngle = tanf(asinf(fminf(sinAngle, 0.999f)));
-    float quadScale = tanAngle * glm::length(camImposPos);
-    
-    glm::vec3 upVec = glm::vec3(0.0f, 1.0f, 0.0f);
-    glm::vec3 impU = glm::normalize(glm::cross(normCamSpaceSphere, upVec));
-    if (glm::length(impU) < 0.001f) impU = glm::vec3(1.0f, 0.0f, 0.0f);
-    glm::vec3 impV = glm::cross(impU, normCamSpaceSphere) * quadScale;
-    impU *= quadScale;
-    
-    glm::vec3 corners[4] = {
-        camImposPos + impU + impV,
-        camImposPos - impU + impV,
-        camImposPos + impU - impV,
-        camImposPos - impU - impV
-    };
-    
-    glm::vec2 minC(1e6f), maxC(-1e6f);
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        glm::vec4 clip = hybridCst.proj * glm::vec4(corners[i], 1.0f);
-        float iw = 1.0f / clip.w;
-        minC.x = fminf(minC.x, clip.x * iw);
-        minC.y = fminf(minC.y, clip.y * iw);
-        maxC.x = fmaxf(maxC.x, clip.x * iw);
-        maxC.y = fmaxf(maxC.y, clip.y * iw);
-    }
-    
-    screenMin.x = floorf((minC.x * 0.5f + 0.5f) * hybridCst.screenWidth);
-    screenMin.y = floorf((minC.y * 0.5f + 0.5f) * hybridCst.screenHeight);
-    screenMax.x = ceilf((maxC.x * 0.5f + 0.5f) * hybridCst.screenWidth);
-    screenMax.y = ceilf((maxC.y * 0.5f + 0.5f) * hybridCst.screenHeight);
-    
-    screenMin.x = fmaxf(0.0f, screenMin.x);
-    screenMin.y = fmaxf(0.0f, screenMin.y);
-    screenMax.x = fminf((float)hybridCst.screenWidth, screenMax.x);
-    screenMax.y = fminf((float)hybridCst.screenHeight, screenMax.y);
-    
-    glm::vec4 centerClip = hybridCst.proj * glm::vec4(cameraSpaceSphere, 1.0f);
-    centerDepth = centerClip.z / centerClip.w;
-}
-
-__device__ inline void computeCylinderBBox(
-    const glm::vec3& pa,
-    const glm::vec3& pb,
-    float radius,
-    glm::vec2 projectedPoints[4])
-{
-    glm::vec4 camA = hybridCst.view * glm::vec4(pa, 1.0f);
-    glm::vec4 camB = hybridCst.view * glm::vec4(pb, 1.0f);
-    
-    glm::vec3 camImpPosA, camImpPosB;
-    if ( camA.z < camB.z )
-	{
-		camImpPosA = glm::vec3(camB);
-		camImpPosB = glm::vec3(camA);
-	}
-	else
-	{
-		camImpPosA = glm::vec3(camA);
-		camImpPosB = glm::vec3(camB);
-	}
-    glm::vec3 center = normalize( ( camImpPosA + camImpPosB ) * 0.5f );
-    // Cylinder axis
-    const glm::vec3 z = normalize(camImpPosB - camImpPosA);
-
-    // Find orthonormal x,y axes orthogonal to cylinder axis
-    glm::vec3 x = normalize(cross(center, z));
-    glm::vec3 y = normalize(cross(x, z)); // make full basis
-
-    // Compute impostor construction vectors.
-    const float dV0 = length( camImpPosA );
-    const float dV1 = length( camImpPosB );
-
-    const float sinAngle = __fdividef(radius, dV0);
-    float		angle	 = asinf( sinAngle );
-    const glm::vec3	y1		 = y * radius;
-    const glm::vec3	x2		 = x * radius * __cosf( angle );
-    const glm::vec3	y2		 = y1 * sinAngle;
-    angle				 = asinf( __fdividef(radius, dV1) );
-    const glm::vec3 x3		 = x * ( dV1 - radius ) * __tanf( angle );
-
-    // Compute impostors vertices.
-    const glm::vec3 v1 = camImpPosA - x2 + y2;
-    const glm::vec3 v2 = camImpPosA + x2 + y2;
-    const glm::vec3 v3 = camImpPosB - x3 + y1;
-    const glm::vec3 v4 = camImpPosB + x3 + y1;
-
-    const glm::vec4 v1Proj = hybridCst.proj * glm::vec4(v1, 1.0f);
-    const glm::vec4 v2Proj = hybridCst.proj * glm::vec4(v2, 1.0f);
-    const glm::vec4 v3Proj = hybridCst.proj * glm::vec4(v3, 1.0f);
-    const glm::vec4 v4Proj = hybridCst.proj * glm::vec4(v4, 1.0f);
-
-    glm::vec3 ndcv1Proj = glm::vec3(__fdividef(v1Proj.x, v1Proj.w), __fdividef(v1Proj.y, v1Proj.w), __fdividef(v1Proj.z, v1Proj.w));
-    glm::vec3 ndcv2Proj = glm::vec3(__fdividef(v2Proj.x, v2Proj.w), __fdividef(v2Proj.y, v2Proj.w), __fdividef(v2Proj.z, v2Proj.w));
-    glm::vec3 ndcv3Proj = glm::vec3(__fdividef(v3Proj.x, v3Proj.w), __fdividef(v3Proj.y, v3Proj.w), __fdividef(v3Proj.z, v3Proj.w));
-    glm::vec3 ndcv4Proj = glm::vec3(__fdividef(v4Proj.x, v4Proj.w), __fdividef(v4Proj.y, v4Proj.w), __fdividef(v4Proj.z, v4Proj.w));
-
-    projectedPoints[0] = glm::vec2(ndcv1Proj);
-    projectedPoints[1] = glm::vec2(ndcv2Proj);
-    projectedPoints[2] = glm::vec2(ndcv4Proj);
-    projectedPoints[3] = glm::vec2(ndcv3Proj);
-}
-
 __global__ void sphereFrustumBBoxClassifyKernel(
     const glm::vec4* __restrict__ spheres,
     unsigned int* __restrict__ smallSphereIndices,
@@ -192,10 +77,12 @@ __global__ void sphereFrustumBBoxClassifyKernel(
     
     if (hybridCst.benchmark) atomicAdd(&counters->frustumPassed, 1u);
     
-    glm::vec2 screenMin, screenMax;
-    float centerDepth;
-    computeSphereBBox(spherePosR, screenMin, screenMax, centerDepth);
-    
+    const glm::vec3 camCenter = glm::vec3(hybridCst.view * glm::vec4(glm::vec3(spherePosR), 1.0f));
+    const hb::ScreenBox box = hb::sphereScreenBox(hybridCst, camCenter, spherePosR.w);
+    if (box.empty) return;  // inside the frustum planes but projects off screen
+
+    const glm::vec2 screenMin(floorf(box.minX), floorf(box.minY));
+    const glm::vec2 screenMax(ceilf(box.maxX), ceilf(box.maxY));
     float width = screenMax.x - screenMin.x;
     float height = screenMax.y - screenMin.y;
     float area = width * height;
@@ -212,6 +99,7 @@ __global__ void sphereFrustumBBoxClassifyKernel(
     } 
     else 
     {
+        atomicAdd(&counters->tiledEntities, 1u);
         int tileMinX = (int)(screenMin.x / TILE_SIZE);
         int tileMinY = (int)(screenMin.y / TILE_SIZE);
         int tileMaxX = (int)(screenMax.x / TILE_SIZE);
@@ -266,7 +154,8 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
     if (hybridCst.benchmark) atomicAdd(&counters->frustumPassed, 1u);
     
     glm::vec2 projectedPoints[4];
-    computeCylinderBBox(pa, pb, radius, projectedPoints);
+    if (!hb::cylinderScreenQuad(hybridCst, pa, pb, radius, hybridCst.cylinderCaps != 0, projectedPoints))
+        return;
 
     // Convert NDC to screen coordinates and compute screen bbox
     float screenMinX = 1e6f, screenMinY = 1e6f, screenMaxX = -1e6f, screenMaxY = -1e6f;
@@ -291,6 +180,7 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
         } 
     else 
     {
+        atomicAdd(&counters->tiledEntities, 1u);
         screenMinX = fmaxf(0.0f, screenMinX);
         screenMinY = fmaxf(0.0f, screenMinY);
         screenMaxX = fminf((float)hybridCst.screenWidth, screenMaxX);

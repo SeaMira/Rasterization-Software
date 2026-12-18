@@ -68,13 +68,16 @@ struct HybridConstants {
     int totalTiles;
     int smallEntityThreshold;
     int benchmark;
+    /** Cylinders are closed with discs: bounds must cover them and the raster tests them. */
+    int cylinderCaps;
     /** Primary-ray generator used by the raster and resolve passes. */
     rc::RayCamera camera;
 };
 
 /** Per primitive type counters written by the classify pass. */
 struct BinningCounters {
-    unsigned int smallEntities;        ///< Primitives sent to the small-entity raster
+    unsigned int smallEntities;  ///< Primitives sent to the small-entity raster
+    unsigned int tiledEntities;  ///< Primitives sent to the tiled raster (one count each, not per tile)
     unsigned int pairs;          ///< (tile, primitive) pairs requested, may exceed the buffer
     unsigned int frustumPassed;  ///< Primitives that passed frustum culling
 };

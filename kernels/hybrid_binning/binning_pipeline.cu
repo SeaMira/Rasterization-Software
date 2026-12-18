@@ -43,7 +43,8 @@ bool allocatePairBuffers(BinningResources* r, unsigned int capacity)
 {
     r->tempSortBytes = 0;
     CUDA_LOG(cub::DeviceRadixSort::SortKeys(nullptr, r->tempSortBytes,
-        (unsigned long long*)nullptr, (unsigned long long*)nullptr, (int)capacity, 0, 64));
+        (unsigned long long*)nullptr, (unsigned long long*)nullptr, (int)capacity,
+        32, 32 + (int)r->tileBits));
     r->tempRleBytes = 0;
     getRleTempStorageBytesForPairs64(&r->tempRleBytes, (int)capacity);
     // A run of n pairs needs ceil(n / batch) <= n / batch + 1 work groups.
@@ -75,6 +76,8 @@ void initBinningResources(BinningResources* r, PrimitiveType type, int primitive
     r->type = type;
     r->primitiveCount = primitiveCount;
     r->totalTiles = totalTiles;
+    r->tileBits = 1;
+    while (r->tileBits < 31 && (1u << r->tileBits) < (unsigned int)totalTiles) ++r->tileBits;
 
     CUDA_LOG(cudaMalloc(&r->d_smallIndices, std::max(primitiveCount, 1) * sizeof(unsigned int)));
     CUDA_LOG(cudaMalloc(&r->d_counters, sizeof(BinningCounters)));
@@ -162,7 +165,7 @@ bool growPairBufferIfNeeded(BinningResources* r)
 
 void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
                          const Cylinder* d_cylinders, unsigned long long* d_visibility,
-                         cudaStream_t stream)
+                         bool caps, cudaStream_t stream)
 {
     if (r->primitiveCount == 0) return;
 
@@ -173,7 +176,7 @@ void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
     if (numPairs > 0) {
         nvtxRangePushA(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
         sortPairs64AndBuildTileOffsets(
-            r->d_pairs, r->d_pairsSorted, numPairs, r->totalTiles,
+            r->d_pairs, r->d_pairsSorted, numPairs, r->totalTiles, r->tileBits,
             nullptr, r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
             r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes,
             r->d_tempScan, r->tempScanBytes, stream);
@@ -200,7 +203,7 @@ void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
         } else {
             launchTiledCylinderRasterWG(d_cylinders, d_spheres, r->d_pairsSorted, r->d_wgTileId,
                 r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
-                d_visibility, stream);
+                d_visibility, caps, stream);
         }
         nvtxRangePop();
     }
@@ -211,7 +214,7 @@ void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
             launchSmallSphereRaster(d_spheres, r->d_smallIndices, smallCount, d_visibility, stream);
         } else {
             launchSmallCylinderRaster(d_cylinders, d_spheres, r->d_smallIndices, smallCount,
-                                      d_visibility, stream);
+                                      d_visibility, caps, stream);
         }
         nvtxRangePop();
     }
