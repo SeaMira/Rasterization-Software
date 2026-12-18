@@ -25,6 +25,7 @@ set(CORE_HEADERS
     
     # Molecule Loader
     ${CMAKE_SOURCE_DIR}/include/molecule_loader/basic_loader.h
+    ${CMAKE_SOURCE_DIR}/include/molecule_loader/trajectory.h
     
     # UI
     ${CMAKE_SOURCE_DIR}/include/ui/components/scene_info.h
@@ -38,6 +39,7 @@ set(CORE_HEADERS
     
     # Scene
     ${CMAKE_SOURCE_DIR}/include/scene/scene_data.h
+    ${CMAKE_SOURCE_DIR}/include/scene/style.h
 
     # Utils
     ${CMAKE_SOURCE_DIR}/include/utils/math_defines.h
@@ -71,6 +73,7 @@ set(CORE_HEADERS
     # Renderer interface and the viewer shared by every pipeline
     ${CMAKE_SOURCE_DIR}/include/render/renderer.h
     ${CMAKE_SOURCE_DIR}/include/render/viewer.h
+    ${CMAKE_SOURCE_DIR}/include/render/post_effects.h
 
     # Configuration (header-only, used by std_gpu_cull)
     ${CMAKE_SOURCE_DIR}/include/core/config/render_config.h
@@ -88,6 +91,7 @@ set(CORE_SOURCES
     
     # Molecule Loader
     ${CMAKE_SOURCE_DIR}/src/molecule_loader/basic_loader.cpp
+    ${CMAKE_SOURCE_DIR}/src/molecule_loader/trajectory.cpp
     
     # UI
     ${CMAKE_SOURCE_DIR}/src/ui/components/scene_info.cpp
@@ -99,6 +103,7 @@ set(CORE_SOURCES
     
     # Scene
     ${CMAKE_SOURCE_DIR}/src/scene/scene_data.cpp
+    ${CMAKE_SOURCE_DIR}/src/scene/style.cpp
     ${CMAKE_SOURCE_DIR}/src/scene/generators.cpp
     ${CMAKE_SOURCE_DIR}/src/scene/checkpoints.cpp
 
@@ -129,6 +134,7 @@ set(CORE_SOURCES
     
     # Viewer
     ${CMAKE_SOURCE_DIR}/src/render/viewer.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/post_effects.cpp
 
     # Application
     ${CMAKE_SOURCE_DIR}/src/appSDLGL.cpp

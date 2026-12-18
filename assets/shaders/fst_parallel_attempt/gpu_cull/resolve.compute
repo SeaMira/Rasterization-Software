@@ -1,15 +1,37 @@
 #version 460
 
 // Unpacks the per pixel word written by the draw shaders (see fragment_output.glsl).
+// Optional work (per atom colors, auxiliary targets, occlusion data) sits behind uniforms
+// that are the same for the whole dispatch, so the default path pays only the branches.
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(rgba8, binding = 0) uniform writeonly image2D outputImage;
-layout(binding = 1, r32f) uniform writeonly image2D depthData;
+layout(binding = 1, r32f) uniform writeonly image2D depthData;          // Hi-Z source, ray distance
+layout(binding = 3, r32f) uniform writeonly image2D viewDepthImage;     // distance to the camera plane
+layout(binding = 4, r32ui) uniform writeonly uimage2D entityImage;
 
 layout(std430, binding = 4) writeonly buffer PixelOwnershipBuffer
 {
     uint pixelOwnershipBuffer[];
+};
+
+layout(std430, binding = 6) readonly buffer SphereBuffer
+{
+    vec4 spheres[];
+};
+
+struct CylinderIndex
+{
+    uint sphereIndexA;
+    uint sphereIndexB;
+    float radius;
+    uint _padding;
+};
+
+layout(std430, binding = 7) readonly buffer CylinderBuffer
+{
+    CylinderIndex cylinderIndices[];
 };
 
 layout(std430, binding = 12) readonly buffer VisibilityBuffer
@@ -17,12 +39,49 @@ layout(std430, binding = 12) readonly buffer VisibilityBuffer
     uvec2 visibility[];  // x = low word, y = high word
 };
 
+layout(std430, binding = 13) readonly buffer ColorBuffer
+{
+    uint colors[];  // one per sphere, bytes R, G, B, A
+};
+
 uniform ivec2 screenResolution;
 uniform float far;
 uniform int writeOcclusionData;  // entity id and depth are only used by occlusion culling
+uniform int writeAuxiliary;      // viewDepth and entityId targets
+uniform int useColors;           // per atom colors instead of the uniform one
+uniform int sphereCount;
+
+uniform vec3 front;
+uniform vec3 up;
+uniform vec3 right;
+uniform vec3 cameraPos;
+uniform float fov;
 
 const vec3 lightColor = vec3(0.01, 1.0, 0.05);
 const uint NO_ENTITY = 0xFFFFFFFFu;
+
+// Same ray as the draw shaders (pixel corner, not center), so the hit matches their depth.
+vec3 pixelRay(ivec2 coords)
+{
+    const float aspect = float(screenResolution.x) / float(screenResolution.y);
+    const float fovTan = tan(radians(fov) * 0.5);
+    const vec2 p = (-vec2(screenResolution) + 2.0 * vec2(coords)) / vec2(screenResolution);
+    return normalize(p.x * right * (fovTan * aspect) + p.y * up * fovTan + front);
+}
+
+// Color of the atom the fragment belongs to; a cylinder takes the color of its nearer end.
+vec3 entityColor(uint id, vec3 hit)
+{
+    uint atom = id;
+    if (id >= uint(sphereCount))
+    {
+        const CylinderIndex c = cylinderIndices[id - uint(sphereCount)];
+        const vec3 pa = spheres[c.sphereIndexA].xyz;
+        const vec3 ba = spheres[c.sphereIndexB].xyz - pa;
+        atom = dot(hit - pa, ba) < 0.5 * dot(ba, ba) ? c.sphereIndexA : c.sphereIndexB;
+    }
+    return unpackUnorm4x8(colors[atom]).rgb;
+}
 
 void main()
 {
@@ -32,16 +91,36 @@ void main()
     const int pixel = coords.x + screenResolution.x * coords.y;
     const uvec2 word = visibility[pixel];
     const bool empty = word.y == 0xFFFFFFFFu;
+    const uint id = empty ? NO_ENTITY : (word.x >> 8) | ((word.y & 0xFu) << 24);
+    // the 3 dropped mantissa bits: +7 rounds up (conservative Hi-Z), +4 is the middle
+    const uint depthBits = (word.y >> 4) << 3;
 
     vec4 color = vec4(1.0, 1.0, 0.0, 1.0);
-    if (!empty) color = vec4(lightColor * (float(word.x & 0xFFu) / 255.0), 1.0);
+    vec3 rd = vec3(0.0);
+    float depth = far;
+    if (!empty)
+    {
+        const float shade = float(word.x & 0xFFu) / 255.0;
+        vec3 base = lightColor;
+        if (useColors != 0 || writeAuxiliary != 0)
+        {
+            rd = pixelRay(coords);
+            depth = uintBitsToFloat(depthBits | 4u);
+        }
+        if (useColors != 0) base = entityColor(id, cameraPos + rd * depth);
+        color = vec4(base * shade, 1.0);
+    }
     imageStore(outputImage, coords, color);
 
     if (writeOcclusionData == 1)
     {
-        pixelOwnershipBuffer[pixel] = empty ? NO_ENTITY : (word.x >> 8) | ((word.y & 0xFu) << 24);
-        // the 3 dropped mantissa bits are rounded up so the Hi-Z test stays conservative
-        const float depth = empty ? far : uintBitsToFloat(((word.y >> 4) << 3) | 7u);
-        imageStore(depthData, coords, vec4(depth));
+        pixelOwnershipBuffer[pixel] = id;
+        imageStore(depthData, coords, vec4(empty ? far : uintBitsToFloat(depthBits | 7u)));
+    }
+
+    if (writeAuxiliary != 0)
+    {
+        imageStore(viewDepthImage, coords, vec4(empty ? far : depth * dot(rd, front)));
+        imageStore(entityImage, coords, uvec4(id));
     }
 }

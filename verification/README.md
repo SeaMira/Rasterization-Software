@@ -117,3 +117,21 @@ Facts about the code as found, not fixed here:
   unless they exist (`run_one.ps1` creates them).
 * `neutrality.ps1 -Target <t> -Config <c>` compares the harness measurements with the application's own Profiler
   CSV (see the pull request for the result).
+
+## Comparing the pipelines with each other
+
+`compare.py` compares a run with its own baseline. `compare_pipelines.py` compares the
+screenshots of the pipelines of one run with those of a reference pipeline
+(`seq_cylinder_proj`, the CPU rasterizer, by default):
+
+```powershell
+python verification/compare_pipelines.py out/verify
+python verification/compare_pipelines.py out/verify --reference std_gpu_cull --max-silhouette-pct 2
+```
+
+It also reads an images folder in the layout of `verification/baseline/images`. For every
+config and shot it prints a markdown table with the **silhouette** difference (share of
+pixels where "background or not" disagrees; background = the corner color of the reference)
+and the **color** difference (share of pixels, foreground in both, with a channel off by more
+than `--threshold`, default 16). The exit code is 0, or 1 only if `--max-silhouette-pct` is
+given and exceeded. Needs `numpy` and `Pillow`.
