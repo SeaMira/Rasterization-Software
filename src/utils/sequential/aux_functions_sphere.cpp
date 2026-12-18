@@ -55,7 +55,7 @@ bool drawSphereWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& view
     const glm::vec4& sphere,
     std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer, 
     HierarchicalZBuffer& hizPyramid, 
-    uint8_t& sphereVisibilityFrameCache, std::vector<int>& pixelOwnership, int& sphereIndex, int pixelsOwned)
+    uint8_t& sphereVisibilityFrameCache, std::vector<int>& pixelOwnership, int& sphereIndex, int pixelsOwned, const RasterExtras& ex)
 {
     glm::vec3 spherePos = glm::vec3(sphere[0], sphere[1], sphere[2]);
     glm::vec3 cameraSpaceSphere = glm::vec3(view * glm::vec4(spherePos, 1.0f));
@@ -172,7 +172,8 @@ bool drawSphereWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& view
                     const glm::vec3 normal = glm::normalize( camPos + rd*h - spherePos );
                     const float lambertCos = glm::dot(normal, -glm::normalize(rd*h));
                     depthBuffer[index] = depth;
-                    framebuffer[index] = vecToColor(255 * lambertCos * lightColor * diffuseI);
+                    framebuffer[index] = shadePixel(ex, ex.colorA, lambertCos);
+                    writeAux(ex, index, h * glm::dot(rd, front));
                     pixelOwnership[index] = sphereIndex;
                 }
             } else if (finishedLine)
@@ -189,7 +190,7 @@ bool drawSphere(const glm::mat4& proj, const glm::mat4& view,
     const glm::vec3& up, const glm::vec3& front, const glm::vec3& right, const glm::vec3& camPos, 
     const int SCR_WIDTH, const int SCR_HEIGHT, const float& fov, 
     const glm::vec4& sphere,
-    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer)
+    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer, const RasterExtras& ex)
 {
     glm::vec3 spherePos = glm::vec3(sphere[0], sphere[1], sphere[2]);
     glm::vec3 cameraSpaceSphere = glm::vec3(view * glm::vec4(spherePos, 1.0f));
@@ -251,7 +252,8 @@ bool drawSphere(const glm::mat4& proj, const glm::mat4& view,
                     const glm::vec3 normal = glm::normalize( camPos + rd*h - spherePos );
                     const float lambertCos = glm::dot(normal, -glm::normalize(rd*h));
                     depthBuffer[index] = depth;
-                    framebuffer[index] = vecToColor(255 * lambertCos * lightColor * diffuseI);
+                    framebuffer[index] = shadePixel(ex, ex.colorA, lambertCos);
+                    writeAux(ex, index, h * glm::dot(rd, front));
                 }
             } else if (finishedLine)
             {

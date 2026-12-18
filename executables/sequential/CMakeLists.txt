@@ -14,6 +14,7 @@ message(STATUS "Configurando versiones secuenciales (CPU)...")
 # ------------------------------------------------------------------------------
 add_executable(seq_cylinder_proj
     ${CMAKE_SOURCE_DIR}/executables/sequential/cylinder_projection_cpu.cpp
+    ${CMAKE_SOURCE_DIR}/executables/sequential/cylinder_projection_cpu_renderer.cpp
 )
 
 target_link_libraries(seq_cylinder_proj PRIVATE 
