@@ -109,6 +109,7 @@ __global__ void tiledSphereRasterWGKernel(
 
 // ─────────── Cylinder tiled raster (one block per work group) ───────────
 
+template <bool Caps>
 __global__ void tiledCylinderRasterWGKernel(
     const Cylinder* __restrict__ d_cylinders,
     const glm::vec4* __restrict__ d_spheres,
@@ -155,8 +156,8 @@ __global__ void tiledCylinderRasterWGKernel(
     unsigned long long nearest = rc::kEmptyVisibility;
 
     for (unsigned int i = 0; i < entityCount; i++) {
-        const rc::Hit hit = rc::intersectCylinder(camera.position, rd, glm::vec3(shPa[i]),
-                                                  glm::vec3(shPb[i]), shPa[i].w);
+        const rc::Hit hit = rc::intersectCylinderWith<Caps>(camera.position, rd, glm::vec3(shPa[i]),
+                                                            glm::vec3(shPb[i]), shPa[i].w);
         if (hit.valid) {
             nearest = min(nearest, rc::packVisibility(rc::viewDepth(camera, rd, hit.t), shId[i]));
         }
@@ -220,13 +221,19 @@ extern "C" void launchTiledCylinderRasterWG(
     const unsigned int* d_wgTotalCount,
     unsigned int maxWorkGroups,
     unsigned long long* d_visibility,
+    bool caps,
     cudaStream_t stream)
 {
     if (maxWorkGroups == 0) return;
     dim3 block(TILE_SIZE, TILE_SIZE);
     dim3 grid(maxWorkGroups, 1);
-    tiledCylinderRasterWGKernel<<<grid, block, 0, stream>>>(
-        d_cylinders, d_spheres, d_pairsSorted, d_wgTileId, d_wgEntityStart, d_wgEntityCount,
-        d_wgTotalCount, d_visibility);
+    if (caps)
+        tiledCylinderRasterWGKernel<true><<<grid, block, 0, stream>>>(
+            d_cylinders, d_spheres, d_pairsSorted, d_wgTileId, d_wgEntityStart, d_wgEntityCount,
+            d_wgTotalCount, d_visibility);
+    else
+        tiledCylinderRasterWGKernel<false><<<grid, block, 0, stream>>>(
+            d_cylinders, d_spheres, d_pairsSorted, d_wgTileId, d_wgEntityStart, d_wgEntityCount,
+            d_wgTotalCount, d_visibility);
     HB_CHECK_LAUNCH("tiled cylinder raster");
 }

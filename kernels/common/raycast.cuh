@@ -152,6 +152,63 @@ RC_HD Hit intersectCylinder(const glm::vec3& ro, const glm::vec3& rd,
     return hit;
 }
 
+// ─────────── Cylinder caps ───────────
+
+/**
+ * Compile-time switch for the cap test. When false every capped query degrades to the
+ * open tube, so callers can strip the feature without touching call sites.
+ */
+constexpr bool kCylinderCapsEnabled = true;
+
+/**
+ * Ray / flat disc. @p normal is the unit outward normal. Only the face looking at the
+ * ray counts: an exit through a back face is always preceded by a nearer entry.
+ */
+RC_HD bool intersectDisc(const glm::vec3& ro, const glm::vec3& rd, const glm::vec3& center,
+                         const glm::vec3& normal, float radius, float& t)
+{
+    const float facing = glm::dot(rd, normal);
+    if (facing >= 0.0f) return false;
+    t = glm::dot(center - ro, normal) / facing;
+    const glm::vec3 offset = ro + t * rd - center;
+    return t > 0.0f && glm::dot(offset, offset) <= radius * radius;
+}
+
+/** Ray / cylinder closed by a disc at each end. rd must be unit length. */
+RC_HD Hit intersectCylinderCapped(const glm::vec3& ro, const glm::vec3& rd,
+                                  const glm::vec3& pa, const glm::vec3& pb, float radius)
+{
+    Hit best = intersectCylinder(ro, rd, pa, pb, radius);
+    if (!kCylinderCapsEnabled) return best;
+
+    const glm::vec3 ba = pb - pa;
+    const float baba = glm::dot(ba, ba);
+    if (!(baba > 1e-20f)) return best;  // degenerate: no axis, no caps
+    const glm::vec3 axis = ba * inverseSqrt(baba);
+
+    float t = 0.0f;
+    if (intersectDisc(ro, rd, pa, -axis, radius, t) && (!best.valid || t < best.t)) {
+        best.t = t;
+        best.normal = -axis;
+        best.valid = true;
+    }
+    if (intersectDisc(ro, rd, pb, axis, radius, t) && (!best.valid || t < best.t)) {
+        best.t = t;
+        best.normal = axis;
+        best.valid = true;
+    }
+    return best;
+}
+
+/** Compile-time selection between the open tube and the capped one (no runtime branch). */
+template <bool Caps>
+RC_HD Hit intersectCylinderWith(const glm::vec3& ro, const glm::vec3& rd,
+                                const glm::vec3& pa, const glm::vec3& pb, float radius)
+{
+    if constexpr (Caps) return intersectCylinderCapped(ro, rd, pa, pb, radius);
+    else return intersectCylinder(ro, rd, pa, pb, radius);
+}
+
 // ─────────── Visibility buffer ───────────
 
 constexpr unsigned long long kEmptyVisibility = ~0ull;
@@ -220,36 +277,71 @@ RC_HD glm::vec3 shadePoint(const glm::vec3& base) { return base * kPointLambert 
 /** Color channel in [0,1] to a byte. */
 RC_HD unsigned char toByte(float channel) { return (unsigned char)(channel * 255.0f); }
 
+/** Per-sphere color 0xAABBGGRR (bytes R,G,B,A) to a [0,1] RGB triple. */
+RC_HD glm::vec3 unpackColor(unsigned int rgba)
+{
+    return glm::vec3((float)(rgba & 0xFFu), (float)((rgba >> 8) & 0xFFu),
+                     (float)((rgba >> 16) & 0xFFu)) * (1.0f / 255.0f);
+}
+
 /**
  * Deferred shading of one pixel: decodes its visibility word and rebuilds the hit
  * from the primitive data. Spheres are (center, radius); cylinders index into them.
+ *
+ * @param colors  One color per sphere, or null for the uniform atom/bond colors. A
+ *                cylinder takes the color of the sphere at its nearer end.
+ * @param caps    The cylinders were rasterized with end caps.
  */
 RC_HD glm::vec3 resolvePixel(const RayCamera& cam, unsigned long long word, int px, int py,
-                             const glm::vec4* spheres, const CylinderIndex* cylinders)
+                             const glm::vec4* spheres, const CylinderIndex* cylinders,
+                             const unsigned int* colors = nullptr, bool caps = false)
 {
     if (word == kEmptyVisibility) return backgroundColor();
 
     const unsigned int id = visibilityPrimitive(word);
     const unsigned int index = primitiveIndex(id);
     const bool cylinder = isCylinderId(id);
-    const glm::vec3 base = cylinder ? bondColor() : atomColor();
-    if (isPointId(id)) return shadePoint(base);
+
+    if (isPointId(id)) {
+        // Sub-pixel: no hit to reconstruct, a bond blends both of its colors.
+        glm::vec3 base = cylinder ? bondColor() : atomColor();
+        if (colors) {
+            if (cylinder) {
+                const CylinderIndex bond = cylinders[index];
+                base = 0.5f * (unpackColor(colors[bond.sphereIndexA]) + unpackColor(colors[bond.sphereIndexB]));
+            } else {
+                base = unpackColor(colors[index]);
+            }
+        }
+        return shadePoint(base);
+    }
 
     const glm::vec3 rd = primaryRay(cam, px, py);
     // The raster pass already established the hit, so only the normal is needed:
     // Hit::valid is ignored to tolerate rounding differences at silhouettes.
     Hit hit;
+    glm::vec3 base;
     if (cylinder) {
         const CylinderIndex bond = cylinders[index];
         const glm::vec3 pa = glm::vec3(spheres[bond.sphereIndexA]);
         const glm::vec3 pb = glm::vec3(spheres[bond.sphereIndexB]);
-        hit = intersectCylinder(cam.position, rd, pa, pb,
-                                effectiveCylinderRadius(cam, pa, pb, bond.radius));
+        const float radius = effectiveCylinderRadius(cam, pa, pb, bond.radius);
+        hit = caps ? intersectCylinderCapped(cam.position, rd, pa, pb, radius)
+                   : intersectCylinder(cam.position, rd, pa, pb, radius);
+        if (colors) {
+            // Nearer half by projection of the hit on the axis.
+            const glm::vec3 ba = pb - pa;
+            const float along = glm::dot(cam.position + hit.t * rd - pa, ba);
+            base = unpackColor(colors[along < 0.5f * glm::dot(ba, ba) ? bond.sphereIndexA : bond.sphereIndexB]);
+        } else {
+            base = bondColor();
+        }
     } else {
         const glm::vec4 sphere = spheres[index];
         const glm::vec3 center = glm::vec3(sphere);
         hit = intersectSphere(cam.position, rd, center,
                               effectiveSphereRadius(cam, center, sphere.w));
+        base = colors ? unpackColor(colors[index]) : atomColor();
     }
     return shadeLambert(base, hit.normal, rd);
 }

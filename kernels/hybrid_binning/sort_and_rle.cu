@@ -25,13 +25,14 @@ struct ExtractTileId {
 using TileIdIterator = thrust::transform_iterator<ExtractTileId, const unsigned long long*, unsigned int>;
 
 /** Sort 64-bit pairs (tile_id in high 32 bits), run RLE on tile_id, build tile offsets.
- *  Entity index = low 32 bits, extracted in tiled raster.
+ *  tile_bits is the number of bits that totalTiles - 1 needs. Entity index = low 32 bits, extracted in tiled raster.
  *  Uses TransformInputIterator to extract tile_id on-the-fly, avoiding a separate kernel + buffer. */
 extern "C" void sortPairs64AndBuildTileOffsets(
     unsigned long long* d_pairs_in,
     unsigned long long* d_pairs_out,
     unsigned int num_pairs,
     unsigned int total_tiles,
+    unsigned int tile_bits,
     unsigned int* d_tile_offsets,
     unsigned int* d_unique_out,
     unsigned int* d_counts_out,
@@ -50,14 +51,15 @@ extern "C" void sortPairs64AndBuildTileOffsets(
         return;
     }
 
-    // 1) Radix sort 64-bit pairs (sorts by full key: tile_id in high 32 bits, then entity_id)
+    // 1) Radix sort 64-bit pairs by tile id only: just the bits [32, 32 + tile_bits) vary.
+    //    The order inside a tile is irrelevant, the raster keeps the minimum of packed words.
     cub::DeviceRadixSort::SortKeys(
         d_temp_storage_sort64,
         temp_storage_bytes_sort64,
         d_pairs_in,
         d_pairs_out,
         num_pairs,
-        0, 64,
+        32, 32 + (int)tile_bits,
         stream);
 
     // 2) Run-length encode: TransformInputIterator extracts tile_id (high 32 bits) lazily from sorted pairs

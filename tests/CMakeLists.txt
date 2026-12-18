@@ -84,3 +84,7 @@ find_package(OpenMP)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(test_ray_intersection PRIVATE OpenMP::OpenMP_CXX)
 endif()
+
+# raycast.cuh is compiled as host code: the functions the CUDA rasterizers share.
+add_unit_test(test_raycast test_raycast.cpp)
+target_include_directories(test_raycast PRIVATE ${CMAKE_SOURCE_DIR}/kernels)
