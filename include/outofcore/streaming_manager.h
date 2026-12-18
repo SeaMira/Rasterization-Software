@@ -4,21 +4,32 @@
  *        dedicated copy stream. Inspired by the brick cache of GigaVoxels
  *        (Crassin et al. 2009).
  *
- * The render thread never waits for the disk. A block that is not in the pool
- * is simply absent from the slot map (and is not drawn) until it arrives.
+ * The render thread never waits for the disk or for the GPU. A block that is not
+ * in the pool is simply absent from the slot map (and is not drawn) until it
+ * arrives.
  *
  * Per frame, in this order:
  *   1. beginUploads()    copy the blocks read since the last frame to the pool,
  *                        on the copy stream.
  *   2. publishUploads()  the render stream waits for that copy, then applies the
  *                        slot map changes.
- *   3. endFrame()        once the render stream is idle: refresh the LRU and
- *                        hand the new requests to the I/O thread.
+ *   3. markFrameEnd()    after the last kernel of the frame: records the event
+ *                        the next scatter waits for.
+ *   4. endFrame()        whenever the frame's readbacks have arrived (they may
+ *                        lag by a frame or two): refresh the LRU and hand the
+ *                        new requests to the I/O thread.
  *
- * Slot safety: a slot is only reassigned if its block was not in the visible
- * list of the last completed frame. No kernel of that frame is still running,
- * and every later kernel runs after publishUploads(), so none reads a slot while
- * it is being overwritten. This makes a single pool enough (no double buffer).
+ * Slot safety. The scatter that overwrites a slot waits, on the GPU, for the end
+ * of the previous frame (markFrameEnd), so no kernel of an earlier frame can still
+ * be reading the pool, the lists built from it or the slot map. Kernels of the
+ * next frame run after publishUploads(), so they only see consistent slots. The
+ * CPU never has to wait for any of it. endFrame() only steers which slot is
+ * evicted: a slot whose block was in the visible list of the newest consumed
+ * frame is kept, and when every slot is kept the newly read block is dropped.
+ *
+ * The host staging memory of an upload (pinned) is only reused once the GPU work
+ * that reads it has finished (an event per upload set, polled, never waited for).
+ * With every set busy no upload is started that frame.
  */
 
 #ifndef OOC_STREAMING_MANAGER_H
@@ -47,6 +58,9 @@ public:
     StreamingManager() = default;
     ~StreamingManager();
 
+    StreamingManager(const StreamingManager&) = delete;
+    StreamingManager& operator=(const StreamingManager&) = delete;
+
     /**
      * Allocate the pool and staging buffers and start the I/O thread.
      *
@@ -64,24 +78,31 @@ public:
                     int atomsPerBlock,
                     int maxRequestsPerFrame);
 
+    /** Stops the I/O thread and frees everything. The render stream must be idle. */
     void destroy();
 
-    /** Start copying the blocks the I/O thread has finished. Never blocks on disk. */
+    /** Start copying the blocks the I/O thread has finished. Never blocks. */
     void beginUploads();
 
     /** Make the blocks of beginUploads() visible to later work of renderStream. */
     void publishUploads(cudaStream_t renderStream);
 
+    /** Call after the last kernel of a frame that used the pool or the slot map. */
+    void markFrameEnd(cudaStream_t renderStream);
+
     /**
-     * Close the frame. The caller must have synchronized the render stream.
+     * Close a frame whose results are on the host. May be called late; frames
+     * must be closed in order.
      *
-     * @param usedBlockIds  Blocks of this frame's visible list, front to back.
+     * @param usedBlockIds  Blocks of the frame's visible list, front to back.
      * @param requestIds    Blocks of that list that were not resident.
      */
     void endFrame(const uint32_t* usedBlockIds, uint32_t usedCount,
                   const uint32_t* requestIds, uint32_t requestCount);
 
     glm::vec4* getAtomPool() const { return m_d_atomPool; }
+    /** Original scene index of each pooled atom, parallel to getAtomPool(). */
+    uint32_t*  getIdPool()   const { return m_d_idPool; }
     int32_t*   getSlotMap()  const { return m_d_slotMap; }
 
     int getNumSlots() const { return m_numSlots; }
@@ -91,7 +112,24 @@ public:
     size_t deviceMemoryBytes() const;
 
 private:
+    /** Host side of one upload; stays busy until the GPU has consumed it. */
+    struct UploadSet {
+        std::vector<LoadedBlock> batch;
+        unsigned int* h_slotOffsets = nullptr;
+        int32_t*      h_slotIds     = nullptr;
+        unsigned int* h_atomCounts  = nullptr;
+        uint32_t*     h_mapBlockIds = nullptr;
+        int32_t*      h_mapSlots    = nullptr;
+        unsigned int  numUploads    = 0;
+        unsigned int  numMapUpdates = 0;
+        cudaEvent_t   copyDone      = nullptr;  ///< Recorded on the copy stream.
+        cudaEvent_t   published     = nullptr;  ///< Recorded on the render stream.
+        bool          busy          = false;
+    };
+
     void moveToMostRecent(int slot);
+    void releaseFinishedSets();
+    void freeEverything();
 
     AsyncBlockLoader              m_loader;
     std::vector<OocBlockMetadata> m_blockMeta;
@@ -102,8 +140,10 @@ private:
 
     // Device
     glm::vec4*    m_d_atomPool    = nullptr;
+    uint32_t*     m_d_idPool      = nullptr;
     int32_t*      m_d_slotMap     = nullptr;  ///< block id -> slot, -1 if absent
     glm::vec4*    m_d_staging     = nullptr;
+    uint32_t*     m_d_stagingIds  = nullptr;
     unsigned int* m_d_slotOffsets = nullptr;
     int32_t*      m_d_slotIds     = nullptr;
     unsigned int* m_d_atomCounts  = nullptr;
@@ -112,19 +152,16 @@ private:
 
     // Pinned host
     glm::vec4*    m_h_ring        = nullptr;  ///< Filled by the I/O thread
+    uint32_t*     m_h_ringIds     = nullptr;
     uint32_t      m_ringChunks    = 0;
-    unsigned int* m_h_slotOffsets = nullptr;
-    int32_t*      m_h_slotIds     = nullptr;
-    unsigned int* m_h_atomCounts  = nullptr;
-    uint32_t*     m_h_mapBlockIds = nullptr;
-    int32_t*      m_h_mapSlots    = nullptr;
+
+    static constexpr int kUploadSets = 2;
+    UploadSet     m_sets[kUploadSets];
+    UploadSet*    m_current = nullptr;        ///< Set of the beginUploads() in progress
 
     cudaStream_t m_copyStream = nullptr;
-    cudaEvent_t  m_uploadDone = nullptr;
-
-    // Batch of the current frame
-    std::vector<LoadedBlock> m_batch;
-    unsigned int             m_numMapUpdates = 0;
+    cudaEvent_t  m_frameEnd   = nullptr;
+    bool         m_frameEndRecorded = false;
 
     // LRU: doubly linked list of slots, least recently used first. Index
     // m_numSlots is the list sentinel.

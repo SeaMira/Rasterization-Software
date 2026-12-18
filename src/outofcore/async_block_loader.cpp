@@ -16,7 +16,8 @@ AsyncBlockLoader::~AsyncBlockLoader()
 
 bool AsyncBlockLoader::start(const std::string& blockFilePath,
                              const std::vector<OocBlockMetadata>& blockMeta,
-                             glm::vec4* ring, uint32_t chunkCount, uint32_t atomsPerChunk)
+                             glm::vec4* ring, uint32_t* ringIds,
+                             uint32_t chunkCount, uint32_t atomsPerChunk)
 {
     stop();
     if (!m_reader.open(blockFilePath))
@@ -24,6 +25,7 @@ bool AsyncBlockLoader::start(const std::string& blockFilePath,
 
     m_blockMeta     = &blockMeta;
     m_ring          = ring;
+    m_ringIds       = ringIds;
     m_chunkCount    = chunkCount;
     m_atomsPerChunk = atomsPerChunk;
 
@@ -108,8 +110,8 @@ void AsyncBlockLoader::run()
         const OocBlockMetadata& meta = (*m_blockMeta)[id];
         uint32_t count = 0;
         if (meta.atomCount <= m_atomsPerChunk) {
-            count = m_reader.readBlockDirect(
-                meta, m_ring + static_cast<std::size_t>(chunk) * m_atomsPerChunk);
+            const std::size_t first = static_cast<std::size_t>(chunk) * m_atomsPerChunk;
+            count = m_reader.readBlockDirect(meta, m_ring + first, m_ringIds + first);
         }
         if (count == 0)
             std::cerr << "[OOC] Failed to read block " << id << std::endl;

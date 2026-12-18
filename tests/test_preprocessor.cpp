@@ -35,12 +35,20 @@ struct Scene {
     OocConfig config;
     ooc::PreprocessResult result;
 
-    Scene(uint32_t atomCount, int atomsPerBlock, int blocksPerLeaf, int maxDepth)
+    std::vector<uint32_t> colors;  // Empty unless the test asked for colors.
+
+    Scene(uint32_t atomCount, int atomsPerBlock, int blocksPerLeaf, int maxDepth, bool withColors = false)
         : atoms(makeAtoms(atomCount)) {
         config.atomsPerBlock = atomsPerBlock;
         config.blocksPerLeaf = blocksPerLeaf;
         config.maxOctreeDepth = maxDepth;
-        result = ooc::preprocess(atoms.data(), atomCount, dir.path.string(), config);
+        if (withColors) {
+            // Red for even atoms, blue for odd ones; the alpha byte is set too.
+            colors.resize(atomCount);
+            for (uint32_t i = 0; i < atomCount; ++i) colors[i] = (i % 2 == 0) ? 0xFF0000FFu : 0xFFFF0000u;
+        }
+        result = ooc::preprocess(atoms.data(), atomCount, dir.path.string(), config, false,
+                                 withColors ? colors.data() : nullptr);
     }
 };
 
@@ -136,6 +144,25 @@ TEST_CASE("every atom is in exactly one block and inside that block's AABB") {
     CHECK(sortedAtoms(readBack) == sortedAtoms(s.atoms));
 }
 
+TEST_CASE("the block file keeps the original index of every atom") {
+    Scene s(3000, 100, 4, 10);
+    ooc::BlockFileReader reader;
+    REQUIRE(reader.open(s.result.blockFilePath));
+
+    std::vector<int> seen(s.atoms.size(), 0);
+    for (const auto& block : s.result.blocks) {
+        std::vector<glm::vec4> buffer(block.atomCount);
+        std::vector<uint32_t> ids(block.atomCount);
+        REQUIRE(reader.readBlockDirect(block, buffer.data(), ids.data()) == block.atomCount);
+        for (uint32_t i = 0; i < block.atomCount; ++i) {
+            REQUIRE(ids[i] < s.atoms.size());
+            CHECK(buffer[i] == s.atoms[ids[i]]);  // The index recovers the atom exactly.
+            seen[ids[i]]++;
+        }
+    }
+    CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+}
+
 TEST_CASE("octree references every block once and parents contain their children") {
     SUBCASE("default-like tree") {
         Scene s(5000, 32, 4, 10);
@@ -165,6 +192,29 @@ TEST_CASE("LOD ranges stay inside the LOD buffer and respect the per-node cap") 
         CHECK(node.lodCount > 0);
         CHECK(node.lodCount <= OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE);
         CHECK(static_cast<size_t>(node.lodOffset) + node.lodCount <= r.lodAtoms.size());
+    }
+}
+
+TEST_CASE("every LOD proxy has an info word, with the mean color of its block") {
+    SUBCASE("without colors the proxies use the default atom color") {
+        Scene s(5000, 32, 4, 10);
+        REQUIRE(s.result.lodInfo.size() == s.result.lodAtoms.size());
+        for (uint32_t info : s.result.lodInfo) {
+            CHECK((info & OOC_INFO_PROXY_BIT) != 0);
+            CHECK((info & OOC_INFO_COLOR_MASK) == OOC_DEFAULT_ATOM_RGB);
+        }
+    }
+    SUBCASE("with colors they take the block mean") {
+        Scene s(5000, 32, 4, 10, true);
+        REQUIRE(s.result.lodInfo.size() == s.result.lodAtoms.size());
+        for (uint32_t info : s.result.lodInfo) {
+            CHECK((info & OOC_INFO_PROXY_BIT) != 0);
+            const uint32_t r = info & 0xFFu, g = (info >> 8) & 0xFFu, b = (info >> 16) & 0xFFu;
+            CHECK(g == 0);
+            // Half the atoms are pure red and half pure blue: a mean of both, never pure.
+            CHECK(r + b >= 200);
+            CHECK(r + b <= 255);
+        }
     }
 }
 

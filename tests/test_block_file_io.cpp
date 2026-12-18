@@ -16,11 +16,13 @@ struct Written {
     TempDir dir;
     std::string path = dir.file("blocks.bin");
     std::vector<glm::vec4> atoms;
+    std::vector<uint32_t> originalIndices;  // Reversed: atom i of the file was atom count-1-i.
     std::vector<OocBlockMetadata> blocks;
 
-    Written(uint32_t count, int atomsPerBlock) : atoms(makeAtoms(count)) {
+    Written(uint32_t count, int atomsPerBlock) : atoms(makeAtoms(count)), originalIndices(count) {
+        for (uint32_t i = 0; i < count; ++i) originalIndices[i] = count - 1 - i;
         REQUIRE(ooc::writeBlockFile(path, atoms.data(), count, glm::vec3(-100), glm::vec3(100),
-                                    atomsPerBlock, blocks));
+                                    atomsPerBlock, blocks, originalIndices.data()));
     }
 };
 
@@ -34,11 +36,29 @@ TEST_CASE("writeBlockFile then readBlock returns the atoms in order") {
     size_t next = 0;
     for (const auto& block : w.blocks) {
         std::vector<glm::vec4> out;
-        REQUIRE(ooc::readBlock(w.path, block, out));
+        std::vector<uint32_t> ids;
+        REQUIRE(ooc::readBlock(w.path, block, out, &ids));
         REQUIRE(out.size() == block.atomCount);
-        for (const auto& a : out) CHECK(a == w.atoms[next++]);
+        REQUIRE(ids.size() == block.atomCount);
+        for (size_t i = 0; i < out.size(); ++i, ++next) {
+            CHECK(out[i] == w.atoms[next]);
+            CHECK(ids[i] == w.originalIndices[next]);
+        }
     }
     CHECK(next == w.atoms.size());
+}
+
+TEST_CASE("without original indices the file stores the identity") {
+    TempDir dir;
+    const auto atoms = makeAtoms(30);
+    std::vector<OocBlockMetadata> blocks;
+    REQUIRE(ooc::writeBlockFile(dir.file("blocks.bin"), atoms.data(), 30, glm::vec3(-100), glm::vec3(100),
+                                16, blocks));
+    std::vector<glm::vec4> out;
+    std::vector<uint32_t> ids;
+    REQUIRE(ooc::readBlock(dir.file("blocks.bin"), blocks[1], out, &ids));
+    REQUIRE(ids.size() == 14);
+    for (uint32_t i = 0; i < ids.size(); ++i) CHECK(ids[i] == 16 + i);
 }
 
 TEST_CASE("BlockFileReader reads blocks in any order") {
@@ -49,9 +69,14 @@ TEST_CASE("BlockFileReader reads blocks in any order") {
 
     for (int b : {2, 0, 1, 2}) {
         std::vector<glm::vec4> out(w.blocks[b].atomCount);
-        REQUIRE(reader.readBlockDirect(w.blocks[b], out.data()) == w.blocks[b].atomCount);
+        std::vector<uint32_t> ids(w.blocks[b].atomCount);
+        REQUIRE(reader.readBlockDirect(w.blocks[b], out.data(), ids.data()) == w.blocks[b].atomCount);
         CHECK(std::equal(out.begin(), out.end(), w.atoms.begin() + b * 100));
+        CHECK(std::equal(ids.begin(), ids.end(), w.originalIndices.begin() + b * 100));
     }
+    // The indices are optional.
+    std::vector<glm::vec4> out(w.blocks[0].atomCount);
+    CHECK(reader.readBlockDirect(w.blocks[0], out.data()) == w.blocks[0].atomCount);
     reader.close();
     CHECK_FALSE(reader.isOpen());
 }
@@ -62,11 +87,15 @@ TEST_CASE("block file header and block metadata describe the data") {
     OocBlockFileHeader header{};
     in.read(reinterpret_cast<char*>(&header), sizeof(header));
     CHECK(header.magic == OOC_BLOCK_FILE_MAGIC);
+    CHECK(header.version == OOC_BLOCK_FILE_VERSION);
     CHECK(header.numBlocks == 3);
     CHECK(header.atomsPerBlock == 100);
     CHECK(header.sceneMin == glm::vec3(-100));
     CHECK(header.sceneMax == glm::vec3(100));
     CHECK(w.blocks[0].fileOffset == sizeof(header));
+    // Each block: aabb (2 vec3), count, atoms, original indices.
+    const uint64_t blockBytes = 2 * sizeof(glm::vec3) + sizeof(uint32_t) + 100 * (sizeof(glm::vec4) + sizeof(uint32_t));
+    CHECK(w.blocks[1].fileOffset == sizeof(header) + blockBytes);
 
     for (size_t b = 0; b < w.blocks.size(); ++b) {
         const auto& block = w.blocks[b];
@@ -105,12 +134,42 @@ TEST_CASE("BlockFileReader rejects a truncated block") {
     ooc::BlockFileReader reader;
     REQUIRE(reader.open(w.path));
     std::vector<glm::vec4> out(w.blocks[0].atomCount);
-    CHECK(reader.readBlockDirect(w.blocks[0], out.data()) == 0);
+    std::vector<uint32_t> ids(w.blocks[0].atomCount);
+    CHECK(reader.readBlockDirect(w.blocks[0], out.data(), ids.data()) == 0);
+}
+
+TEST_CASE("BlockFileReader refuses files of another layout version") {
+    Written w(100, 100);
+    {
+        // Version 1 files had no original indices: rewrite the version field in place.
+        std::fstream f(w.path, std::ios::in | std::ios::out | std::ios::binary);
+        OocBlockFileHeader header{};
+        f.read(reinterpret_cast<char*>(&header), sizeof(header));
+        header.version = OOC_BLOCK_FILE_VERSION - 1;
+        f.seekp(0);
+        f.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    }
+    ooc::BlockFileReader reader;
+    CHECK_FALSE(reader.open(w.path));
+    CHECK_FALSE(reader.isOpen());
+}
+
+TEST_CASE("BlockFileReader refuses a file that is not a block file") {
+    TempDir dir;
+    {
+        std::ofstream f(dir.file("junk.bin"), std::ios::binary);
+        const std::vector<char> junk(256, 'x');
+        f.write(junk.data(), junk.size());
+    }
+    ooc::BlockFileReader reader;
+    CHECK_FALSE(reader.open(dir.file("junk.bin")));
 }
 
 TEST_CASE("readBlock rejects a truncated block") {
     Written w(100, 100);
     std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 16);
     std::vector<glm::vec4> out;
-    CHECK_FALSE(ooc::readBlock(w.path, w.blocks[0], out));
+    std::vector<uint32_t> ids;
+    CHECK_FALSE(ooc::readBlock(w.path, w.blocks[0], out, &ids));
+    CHECK(ids.empty());
 }

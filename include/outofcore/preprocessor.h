@@ -37,6 +37,7 @@ struct PreprocessResult {
     std::vector<OocOctreeNode>    octreeNodes;
     std::vector<uint32_t>        blockIndexBuffer;  ///< For leaves, blockRangeStart/End index here
     std::vector<glm::vec4>       lodAtoms;          ///< LOD atom buffer (referenced by octreeNodes[i].lodOffset)
+    std::vector<uint32_t>        lodInfo;           ///< One info word per LOD atom (OOC_INFO_PROXY_BIT | RGB)
     glm::vec3                    sceneMin;
     glm::vec3                    sceneMax;
     PreprocessMetrics            metrics;
@@ -54,13 +55,17 @@ struct PreprocessResult {
  * @param numAtoms    Total atom count.
  * @param outputDir   Directory where the block file is written.
  * @param verbose     If true, prints step-by-step octree construction to stdout.
+ * @param colors      Optional color of each atom (0xAABBGGRR, original order). It
+ *                    only feeds the LOD proxies, which take the mean color of their
+ *                    block; atoms keep their original index in the block file.
  * @return PreprocessResult with all metadata needed at runtime.
  */
 PreprocessResult preprocess(const glm::vec4* atoms,
                             uint32_t numAtoms,
                             const std::string& outputDir,
                             const OocConfig& config,
-                            bool verbose = false);
+                            bool verbose = false,
+                            const uint32_t* colors = nullptr);
 
 } // namespace ooc
 

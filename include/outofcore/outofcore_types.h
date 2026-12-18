@@ -34,6 +34,25 @@ static constexpr float OOC_DEFAULT_LOD_AREA_THRESHOLD = 0.005f; ///< Projected a
  */
 static constexpr uint64_t OOC_BLOCK_FILE_MAGIC = 0x4F4F43424C4B4454ULL;
 
+/**
+ * Block file layout version. Bump it whenever the layout changes: readers refuse
+ * other versions, so an old file is rebuilt instead of being misread.
+ *   1: per block [aabb, count, atoms]
+ *   2: per block [aabb, count, atoms, original atom indices]
+ */
+static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 2;
+
+/**
+ * Per-atom info word of the lists the rasterizer draws.
+ *   bit 31 clear: a streamed atom; the word is its index in the original scene.
+ *   bit 31 set:   a LOD proxy standing for many atoms; bits 0..23 are its RGB
+ *                 (R in the low byte, like SceneData::colors).
+ */
+static constexpr uint32_t OOC_INFO_PROXY_BIT   = 0x80000000u;
+static constexpr uint32_t OOC_INFO_COLOR_MASK  = 0x00FFFFFFu;
+/** The uniform atom color (0.8, 0.1, 0.1) as bytes, for scenes without colors. */
+static constexpr uint32_t OOC_DEFAULT_ATOM_RGB = 0x001919CCu;
+
 // ─────────────────── Occlusion method enum ───────────────────
 
 enum class OocOcclusionMethod : int {
@@ -115,17 +134,7 @@ struct OocConstants {
     int       atomsPerBlock;
     int       occlusionMethod;
 
-    /** Pre-computed screen ray casting (camera space). */
-    glm::vec3 rayStart;
-    glm::vec3 dx;
-    glm::vec3 dy;
-    glm::vec3 right;
-    glm::vec3 up;
     glm::vec3 front;
-
-    /** Raster color constants (atoms). */
-    glm::vec3 atomsColor;
-    float     diffuse;
 
     float     nearPlane;
     float     farPlane;
@@ -142,7 +151,7 @@ struct OocBlockFileHeader {
     uint32_t  numBlocks;
     uint32_t  atomsPerBlock;
     glm::vec3 sceneMin;
-    float     _pad0;
+    uint32_t  version;      ///< OOC_BLOCK_FILE_VERSION
     glm::vec3 sceneMax;
     float     _pad1;
 };
@@ -158,7 +167,7 @@ struct OocBlockDepthInfo {
     float    screenMaxX;
     float    screenMaxY;
     uint32_t atomCount;
-    float    minNdcDepth;    ///< Closest NDC depth of the AABB (for HiZ test)
+    float    minViewDepth;   ///< Closest view depth of the AABB, 0 if it reaches the near plane (HiZ test)
     float    screenMinU;     ///< UV-space min X (0..1) for HiZ sampling
     float    screenMinV;     ///< UV-space min Y (0..1) for HiZ sampling
     float    screenMaxU;     ///< UV-space max X (0..1) for HiZ sampling

@@ -20,7 +20,8 @@ bool writeBlockFile(const std::string& path,
                     glm::vec3 sceneMin,
                     glm::vec3 sceneMax,
                     int atomsPerBlock,
-                    std::vector<OocBlockMetadata>& blocks)
+                    std::vector<OocBlockMetadata>& blocks,
+                    const uint32_t* originalIndices)
 {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) {
@@ -38,9 +39,11 @@ bool writeBlockFile(const std::string& path,
     header.atomsPerBlock = apb;
     header.sceneMin     = sceneMin;
     header.sceneMax     = sceneMax;
+    header.version      = OOC_BLOCK_FILE_VERSION;
     fwrite(&header, sizeof(header), 1, f);
 
     uint64_t offset = sizeof(header);
+    std::vector<uint32_t> ids(apb);
 
     for (uint32_t b = 0; b < numBlocks; b++) {
         uint32_t start = b * apb;
@@ -69,8 +72,12 @@ bool writeBlockFile(const std::string& path,
         fwrite(&bboxMax,  sizeof(glm::vec3), 1, f);
         fwrite(&count,    sizeof(uint32_t),  1, f);
         fwrite(atoms + start, sizeof(glm::vec4), count, f);
+        for (uint32_t i = 0; i < count; i++)
+            ids[i] = originalIndices ? originalIndices[start + i] : start + i;
+        fwrite(ids.data(), sizeof(uint32_t), count, f);
 
-        offset += 2 * sizeof(glm::vec3) + sizeof(uint32_t) + count * sizeof(glm::vec4);
+        offset += 2 * sizeof(glm::vec3) + sizeof(uint32_t)
+                + static_cast<uint64_t>(count) * (sizeof(glm::vec4) + sizeof(uint32_t));
     }
 
     fclose(f);
@@ -80,7 +87,8 @@ bool writeBlockFile(const std::string& path,
 
 bool readBlock(const std::string& path,
                const OocBlockMetadata& meta,
-               std::vector<glm::vec4>& outAtoms)
+               std::vector<glm::vec4>& outAtoms,
+               std::vector<uint32_t>* outOriginalIndices)
 {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) return false;
@@ -102,7 +110,14 @@ bool readBlock(const std::string& path,
         outAtoms.resize(count);
         ok = fread(outAtoms.data(), sizeof(glm::vec4), count, f) == count;
     }
-    if (!ok) outAtoms.clear();
+    if (ok && outOriginalIndices) {
+        outOriginalIndices->resize(count);
+        ok = fread(outOriginalIndices->data(), sizeof(uint32_t), count, f) == count;
+    }
+    if (!ok) {
+        outAtoms.clear();
+        if (outOriginalIndices) outOriginalIndices->clear();
+    }
 
     fclose(f);
     return ok;
@@ -119,6 +134,19 @@ bool BlockFileReader::open(const std::string& path) {
         std::cerr << "[OOC] BlockFileReader: failed to open " << path << std::endl;
         return false;
     }
+
+    OocBlockFileHeader header{};
+    if (fread(&header, sizeof(header), 1, m_file) != 1 || header.magic != OOC_BLOCK_FILE_MAGIC) {
+        std::cerr << "[OOC] BlockFileReader: " << path << " is not a block file" << std::endl;
+        close();
+        return false;
+    }
+    if (header.version != OOC_BLOCK_FILE_VERSION) {
+        std::cerr << "[OOC] BlockFileReader: " << path << " has layout version " << header.version
+                  << ", expected " << OOC_BLOCK_FILE_VERSION << "; it must be rebuilt" << std::endl;
+        close();
+        return false;
+    }
     return true;
 }
 
@@ -127,7 +155,8 @@ void BlockFileReader::close() {
 }
 
 uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
-                                           glm::vec4* outBuffer)
+                                           glm::vec4* outBuffer,
+                                           uint32_t* outOriginalIndices)
 {
     if (!m_file) return 0;
 
@@ -143,7 +172,10 @@ uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
     if (fread(&aabbMax, sizeof(glm::vec3), 1, m_file) != 1) return 0;
     if (fread(&count,   sizeof(uint32_t),  1, m_file) != 1) return 0;
 
+    if (count != meta.atomCount) return 0;
     if (fread(outBuffer, sizeof(glm::vec4), count, m_file) != count) return 0;
+    if (outOriginalIndices &&
+        fread(outOriginalIndices, sizeof(uint32_t), count, m_file) != count) return 0;
     return count;
 }
 
