@@ -51,6 +51,7 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/ux/cinematic/camera_controlled_movement.h
     ${CMAKE_SOURCE_DIR}/include/ux/cinematic/benchmark.h
     ${CMAKE_SOURCE_DIR}/include/ux/profiler/profiler.h
+    ${CMAKE_SOURCE_DIR}/include/ux/harness/harness.h
     
     # Visualization (OpenGL)
     ${CMAKE_SOURCE_DIR}/include/vis/compute_shader_program.h
@@ -134,6 +135,7 @@ set(CORE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/ux/cinematic/camera_controlled_movement.cpp
     ${CMAKE_SOURCE_DIR}/src/ux/cinematic/benchmark.cpp
     ${CMAKE_SOURCE_DIR}/src/ux/profiler/profiler.cpp
+    ${CMAKE_SOURCE_DIR}/src/ux/harness/harness.cpp
     
     # Visualization (OpenGL)
     ${CMAKE_SOURCE_DIR}/src/vis/compute_shader_program.cpp

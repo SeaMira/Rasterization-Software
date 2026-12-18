@@ -83,6 +83,11 @@ public:
      */
     void setCheckpoint(int checkpoint_id);
 
+    /** @brief Places the camera between checkpoint @p index and the next one (verification harness). */
+    void setPose(int index, float progress);
+
+    inline int checkpointCount() const { return static_cast<int>(m_checkpoints.size()); }
+
     /**
      * @brief go to the last checkpoint.
      * 

@@ -2,10 +2,13 @@
 #define _APP_SDL_GL_H_
 
 #include <iostream>
+#include <string>
+#include <vector>
 #include <glad/glad.h>
 #include <SDL3/SDL.h>
 #include <backends/imgui_impl_opengl3.h>
 #include "vis/window.h"
+#include "ux/harness/harness.h"
 
 /**
  * @class AppOpenGL
@@ -78,12 +81,13 @@ public:
         
         // Actualizar pantalla
         renderFrame();
+        captureHarnessScreenshot();
         startRenderImGui();
         m_ui->render();
         presentRenderImGui();
         presentFrame();
     
-        return running;
+        return running && harness::endFrame();
     }
 
     /** 
@@ -107,12 +111,13 @@ public:
         
         // Actualizar pantalla
         renderFrame(width, height);
+        captureHarnessScreenshot();
         startRenderImGui();
         m_ui->render();
         presentRenderImGui();
         presentFrame();
     
-        return running;
+        return running && harness::endFrame();
     }
 
     /** 
@@ -183,6 +188,22 @@ public:
     inline SDL_GLContext getContext() { return m_glContext; }
 
 protected:
+
+    /** @brief Saves the back buffer (without the UI) when the verification harness asks for it. */
+    void captureHarnessScreenshot()
+    {
+        std::string path;
+        if (!harness::screenshotDue(path)) return;
+        std::vector<unsigned char> pixels(static_cast<size_t>(m_width) * m_height * 4);
+        GLint previousRead = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
+        harness::saveBmp(path, pixels.data(), m_width, m_height, true);
+    }
     
     /** 
      * @brief function for starting graphic context.
@@ -213,6 +234,8 @@ protected:
 
         if (GLVersion.major < 4 || (GLVersion.major == 4 && GLVersion.minor < 5)) 
             throw std::runtime_error("OpenGL 4.5 is not supported");
+
+        if (harness::disableVsync()) SDL_GL_SetSwapInterval(0);
         
 
     }

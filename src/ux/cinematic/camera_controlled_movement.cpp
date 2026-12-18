@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "ux/cinematic/camera_controlled_movement.h"
 
 
@@ -61,6 +62,17 @@ void CameraControlledPath::setCheckpoint(int checkpoint_id)
         m_camera->SetPosition(pointToCheck.position);
         m_camera->lookAtTarget(pointToCheck.target);
     }
+}
+
+void CameraControlledPath::setPose(int index, float progress)
+{
+    if (m_checkpoints.size() < 2) return;
+    m_currentIndex = std::clamp(index, 0, static_cast<int>(m_checkpoints.size()) - 2);
+    m_progress = progress;
+    const Checkpoint& start = m_checkpoints[m_currentIndex];
+    const Checkpoint& end = m_checkpoints[m_currentIndex + 1];
+    m_camera->SetPosition(glm::mix(start.position, end.position, m_progress));
+    m_camera->lookAtTarget(glm::mix(start.target, end.target, m_progress));
 }
 
 void CameraControlledPath::lastCheckpoint()
