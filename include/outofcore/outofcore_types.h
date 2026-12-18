@@ -135,14 +135,6 @@ struct OocConstants {
     int       lodTotalAtoms;     ///< Total atoms in the LOD buffer
 };
 
-// ─────────────────── Block pool slot (CPU side) ───────────────────
-
-struct OocBlockSlot {
-    uint32_t blockId        = UINT32_MAX;
-    uint64_t lastUsedFrame  = 0;
-    bool     valid          = false;
-};
-
 // ─────────────────── Block file header ───────────────────
 
 struct OocBlockFileHeader {
