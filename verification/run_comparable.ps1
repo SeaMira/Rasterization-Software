@@ -30,12 +30,13 @@ $failed = 0
 for ($pass = 1; $pass -le $Passes; $pass++) {
     foreach ($row in $matrix) {
         $group, $config, $targets = $row
-        $extra = if ($group -eq 'spheres') { @('--toggle', 'cylinders') } else { @() }
+        $extra = @{}
+        if ($group -eq 'spheres') { $extra.ExtraArgs = '--toggle', 'cylinders' }
         foreach ($target in $targets) {
             $warmup = if ($target -eq $ooc) { 60 } else { 20 }
             $frames = if ($target -eq $seq) { 120 } else { 240 }
             & (Join-Path $PSScriptRoot 'run_one.ps1') -Target $target -Config $config -Preset $Preset `
-                -OutDir "$OutDir/pass$pass/$group" -Frames $frames -Warmup $warmup -Poses '' -ExtraArgs $extra
+                -OutDir "$OutDir/pass$pass/$group" -Frames $frames -Warmup $warmup -Poses '' @extra
             if ($LASTEXITCODE -ne 0) { $failed++ }
         }
     }

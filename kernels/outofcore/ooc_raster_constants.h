@@ -17,7 +17,6 @@ struct OocRasterConstants {
     rc::RayCamera camera;
     int       screenWidth;
     int       screenHeight;
-    float     nearPlane;
     float     farPlane;  ///< View depth reported where nothing was drawn.
 };
 
