@@ -1,0 +1,5 @@
+{
+    "scene": { "file": "partial.cif" },
+    "render": { "screen_width": 640, "with_occlusion_culling": false },
+    "outofcore": { "atoms_per_block": "not a number" }
+}
