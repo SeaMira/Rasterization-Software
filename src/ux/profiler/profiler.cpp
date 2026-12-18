@@ -2,6 +2,7 @@
 #include <iostream>
 #include <fstream>
 #include "ux/profiler/profiler.h"
+#include "ux/harness/harness.h"
 
 Profiler::Profiler(Window& window, std::string frame_times_file, 
     std::string process_times_file, int sphere_count, int cylinder_count, int topMipmapLevel, double seconds_timer) : 
@@ -57,6 +58,7 @@ void Profiler::startSavingNextFrames(int checkpoint)
 
 void Profiler::updateProfiler(int checkpoint, int spheres_on_frustum, int visible_spheres, int cylinders_on_frustum, int visible_cylinders)
 {
+    if (!checking_frames && harness::consumeProfilerStart()) startSavingNextFrames(checkpoint);
     if (checking_frames)
     {
         m_frame_current_time = SDL_GetPerformanceCounter();

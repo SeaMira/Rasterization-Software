@@ -1,5 +1,6 @@
 #include "utils/scene_config_loader.h"
 #include "utils/benchmark_resources.h"
+#include "ux/harness/harness.h"
 #include <sstream>
 #include <algorithm>
 #include <cctype>
@@ -222,7 +223,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
 
 SceneSettings SceneConfigLoader::loadDefault() 
 {
-    return loadFromFile("assets/config/scene_config.json");
+    return loadFromFile(harness::configPath("assets/config/scene_config.json"));
 }
 
 void SceneConfigLoader::applyToGlobals(const SceneSettings& settings) 

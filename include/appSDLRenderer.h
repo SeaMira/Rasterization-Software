@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
 #include "vis/window.h"
+#include "ux/harness/harness.h"
 
 
 /**
@@ -85,12 +86,13 @@ public:
     
         // Actualizar pantalla
         renderFrame();
+        captureHarnessScreenshot();
         startRenderImGui();
         m_ui->render();
         presentRenderImGui();
         presentFrame();
     
-        return running;
+        return running && harness::endFrame();
     }
     
     /** 
@@ -140,6 +142,20 @@ public:
      */
     inline SDL_Renderer* getRenderer() const { return m_renderer; }
 protected:
+
+    /** @brief Saves the rendered frame (without the UI) when the verification harness asks for it. */
+    void captureHarnessScreenshot()
+    {
+        std::string path;
+        if (!harness::screenshotDue(path)) return;
+        SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+        if (!frame) return;
+        SDL_Surface* rgba = SDL_ConvertSurface(frame, SDL_PIXELFORMAT_RGBA32);
+        SDL_DestroySurface(frame);
+        if (!rgba) return;
+        harness::saveBmp(path, static_cast<const unsigned char*>(rgba->pixels), rgba->w, rgba->h, false);
+        SDL_DestroySurface(rgba);
+    }
     
 
     /** 
@@ -159,6 +175,7 @@ protected:
             std::cerr << "SDL_Renderer could not be created! SDL_Error: " << SDL_GetError() << std::endl;
             exit(1);
         }
+        if (harness::disableVsync()) SDL_SetRenderVSync(m_renderer, 0);
         m_texture = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, m_width, m_height);
         if (!m_texture) {
             std::cerr << "SDL_Texture could not be created! SDL_Error: " << SDL_GetError() << std::endl;

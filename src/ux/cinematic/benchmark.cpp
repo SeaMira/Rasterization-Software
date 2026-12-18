@@ -1,4 +1,5 @@
 #include "ux/cinematic/benchmark.h"
+#include "ux/harness/harness.h"
 
 Benchmark::Benchmark(CameraController& camera_controller, std::vector<std::pair<glm::vec3, glm::vec3>> checkpoints):
 m_camera_controller(&camera_controller), m_camera_path(*(camera_controller.cameraHandle()), *(camera_controller.inputHandle()))
@@ -75,6 +76,13 @@ void Benchmark::reset()
 
 void Benchmark::update()
 {
+    std::size_t index = 0;
+    float progress = 0.0f;
+    if (harness::cameraPose(static_cast<std::size_t>(m_camera_path.checkpointCount()), index, progress))
+    {
+        m_camera_path.setPose(static_cast<int>(index), progress);
+        return;
+    }
     if (m_camera_controller->onBenchmark())
     {
         checkInput();
