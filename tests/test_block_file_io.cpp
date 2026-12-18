@@ -108,8 +108,7 @@ TEST_CASE("BlockFileReader rejects a truncated block") {
     CHECK(reader.readBlockDirect(w.blocks[0], out.data()) == 0);
 }
 
-// Known bug: ooc::readBlock ignores fread results and returns true for a truncated file.
-TEST_CASE("readBlock rejects a truncated block" * doctest::skip()) {
+TEST_CASE("readBlock rejects a truncated block") {
     Written w(100, 100);
     std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 16);
     std::vector<glm::vec4> out;

@@ -92,16 +92,20 @@ bool readBlock(const std::string& path,
 #endif
 
     glm::vec3 aabbMin, aabbMax;
-    uint32_t count;
-    fread(&aabbMin, sizeof(glm::vec3), 1, f);
-    fread(&aabbMax, sizeof(glm::vec3), 1, f);
-    fread(&count,   sizeof(uint32_t),  1, f);
+    uint32_t count = 0;
+    bool ok = fread(&aabbMin, sizeof(glm::vec3), 1, f) == 1 &&
+              fread(&aabbMax, sizeof(glm::vec3), 1, f) == 1 &&
+              fread(&count,   sizeof(uint32_t),  1, f) == 1 &&
+              count == meta.atomCount;
 
-    outAtoms.resize(count);
-    fread(outAtoms.data(), sizeof(glm::vec4), count, f);
+    if (ok) {
+        outAtoms.resize(count);
+        ok = fread(outAtoms.data(), sizeof(glm::vec4), count, f) == count;
+    }
+    if (!ok) outAtoms.clear();
 
     fclose(f);
-    return true;
+    return ok;
 }
 
 // ─────────────────── Phase 5: Persistent BlockFileReader ───────────────────
