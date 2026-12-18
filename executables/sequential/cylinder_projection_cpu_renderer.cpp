@@ -373,8 +373,6 @@ void CpuRenderer::drawWithOcclusionCulling(Camera& cam, const render::FrameOptio
 
 void CpuRenderer::drawGui()
 {
-    if (ImGui::Checkbox("Occlusion culling", &m_occlusionCulling))
-        resetOcclusionState();
     if (m_occlusionCulling)
     {
         ImGui::Checkbox("Show HiZ level", &m_showHiz);

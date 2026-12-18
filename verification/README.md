@@ -64,6 +64,7 @@ new executable that uses those classes gets them for free.
 | `--screenshot <file.bmp>` + `--poses 0,195,-1` | hold each checkpoint (negative counts from the end) for W frames, save the back buffer **without the UI**; the 2nd and later poses get `_p<k>` in the name |
 | `--frame-csv <file>` | one line per timed frame: `frame,path_position,ms` (time between two presented frames) |
 | `--vsync off\|keep` | unattended runs switch vsync off (default `off`), like the thesis measurements |
+| `--toggle a,b` | flip these techniques while running, as their keys would: `spheres`, `cylinders`, `cylinder_caps`, `ambient_occlusion`, `ambient_occlusion_blur`, `outlines`, `occlusion_culling` |
 | `--profiler 1` | start the application's own `Profiler` (CSV in `media/csv/...`) when timing starts |
 
 `run_one.ps1` converts the BMPs to PNG. Poses `0,195,-1` are: inside the grid (first
@@ -135,3 +136,18 @@ pixels where "background or not" disagrees; background = the corner color of the
 and the **color** difference (share of pixels, foreground in both, with a channel off by more
 than `--threshold`, default 16). The exit code is 0, or 1 only if `--max-silhouette-pct` is
 given and exceeded. Needs `numpy` and `Pillow`.
+
+## Expected differences from the baseline
+
+The baseline was measured before the refactor. `compare.py` reports these differences, which are
+corrections or known costs and not regressions:
+
+* `std_gpu_cull` originally drew **no cylinders in any scene**: the cylinder shaders read the
+  spheres from SSBO binding 6, where they were never bound. Its baseline times are for spheres
+  only. With the cylinders removed from `package_552k` the original takes 1.64 ms and the
+  current version 1.38 ms.
+* `cuda_hybrid_binning_pipeline` and `cuda_outofcore_pipeline` cast rays through pixel centers
+  instead of corners, which moves every edge by half a pixel.
+* `seq_cylinder_proj` gives identical images. Its times vary a lot between runs, so compare it
+  against the original built and run side by side: `package_default` takes the same (66.7 ms) and
+  `loaded_1aga` about 0.7 ms more.

@@ -48,7 +48,21 @@ function(setup_assets_copy)
         COMMENT "Copiando assets al directorio de build..."
     )
     
+    # La copia completa solo ocurre si la carpeta no existe, para no pisar la configuración o
+    # las moléculas editadas en el directorio de build. Los shaders sí se actualizan siempre:
+    # tienen que corresponder al ejecutable.
     add_custom_target(copy_assets ALL 
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/assets/shaders
+            ${CMAKE_BINARY_DIR}/assets/shaders
         DEPENDS "${CMAKE_BINARY_DIR}/assets"
     )
+
+    # También al compilar un solo ejecutable.
+    foreach(app seq_cylinder_proj fst_gpu_cylinders snd_gpu_cylinders std_gpu_cull
+                cuda_hybrid_binning_pipeline cuda_outofcore_pipeline)
+        if(TARGET ${app})
+            add_dependencies(${app} copy_assets)
+        endif()
+    endforeach()
 endfunction()

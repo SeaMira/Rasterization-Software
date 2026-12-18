@@ -39,6 +39,7 @@
         "representation": "ball_and_stick",
         "cylinder_caps": true,
         "ambient_occlusion": true,
+        "ambient_occlusion_blur": false,
         "outlines": true,
         "trajectory_fps": 24.5
     },

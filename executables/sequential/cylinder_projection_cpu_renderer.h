@@ -67,7 +67,7 @@ private:
     GLuint m_entityIdPbo = 0;
 
     // Occlusion culling (hierarchical Z of the previous frame)
-    bool m_occlusionCulling = false;
+    const bool m_occlusionCulling;
     int m_hizLevels = 3;
     bool m_showHiz = false;
     int m_hizShownLevel = 3;

@@ -20,6 +20,8 @@ struct State {
     std::string config;
     std::string screenshot;
     std::string frameCsv;
+    std::string toggles;
+    long totalFrames = 0;
     std::vector<long> poses{0};
     long frames = 0;
     double seconds = 0.0;
@@ -73,6 +75,7 @@ State parse()
     s.config = option(args, "config");
     s.screenshot = option(args, "screenshot");
     s.frameCsv = option(args, "frame-csv");
+    s.toggles = option(args, "toggle");
     s.frames = std::atol(option(args, "frames").c_str());
     s.seconds = std::atof(option(args, "seconds").c_str());
     const std::string warmup = option(args, "warmup");
@@ -188,6 +191,15 @@ bool saveBmp(const std::string& path, const unsigned char* rgba, int width, int 
     return saved;
 }
 
+bool consumeToggles(std::string& names)
+{
+    State& s = state();
+    if (!s.active || s.toggles.empty() || s.totalFrames < 2) return false;
+    names.swap(s.toggles);
+    s.toggles.clear();
+    return true;
+}
+
 bool consumeProfilerStart()
 {
     State& s = state();
@@ -206,6 +218,7 @@ bool endFrame()
     const double ms = 1000.0 * static_cast<double>(now - s.lastCounter) / frequency;
     s.lastCounter = now;
     ++s.frame;
+    ++s.totalFrames;
 
     switch (s.stage) {
     case Stage::Shots:

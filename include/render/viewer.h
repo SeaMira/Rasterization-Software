@@ -11,10 +11,19 @@
 namespace render
 {
 
+/** Which setting turns the occlusion culling of a pipeline on and off. */
+enum class OcclusionControl
+{
+    None,    ///< The pipeline has no occlusion culling.
+    Flag,    ///< render.with_occlusion_culling
+    Method,  ///< outofcore.occlusion_method ("none" is off)
+};
+
 struct ViewerInfo
 {
     std::string title;         ///< Window title.
     std::string csvDirectory;  ///< Profiler output, relative to the build directory ("media/csv/...").
+    OcclusionControl occlusion = OcclusionControl::None;
 };
 
 /** Creates the pipeline. Runs after the GL context exists. Throws std::exception on failure. */

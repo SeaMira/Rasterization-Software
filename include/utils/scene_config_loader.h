@@ -39,6 +39,7 @@ struct ViewSettings
     std::string representation = "default";  ///< "default", "ball_and_stick", "space_filling" or "licorice".
     bool cylinderCaps = false;
     bool ambientOcclusion = false;
+    bool ambientOcclusionBlur = true;        ///< Smooths the occlusion; no effect without it.
     bool outlines = false;
     float trajectoryFps = 10.0f;             ///< Playback speed of multi-frame files.
 };
