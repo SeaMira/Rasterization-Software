@@ -59,14 +59,10 @@ add_unit_test(test_occlusion_cull
     ${SRC}/algorithms/occlusion_cull.cpp
 )
 
-# The loader writes into globals owned by benchmark_resources.cpp, which drags in
-# chemfiles. A stub provides them; only SDL *headers* are needed to declare them.
 add_unit_test(test_scene_config_loader
     test_scene_config_loader.cpp
-    support/benchmark_globals_stub.cpp
     ${SRC}/utils/scene_config_loader.cpp
 )
-target_include_directories(test_scene_config_loader PRIVATE ${CMAKE_SOURCE_DIR}/extern/SDL/include)
 target_compile_definitions(test_scene_config_loader PRIVATE
     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
