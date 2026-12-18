@@ -231,7 +231,8 @@ float onCylDepth(vec3 rd, int px, int py, vec3 pa, vec3 pb, float r, vec3 raySta
 {
     const float h = iCylinder(cameraPos, rd, pa, pb, r).x;
     const vec3 hit = (rayStart + float(px) * dx + float(py) * dy) * h;
-    const float depth = (hit.z * proj[2].z + proj[3].z) / -hit.z;
+    // window space depth, like the depth buffer the Hi-Z pyramid is built from
+    const float depth = 0.5f * ((hit.z * proj[2].z + proj[3].z) / -hit.z) + 0.5f;
     return depth;
 }
 

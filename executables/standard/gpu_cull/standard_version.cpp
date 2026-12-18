@@ -641,6 +641,13 @@ void prepareFrame(const FramebufferResources& fbo, const RenderConfig& config)
     glViewport(0, 0, config.getScreenWidth(), config.getScreenHeight());
     glClearColor(1.0f, 1.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (fbo.pixelIdTexture)
+    {
+        // glClear converts the float clear color, which is undefined for an integer attachment:
+        // "no entity" has to be cleared explicitly
+        const GLuint noEntity[4] = { 0xFFFFFFFFu, 0u, 0u, 0u };
+        glClearBufferuiv(GL_COLOR, 1, noEntity);
+    }
     glEnable(GL_DEPTH_TEST);
 }
 
@@ -668,14 +675,15 @@ void performHiZPyramidGeneration(
         1.0f / static_cast<float>(config.getScreenHeight()));
     shaders.hizPyramidShader->setVec2("utexelDimensions", texelDimensions);
     
-    const int downsampleWorkGroupX = config.getDownsampleWorkGroupSizeX();
-    const int downsampleWorkGroupY = config.getDownsampleWorkGroupSizeY();
+    // every work group of mipmap_gen.compute reduces a tile of 16x16 pixels into one texel
+    constexpr int hizTilePixels = 16;
     
     glDispatchCompute(
-        (config.getScreenWidth() + downsampleWorkGroupX - 1) / downsampleWorkGroupX,
-        (config.getScreenHeight() + downsampleWorkGroupY - 1) / downsampleWorkGroupY,
+        (config.getScreenWidth() + hizTilePixels - 1) / hizTilePixels,
+        (config.getScreenHeight() + hizTilePixels - 1) / hizTilePixels,
         1);
-    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    // the culling shaders fetch the texture that has just been written with imageStore
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
     
     fbo.depthTexture->unbind();
     fbo.downsampledDepthTexture->unbindImage(GL_READ_WRITE, GL_R32F);
@@ -726,7 +734,8 @@ void cullAndRenderSpheres(
     setFrustumUniforms(*shaders.spheresCullingShader, frustum);
     
     glDispatchCompute(numGroupsX, 1, 1);
-    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    // the visible index list is read by the vertex shader and the counters by the CPU right below
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     
     // Read visibility counts
     GLuint resetValue = 0;
@@ -816,7 +825,8 @@ void cullAndRenderCylinders(
     setFrustumUniforms(*shaders.cylindersCullingShader, frustum);
     
     glDispatchCompute(numGroupsX, 1, 1);
-    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    // the visible index list is read by the vertex shader and the counters by the CPU right below
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
     
     // Read visibility counts
     GLuint resetValue = 0;
@@ -873,7 +883,8 @@ void performPixelCounting(
 {
     if (!shaders.pixelCountShader || !fbo.pixelIdTexture) return;
     
-    fbo.pixelIdTexture->bind();
+    // the shader loads the ids with imageLoad: read access on the image unit
+    fbo.pixelIdTexture->bindImage(GL_READ_ONLY, GL_R32UI);
     shaders.pixelCountShader->use();
     
     const glm::ivec2 screenResolution(config.getScreenWidth(), config.getScreenHeight());
@@ -885,7 +896,7 @@ void performPixelCounting(
         1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     
-    fbo.pixelIdTexture->unbind();
+    fbo.pixelIdTexture->unbindImage(GL_READ_ONLY, GL_R32UI);
 }
 
 /**
