@@ -16,6 +16,7 @@ set(FST_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin/fst_parallel")
 # ------------------------------------------------------------------------------
 add_executable(fst_gpu_cylinders
     ${CMAKE_SOURCE_DIR}/executables/fst_parallel/gpu_cull/w_cyls.cpp
+    ${CMAKE_SOURCE_DIR}/executables/fst_parallel/gpu_cull/fst_gpu_cylinders_renderer.cpp
 )
 
 target_link_libraries(fst_gpu_cylinders PRIVATE 
