@@ -1,13 +1,20 @@
 #include "render/viewer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "appSDLGL.h"
+#include "molecule_loader/trajectory.h"
+#include "render/post_effects.h"
 #include "scene/scene_data.h"
+#include "scene/style.h"
+#include "utils/math_defines.h"
 #include "ux/camera_controller.h"
 #include "ux/cinematic/benchmark.h"
 #include "ux/profiler/profiler.h"
@@ -17,6 +24,70 @@ namespace render
 
 namespace
 {
+
+/// Mean sphere radius: the scale the outline depth threshold is derived from.
+float meanRadius(const std::vector<glm::vec4>& spheres)
+{
+    if (spheres.empty()) return 1.0f;
+    double sum = 0.0;
+    for (const glm::vec4& sphere : spheres) sum += sphere.w;
+    return static_cast<float>(sum / static_cast<double>(spheres.size()));
+}
+
+std::string elementName(const scene::SceneData& scene, uint32_t atom)
+{
+    const uint8_t z = atom < scene.atomicNumbers.size() ? scene.atomicNumbers[atom] : uint8_t(0);
+    const std::string_view name = SymbolName[z < SymbolName.size() ? z : 0];
+    return std::string(name) + " (Z=" + std::to_string(z) + ")";
+}
+
+/// Playback of the frames of the loaded file; absent when the scene cannot be animated.
+struct Playback
+{
+    std::unique_ptr<TrajectoryReader> reader;
+    std::string unavailable;  ///< Why there is no playback, when reader is null.
+    bool playing = false;
+    int frame = 0;
+    float fps = 10.0f;
+    float accumulator = 0.0f;
+    std::vector<glm::vec3> positions;
+};
+
+Playback openPlayback(const SceneSettings& settings, const scene::SceneData& scene)
+{
+    Playback playback;
+    playback.fps = settings.view.trajectoryFps;
+    if (settings.sceneType != "LOADED_SCENE")
+    {
+        playback.unavailable = "Only for loaded molecule files.";
+        return playback;
+    }
+    const int mode = parseFrameMode(settings.frameMode);
+    if (mode == kMergeAllFrames)
+    {
+        // merge_all superimposes every frame, so there is no single frame to animate.
+        playback.unavailable = "Set scene.frame_mode to \"first\" or a frame index.";
+        return playback;
+    }
+    try
+    {
+        auto reader = std::make_unique<TrajectoryReader>(settings.getScenePath());
+        if (reader->frameCount() < 2)
+            playback.unavailable = "The file has a single frame.";
+        else if (!reader->matches(static_cast<size_t>(mode), scene.spheres))
+            playback.unavailable = "The scene's atoms differ from the file's frame (duplicates or atom cap).";
+        else
+        {
+            playback.frame = mode;
+            playback.reader = std::move(reader);
+        }
+    }
+    catch (const std::exception& e)
+    {
+        playback.unavailable = e.what();
+    }
+    return playback;
+}
 
 int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 {
@@ -33,10 +104,14 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     int width = settings.screenWidth;
     int height = settings.screenHeight;
     renderer->resize(width, height);
-    renderer->setScene(scene);
 
-    int sphereCount = static_cast<int>(scene.spheres.size());
-    int cylinderCount = static_cast<int>(scene.cylinders.size());
+    // The loaded scene stays as it was; the renderer gets the styled copy.
+    scene::Style style = scene::styleFrom(settings.view);
+    scene::SceneData styled = scene::applyStyle(scene, style);
+    renderer->setScene(styled);
+
+    int sphereCount = static_cast<int>(styled.spheres.size());
+    int cylinderCount = static_cast<int>(styled.cylinders.size());
     std::cout << info.title << ": " << sphereCount << " spheres, " << cylinderCount << " cylinders" << std::endl;
 
     Benchmark benchmark(cameraController, scene.checkpoints);
@@ -60,12 +135,109 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     window.setupInputInfoGui("Input Info");
     window.setupBenchmarkInfoGui("Benchmark", &benchmark);
 
+    // --- View controls -------------------------------------------------------------
     FrameOptions options;
+    options.cylinderCaps = settings.view.cylinderCaps;
+
+    static const char* const colorModes[] = {"Uniform", "CPK (by element)"};
+    static const char* const representations[] = {"Default", "Ball and stick", "Space filling", "Licorice"};
+    int colorModeIndex = static_cast<int>(style.colorMode);
+    int representationIndex = static_cast<int>(style.representation);
+    bool restyle = false;
+
+    PostEffects::Params effects;
+    effects.ambientOcclusion = settings.view.ambientOcclusion;
+    effects.outlines = settings.view.outlines;
+    effects.edgeDepth = 0.25f * meanRadius(styled.spheres);
+    std::unique_ptr<PostEffects> postEffects;  // Built on first use: the default path never touches it.
+
     window.addGuiSection("View", [&] {
         ImGui::Checkbox("Spheres", &options.spheres);
         ImGui::Checkbox("Cylinders", &options.cylinders);
         ImGui::Checkbox("Cylinder caps", &options.cylinderCaps);
+        restyle |= ImGui::Combo("Color mode", &colorModeIndex, colorModes, IM_ARRAYSIZE(colorModes));
+        restyle |= ImGui::Combo("Representation", &representationIndex, representations,
+                                IM_ARRAYSIZE(representations));
+        ImGui::Checkbox("Ambient occlusion", &effects.ambientOcclusion);
+        ImGui::Checkbox("Outlines", &effects.outlines);
+        if (effects.ambientOcclusion) ImGui::SliderFloat("AO radius", &effects.aoRadius, 0.5f, 10.0f);
     });
+
+    // --- Picking -------------------------------------------------------------------
+    // Left click outside the panel. The camera is driven by the held right button, so the
+    // two gestures never overlap.
+    uint32_t selected = NO_ENTITY;
+    bool pickPending = false;
+    glm::ivec2 pickPixel(0);
+    std::string pickStatus;
+
+    window.addGuiSection("Selection", [&] {
+        ImGui::TextUnformatted("Left click an atom or bond to select it.");
+        if (!pickStatus.empty()) ImGui::TextUnformatted(pickStatus.c_str());
+        const uint32_t atoms = static_cast<uint32_t>(styled.spheres.size());
+        const uint32_t entities = atoms + static_cast<uint32_t>(styled.cylinders.size());
+        if (selected == NO_ENTITY || selected >= entities)
+        {
+            ImGui::TextUnformatted("Nothing selected.");
+        }
+        else if (selected < atoms)
+        {
+            const glm::vec4& sphere = styled.spheres[selected];
+            ImGui::Text("Atom %u", selected);
+            ImGui::Text("Element: %s", elementName(styled, selected).c_str());
+            ImGui::Text("Position: %.3f %.3f %.3f", sphere.x, sphere.y, sphere.z);
+            ImGui::Text("Radius: %.3f", sphere.w);
+        }
+        else
+        {
+            const CylinderIndex& bond = styled.cylinders[selected - atoms];
+            const bool valid = bond.sphereIndexA < atoms && bond.sphereIndexB < atoms;
+            ImGui::Text("Bond %u", selected - atoms);
+            if (valid)
+            {
+                const glm::vec3 a(styled.spheres[bond.sphereIndexA]);
+                const glm::vec3 b(styled.spheres[bond.sphereIndexB]);
+                ImGui::Text("Atom A: %u, %s", bond.sphereIndexA, elementName(styled, bond.sphereIndexA).c_str());
+                ImGui::Text("Atom B: %u, %s", bond.sphereIndexB, elementName(styled, bond.sphereIndexB).c_str());
+                ImGui::Text("Length: %.3f", glm::distance(a, b));
+            }
+            ImGui::Text("Radius: %.3f", bond.radius);
+        }
+    });
+
+    // --- Trajectory ----------------------------------------------------------------
+    Playback playback = openPlayback(settings, scene);
+    bool frameChanged = false;
+    window.addGuiSection("Trajectory", [&] {
+        if (!playback.reader)
+        {
+            ImGui::TextUnformatted(playback.unavailable.c_str());
+            return;
+        }
+        const int last = static_cast<int>(playback.reader->frameCount()) - 1;
+        if (ImGui::Button(playback.playing ? "Pause" : "Play")) playback.playing = !playback.playing;
+        frameChanged |= ImGui::SliderInt("Frame", &playback.frame, 0, last);
+        ImGui::SliderFloat("Frames per second", &playback.fps, 1.0f, 60.0f);
+    });
+
+    // Moves the atoms to a frame of the file; false (and no playback from now on) if the
+    // file or the pipeline cannot.
+    auto showFrame = [&](int frame) {
+        if (!playback.reader->readPositions(static_cast<size_t>(frame), playback.positions))
+        {
+            playback.unavailable = "Frame " + std::to_string(frame) + " has a different atom count.";
+            playback.reader.reset();
+            return;
+        }
+        const size_t count = (std::min)(playback.positions.size(), styled.spheres.size());
+        for (size_t i = 0; i < count; i++) styled.spheres[i] = glm::vec4(playback.positions[i], styled.spheres[i].w);
+        if (!renderer->updateSpheres(styled.spheres))
+        {
+            playback.unavailable = "This pipeline cannot move atoms.";
+            playback.reader.reset();
+        }
+    };
+
     window.addGuiSection("Pipeline", [&] { renderer->drawGui(); });
 
     bool running = true;
@@ -80,6 +252,48 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
             height = windowHeight;
             camera.SetScrSize(width, height);
             renderer->resize(width, height);
+            if (postEffects) postEffects->resize(width, height);
+        }
+
+        if (restyle)
+        {
+            restyle = false;
+            style.colorMode = static_cast<scene::ColorMode>(colorModeIndex);
+            style.representation = static_cast<scene::Representation>(representationIndex);
+            scene::SceneData next = scene::applyStyle(scene, style);
+            // Keep the atoms where playback left them.
+            for (size_t i = 0; i < next.spheres.size() && i < styled.spheres.size(); i++)
+                next.spheres[i] = glm::vec4(glm::vec3(styled.spheres[i]), next.spheres[i].w);
+            styled = std::move(next);
+            renderer->setScene(styled);
+            sphereCount = static_cast<int>(styled.spheres.size());
+            cylinderCount = static_cast<int>(styled.cylinders.size());
+            effects.edgeDepth = 0.25f * meanRadius(styled.spheres);
+        }
+
+        if (playback.reader)
+        {
+            if (playback.playing && playback.fps > 0.0f)
+            {
+                playback.accumulator += window.getInput().deltaTime;
+                const int steps = static_cast<int>(playback.accumulator * playback.fps);
+                if (steps > 0)
+                {
+                    playback.accumulator -= static_cast<float>(steps) / playback.fps;
+                    playback.frame = static_cast<int>((playback.frame + steps) % playback.reader->frameCount());
+                    frameChanged = true;
+                }
+            }
+            if (frameChanged) showFrame(playback.frame);
+            playback.playing &= playback.reader != nullptr;
+        }
+        frameChanged = false;
+
+        const Input& input = window.getInput();
+        if (input.mouseLeftClicked && !ImGui::GetIO().WantCaptureMouse)
+        {
+            pickPending = true;
+            pickPixel = glm::ivec2(input.mousePosition.x, height - 1 - input.mousePosition.y);
         }
 
         cameraController.cameraUpdate();
@@ -89,9 +303,47 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
                                 stats.visibleCylinders, stats.drawnCylinders);
         if (window.getInput().isKeyDown(Key::T)) profiler.startSavingNextFrames(benchmark.getCheckpointID());
 
+        // Depth and entity ids cost the pipeline writes: ask for them only when used.
+        const bool effectsOn = effects.ambientOcclusion || effects.outlines;
+        options.auxiliaryTargets = effectsOn || pickPending;
         renderer->render(camera, options);
+        const RenderTargets targets = renderer->targets();
 
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer->targets().framebuffer);
+        if (pickPending)
+        {
+            pickPending = false;
+            if (targets.entityId == 0)
+            {
+                pickStatus = "This pipeline provides no entity ids.";
+            }
+            else if (pickPixel.x >= 0 && pickPixel.y >= 0 && pickPixel.x < width && pickPixel.y < height)
+            {
+                pickStatus.clear();
+                uint32_t id = NO_ENTITY;
+                glMemoryBarrier(GL_ALL_BARRIER_BITS);
+                glGetTextureSubImage(targets.entityId, 0, pickPixel.x, pickPixel.y, 0, 1, 1, 1, GL_RED_INTEGER,
+                                     GL_UNSIGNED_INT, sizeof(id), &id);
+                selected = id;
+            }
+        }
+
+        GLuint source = targets.framebuffer;
+        if (effectsOn)
+        {
+            if (!postEffects)
+            {
+                postEffects = std::make_unique<PostEffects>();
+                postEffects->resize(width, height);
+            }
+            effects.selectedEntity = selected;
+            effects.fovYDegrees = camera.getFov();
+            effects.aspect = static_cast<float>(width) / static_cast<float>(height);
+            effects.farPlane = camera.getFar();
+            const GLuint processed = postEffects->apply(targets, effects);
+            if (processed != 0) source = processed;
+        }
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glViewport(0, 0, width, height);
         running = window.update();
