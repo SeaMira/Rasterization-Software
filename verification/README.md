@@ -11,7 +11,7 @@ Windows (PowerShell 5.1, Python 3 with `numpy` and `Pillow`).
 | `snd_gpu_cylinders` | GLSL compute, version 2 (billboards) | `package_552k`, `loaded_1aga`, `package_552k_occ` |
 | `std_gpu_cull` | standard OpenGL pipeline | `package_552k`, `loaded_1aga`, `package_552k_occ` |
 | `cuda_hybrid_binning_pipeline` | CUDA, tile binning by sort | `package_552k`, `loaded_1aga` |
-| `cuda_outofcore_pipeline` | CUDA, out-of-core octree | `package_552k`, `loaded_1aga` |
+| `cuda_outofcore_pipeline` | CUDA, out-of-core octree | `package_552k`, `loaded_1aga`, `package_552k_ooc_{none,hiz,evict}` |
 
 ## The workflow (3 commands)
 
@@ -19,7 +19,7 @@ Windows (PowerShell 5.1, Python 3 with `numpy` and `Pillow`).
 # 1. Build the six targets (Release, ninja-release preset). ~5 min the first time.
 powershell -NoProfile -ExecutionPolicy Bypass -File verification/build.ps1
 
-# 2. Run the matrix (15 runs, ~20 min). Windows pop up on the desktop: that is expected.
+# 2. Run the matrix (18 runs). Windows pop up on the desktop: that is expected.
 powershell -NoProfile -ExecutionPolicy Bypass -File verification/run_all.ps1 -OutDir out/verify
 
 # 3. Compare with verification/baseline. Exit code 1 = regression; report in out/verify/report.md
@@ -79,6 +79,11 @@ config used here (760 checkpoints in the package scenes, 240 in the molecule).
 * `package_552k` – grid 83x83x83, which yields exactly the intended 552,008 spheres / 519,767 cylinders.
 * `package_552k_occ` – the same with `with_occlusion_culling: true` (fst, snd, std only).
 * `loaded_1aga` – `LOADED_SCENE` with `assets/molecules/1AGA.mmtf` (a 3 KB structure: tiny).
+* `package_552k_ooc_none`, `_ooc_hiz` – the same scene without occlusion culling and with plain `hiz`
+  (`package_552k` uses `hiz_probabilistic`).
+* `package_552k_ooc_evict` – a pool of 256 blocks, far fewer than the scene has, so blocks are evicted all the time.
+  Every other config fits in memory and never evicts. Blocks are dropped when the visible set does not fit, so the
+  picture may have holes: it is here to exercise the streaming, not as a reference of the scene.
 * Every config has `timer_duration` 20 s (used only with `--profiler`). `cuda_outofcore` uses `hiz_probabilistic`.
 
 ## Reading the report / tolerances
@@ -95,8 +100,8 @@ produces no output; the median frame time is more than `--max-median-pct` (5 %) 
 * Mean and p95 are reported but do not fail the run: the path crosses very slow poses (inside the
   grid) and fast ones, so the distribution is bimodal and the mean follows the slow tail.
 * Pass several run directories (`compare.py out/a out/b`) to judge every case by its fastest run.
-* Not every pipeline draws the same thing: `cuda_hybrid_binning_pipeline` renders cylinders only (its sphere pass is commented out) and
-  `cuda_outofcore_pipeline` renders spheres only. That is the baseline.
+* Not every pipeline draws the same thing: `cuda_outofcore_pipeline` renders spheres only. Do not compare its
+  times with those of the other pipelines here; use `run_comparable.ps1`.
 
 To refresh the baseline after an intended change: build, run `run_all.ps1` twice (or more) on a quiet machine,
 then `python verification/compare.py --make-baseline out/r1 out/r2`. It writes `summary.json`, `summary.md` and
@@ -107,11 +112,6 @@ then `python verification/compare.py --make-baseline out/r1 out/r2`. It writes `
 See `baseline/summary.md` (numbers) and the pull request that introduced this folder (discussion).
 Facts about the code as found, not fixed here:
 
-* With CUDA 13.3 and MSVC the two CUDA targets fail with `C1189: MSVC/cl.exe with traditional preprocessor`
-  unless `-Xcompiler=/Zc:preprocessor` is passed; `build.ps1` does that through `CUDAFLAGS`.
-* `CMakeLists.txt` calls `check_language(CUDA)` before `project()`, which hands an empty `CMAKE_MAKE_PROGRAM` to
-  its sub-configure with the Ninja generator: CUDA is then silently turned off and the CUDA targets do not
-  exist. `build.ps1` passes `-DCMAKE_MAKE_PROGRAM`.
 * The apps never set a swap interval, so whether they are vsync-capped depends on the driver; unattended runs force it off.
 * `snd_gpu_cylinders` writes its profiler CSV to `media/csv/scnd_parallel_w_cyl/...` and the hybrid-binning app to
   `media/csv/cuda_hybrid_binning/`; those folders are not created by CMake, so the Profiler silently drops the CSV
@@ -137,17 +137,27 @@ and the **color** difference (share of pixels, foreground in both, with a channe
 than `--threshold`, default 16). The exit code is 0, or 1 only if `--max-silhouette-pct` is
 given and exceeded. Needs `numpy` and `Pillow`.
 
-## Expected differences from the baseline
+## Comparing the frame times of the pipelines with each other
 
-The baseline was measured before the refactor. `compare.py` reports these differences, which are
-corrections or known costs and not regressions:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File verification/run_comparable.ps1 -OutDir out/comparable
+python verification/comparable_report.py out/comparable
+```
 
-* `std_gpu_cull` originally drew **no cylinders in any scene**: the cylinder shaders read the
-  spheres from SSBO binding 6, where they were never bound. Its baseline times are for spheres
-  only. With the cylinders removed from `package_552k` the original takes 1.64 ms and the
-  current version 1.38 ms.
-* `cuda_hybrid_binning_pipeline` and `cuda_outofcore_pipeline` cast rays through pixel centers
-  instead of corners, which moves every edge by half a pixel.
-* `seq_cylinder_proj` gives identical images. Its times vary a lot between runs, so compare it
-  against the original built and run side by side: `package_default` takes the same (66.7 ms) and
-  `loaded_1aga` about 0.7 ms more.
+Every pipeline draws the same primitives: the group `spheres` has cylinders switched off everywhere, so that
+out-of-core can take part, and the group `both` leaves out-of-core out. The passes are interleaved. The report gives
+the median, mean and p95 of each case and how much the median moved between passes.
+
+## Out-of-core occlusion
+
+Occlusion culling may not remove anything that is visible. `check_ooc_occlusion.py` counts the pixels that the run
+without occlusion culling covers and the others leave empty, and exits with 1 above 0.05 %:
+
+```powershell
+python verification/check_ooc_occlusion.py out/verify --configs package_552k_ooc_hiz package_552k
+```
+
+## The baseline
+
+It was measured with all six pipelines on the common core and with the out-of-core occlusion fix. The baseline of the
+original applications, from before the refactor, is in the history (`git show 1d16c57:verification/baseline/summary.md`).
