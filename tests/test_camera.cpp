@@ -120,9 +120,12 @@ TEST_CASE("mouse pitch and scroll fov are clamped") {
     CHECK(camera.getFov() == 180.0f);
 }
 
-// Known bug: the (Pos, Front, Up) constructor keeps the default right vector
-// (-1,0,0), so it is wrong for any front other than +Z until update() is called.
-TEST_CASE("pose constructor derives right from front and up" * doctest::skip()) {
+TEST_CASE("pose constructor derives right from front and up") {
     Camera camera(800, 600, glm::vec3(0), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0));
     CHECK_VEC3(camera.getRight(), glm::vec3(0, 0, 1));
+}
+
+TEST_CASE("pose constructor with front +Z keeps the default right vector") {
+    Camera camera(800, 600, glm::vec3(0), glm::vec3(0, 0, 1), glm::vec3(0, 1, 0));
+    CHECK_VEC3(camera.getRight(), glm::vec3(-1, 0, 0));
 }
