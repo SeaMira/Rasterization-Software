@@ -31,6 +31,7 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/ui/components/camera_info.h
     ${CMAKE_SOURCE_DIR}/include/ui/components/input_info.h
     ${CMAKE_SOURCE_DIR}/include/ui/components/benchmark_info.h
+    ${CMAKE_SOURCE_DIR}/include/ui/components/callback.h
     ${CMAKE_SOURCE_DIR}/include/ui/app_ui.h
     ${CMAKE_SOURCE_DIR}/include/ui/component.h
     ${CMAKE_SOURCE_DIR}/include/ui/element.h
@@ -66,6 +67,10 @@ set(CORE_HEADERS
     # Application
     ${CMAKE_SOURCE_DIR}/include/appSDLGL.h
     ${CMAKE_SOURCE_DIR}/include/appSDLRenderer.h
+
+    # Renderer interface and the viewer shared by every pipeline
+    ${CMAKE_SOURCE_DIR}/include/render/renderer.h
+    ${CMAKE_SOURCE_DIR}/include/render/viewer.h
 
     # Configuration (header-only, used by std_gpu_cull)
     ${CMAKE_SOURCE_DIR}/include/core/config/render_config.h
@@ -122,6 +127,9 @@ set(CORE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/vis/gl/depth_downsample.cpp
     ${CMAKE_SOURCE_DIR}/src/vis/gl/depth_data.cpp
     
+    # Viewer
+    ${CMAKE_SOURCE_DIR}/src/render/viewer.cpp
+
     # Application
     ${CMAKE_SOURCE_DIR}/src/appSDLGL.cpp
     ${CMAKE_SOURCE_DIR}/src/appSDLRenderer.cpp
