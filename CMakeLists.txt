@@ -126,3 +126,13 @@ if(BUILD_CUDA_VERSION)
     message(STATUS "Arquitecturas CUDA:     ${CUDA_ARCH}")
 endif()
 message(STATUS "")
+
+# ==============================================================================
+# TESTS (CPU only, see tests/README.md)
+# ==============================================================================
+
+option(BUILD_TESTING "Build the CPU unit tests" ON)
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
