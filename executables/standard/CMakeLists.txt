@@ -16,6 +16,7 @@ set(STD_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin/standard")
 # ------------------------------------------------------------------------------
 add_executable(std_gpu_cull
     ${CMAKE_SOURCE_DIR}/executables/standard/gpu_cull/standard_version.cpp
+    ${CMAKE_SOURCE_DIR}/executables/standard/gpu_cull/standard_renderer.cpp
 )
 
 target_link_libraries(std_gpu_cull PRIVATE 

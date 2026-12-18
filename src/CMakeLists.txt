@@ -76,8 +76,6 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/render/post_effects.h
 
     # Configuration (header-only, used by std_gpu_cull)
-    ${CMAKE_SOURCE_DIR}/include/core/config/render_config.h
-    ${CMAKE_SOURCE_DIR}/include/core/config/scene_config.h
 )
 
 set(CORE_SOURCES
