@@ -95,7 +95,7 @@ bool drawSphere(const glm::mat4& proj, const glm::mat4& view,
     const glm::vec3& up, const glm::vec3& front, const glm::vec3& right, const glm::vec3& camPos, 
     const int SCR_WIDTH, const int SCR_HEIGHT, const float& fov, 
     const glm::vec4& sphere,
-    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer);
+    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer, const RasterExtras& ex = RasterExtras{});
 
 
     /**
@@ -129,7 +129,7 @@ bool drawSphereWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& view
     const int SCR_WIDTH, const int SCR_HEIGHT, const float& fov, 
     const glm::vec4& sphere,
     std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer, HierarchicalZBuffer& hizPyramid, 
-    uint8_t& sphereVisibilityFrameCache, std::vector<int>& pixelOwnership, int& sphereIndex, int pixelsOwned);
+    uint8_t& sphereVisibilityFrameCache, std::vector<int>& pixelOwnership, int& sphereIndex, int pixelsOwned, const RasterExtras& ex = RasterExtras{});
 
 /**
  * @brief Projects and draws a sphere billboard onto the viewport.
