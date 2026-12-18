@@ -1,83 +1,126 @@
 # Rasterization-Software
 
+GPU software rasterizer for interactive molecular visualization.
 
-Project dedicated on avoid the utilization of the hardware pipeline for the creation of real time visualization of simple scenes with a massive amount of elements.
+The goal is to render scenes with a massive number of elements in real time without relying on the hardware
+rasterization pipeline. Atoms are drawn as spheres and bonds as cylinders. Each primitive is projected to its
+screen-space bounding box and then ray-cast inside it to obtain depth and normal per pixel. Frustum culling tests
+every entity against the camera planes, and occlusion culling uses a hierarchical z-buffer (Hi-Z) built as a mipmap
+of the depth buffer. Molecules are loaded from chemistry files with chemfiles; synthetic grid and packed scenes are
+also supported.
 
-It's intended to be used in molecular visualization, therefore atoms will be represented as spheres and bonds as cylinders.
+## Versions
 
-Sphere and cylinders will be proyected extracting their 2D bounding box and then casting rays through them to get the depth and normal on each pixel.
+| Target | Executable (under `bin/`) |
+| --- | --- |
+| `seq_cylinder_proj` | `sequential/cylinder_projection_cpu` |
+| `fst_gpu_cylinders` | `fst_parallel/gpu_cull/fst_gpu_cylinders` |
+| `snd_gpu_cylinders` | `snd_parallel/gpu_cull/snd_gpu_cylinders` |
+| `std_gpu_cull` | `standard/gpu_cull/std_gpu_cull` |
+| `cuda_hybrid_binning_pipeline` | `cuda_hybrid_binning/cuda_hybrid_binning_pipeline` |
+| `cuda_outofcore_pipeline` | `cuda_outofcore/cuda_outofcore_pipeline` |
 
-Frustum culling using general approach: each entity is tested to be in front or over the six planes of the camera frustum.
+### Sequential CPU (`seq_cylinder_proj`)
 
-Occlusion culling using hierarchical z-buffer by building mipmap leves generalizing areas depth values. These mipmaps are used to test against the newer depth values to see if the entities are occluded or not.
+Reference implementation on the CPU (SDL renderer, OpenMP). It projects and ray-casts spheres and cylinders one
+entity at a time, with optional Hi-Z occlusion culling. It is used for debugging and for trying algorithms with full
+control over every step.
 
-Molecular visualization is achieved by extracting scenes from molecular files.
+### First parallel version (`fst_gpu_cylinders`)
 
-## What is used for this?
+OpenGL compute shaders with one thread per entity. Each invocation culls its entity on the GPU and rasterizes it over
+its whole bounding box. Because several threads may write the same pixel, depth testing and color writes are resolved
+with atomic operations.
 
-It uses OpenGL as the graphics API and SDL3 for user interface/input settings. Since we avoid the use of standard pipeline, there are no shaders except compute shaders, for massive parallel computing.
+### Second parallel version (`snd_gpu_cylinders`)
 
-Other tools may be:
-* GLM: mathematical operations.
-* GLAD: linking to GL functions.
-* chemfiles: chemistry file loader.
-* OpenMP: for CPU parallelization, drawing entities acceleration.
-* ImGui: UI for showing scene, benchmar, camera and general info.
+OpenGL compute shaders in two stages. The first stage (one thread per entity) culls and extracts the screen-space
+bounding box and projection data into a buffer. The second stage (one thread per pixel) tests each pixel against those
+boxes, casts the ray and shades the nearest hit.
 
-## Methods Implemented
+### Standard pipeline baseline (`std_gpu_cull`)
 
-### Sequential Version
+Baseline that uses the standard OpenGL pipeline (vertex, geometry and fragment shaders) to draw ray-cast impostors,
+with frustum culling and optional Hi-Z occlusion culling in compute shaders.
 
-Helps for debugging and trying new algorithms, with easier control on every step.
+### CUDA hybrid tile binning (`cuda_hybrid_binning_pipeline`)
 
-The Hierarchical z-buffer is built every frame, every mipmap level at a time.
+CUDA kernels with OpenGL interop. Entities are culled and classified as small or large by the size of their bounding
+box. Small entities are rasterized directly. Large ones are binned into screen tiles by generating (tile, entity)
+pairs, sorting them with CUB radix sort and computing per-tile ranges with run-length encoding, and are then
+rasterized tile by tile.
 
-### Parallel Versions
+### Out-of-core (`cuda_outofcore_pipeline`)
 
-For hierarchical z-buffer construction it uses a one compute shader pass, building only the desired mipmap level. 
+CUDA pipeline for atom datasets larger than VRAM. Atoms are sorted in Morton order into fixed-size blocks organized
+in an octree. Each frame, blocks are culled against the frustum and by probabilistic / Hi-Z occlusion, and the missing
+ones are streamed from disk into an LRU block pool. See
+[executables/cuda_outofcore/README.md](executables/cuda_outofcore/README.md) for the design and file format.
 
-#### First Simple version: assign an entity to each thread (one-thread-one-entity)
+## Requirements
 
-First GPU version that makes every thread to draw an entity. Each entity uses a SSBO to store its info, and another SSBO to store depths. May have data-racing situations when depth has to be tested and image has to be overwritten so atomic operations were used.
+* A C++20 compiler and CMake 3.20 or newer (developed on Windows 10 with Visual Studio 2022 / MSVC).
+* Ninja for the `ninja-release` preset.
+* A GPU with OpenGL compute shader support.
+* The CUDA Toolkit (developed with 13.3) and an NVIDIA GPU for the two CUDA versions. They are skipped
+  automatically if CUDA is not found.
 
-#### Second version: extract proyection info. (shader one: one-thread-one-enity) and bbox drawing (shader two: one-thread-one-pixel)
+Libraries used: SDL3, GLM, ImGui and chemfiles (git submodules in `extern/`), GLAD (vendored) and OpenMP.
 
-Second GPU version which extracts the bounding box and projection info. of entities on first shader, stores it on a buffer and sends it to a second shader, in which every thread checks intersections of its pixel with the bounding boxes and takes care of shading.
-
-## How to compile?
-
-First clone or download the code of this project:
+## Build
 
 ```
 git clone https://github.com/SeaMira/Rasterization-Software.git
-```
-
-Then in terminal located at the repo use the following commands for :
-```
+cd Rasterization-Software
 git submodule update --init --recursive
 ```
 
-This will upload the external repositories used on the project.
+On Windows, run the following from a Visual Studio developer prompt (for example "x64 Native Tools Command Prompt for
+VS 2022", or after calling `vcvars64.bat`), so that `cl` and `ninja` are available:
 
-To compile a release version installable with ninja use:
 ```
 cmake --preset ninja-release
+cmake --build out/build/ninja-release
 ```
 
-To compile a visual studio solution version use:
+To generate a Visual Studio solution instead:
+
 ```
-cmake --preset vs-debug
+cmake --preset vs-release
+cmake --build out/build/vs-release --config Release
 ```
 
-## VS Solution
+Each version can be switched off with `BUILD_SEQUENTIAL_VERSION`, `BUILD_FST_PARALLEL_VERSION`,
+`BUILD_SND_PARALLEL_VERSION`, `BUILD_STANDARD_VERSION` and `BUILD_CUDA_VERSION` (both CUDA targets). The CUDA
+architectures are set with `CUDA_ARCH`.
 
-It has 5 main projects:
-* cylinder_projection_cpu : CPU implementation. It shows scenes with spheres and cylinders, with or without occlusion culling.
+## Run
 
-* fst_cpu_w_cylinders : GPU implementation with first version. Uses CPU frustum culling of entities with or withour occlusion culling.
+Assets are copied into the build directory and loaded with relative paths, so run the executables from there:
 
-* fst_gpu_w_cylinders : GPU implementation with first version. Uses GPU frustum culling of entities with or withour occlusion culling.
+```
+cd out/build/ninja-release
+bin\cuda_hybrid_binning\cuda_hybrid_binning_pipeline.exe
+```
 
-* snd_cpu_w_cylinders : GPU implementation with second version. Uses CPU frustum culling of entities with or withour occlusion culling.
+The scene, resolution, occlusion culling, benchmark and out-of-core parameters are read from
+`assets/config/scene_config.json` (relative to the working directory). `scene.type` is `LOADED_SCENE`, `GRID_SCENE`
+or `PACKAGE_SCENE`. Pass `-v` to `cuda_outofcore_pipeline` to print the octree construction.
 
-* snd_gpu_w_cylinders : GPU implementation with second version. Uses GPU frustum culling of entities with or withour occlusion culling.
+## Verification
+
+[`verification/`](verification/README.md) contains the scripts that build the six targets, run them and compare
+images and frame times against a committed baseline. Run it before publishing changes; its README documents the
+commands and tolerances.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `executables/` | One folder per version |
+| `kernels/` | CUDA kernels (`hybrid_binning`, `outofcore`) |
+| `assets/` | Shaders, scene configuration and molecules |
+| `include/`, `src/` | Shared code (camera, UI, visualization, loaders, out-of-core) |
+| `verification/` | Regression harness |
+| `benchmark/` | Performance analysis notebooks |
+| `docs/` | Archived notes |
