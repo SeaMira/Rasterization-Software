@@ -18,6 +18,8 @@
  *   --poses <a,b,..>     checkpoints to capture (0); negative counts from the end
  *   --frame-csv <path>   per-frame times
  *   --vsync <off|keep>   swap interval of an unattended run (off)
+ *   --toggle <a,b,..>    flip these view toggles a few frames after the start, as their keys
+ *                        would (names in viewer.cpp); exercises switching at run time
  *   --profiler 1         start the application's Profiler when timing starts
  */
 namespace harness {
@@ -43,6 +45,9 @@ bool screenshotDue(std::string& path);
 
 /** @brief Writes RGBA8 pixels (rows bottom-up when @p bottomUp) as a BMP. */
 bool saveBmp(const std::string& path, const unsigned char* rgba, int width, int height, bool bottomUp);
+
+/** @brief True exactly once, when the toggles in @p names (comma separated) must be flipped. */
+bool consumeToggles(std::string& names);
 
 /** @brief True exactly once, when the Profiler has to start saving frames. */
 bool consumeProfilerStart();

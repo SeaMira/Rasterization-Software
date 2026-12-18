@@ -44,6 +44,7 @@ void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.view.representation == b.view.representation);
     CHECK(a.view.cylinderCaps == b.view.cylinderCaps);
     CHECK(a.view.ambientOcclusion == b.view.ambientOcclusion);
+    CHECK(a.view.ambientOcclusionBlur == b.view.ambientOcclusionBlur);
     CHECK(a.view.outlines == b.view.outlines);
     CHECK(a.view.trajectoryFps == b.view.trajectoryFps);
     CHECK(a.oocAtomsPerBlock == b.oocAtomsPerBlock);
@@ -91,6 +92,7 @@ SceneSettings fullSettings() {
     s.view.representation = "ball_and_stick";
     s.view.cylinderCaps = true;
     s.view.ambientOcclusion = true;
+    s.view.ambientOcclusionBlur = false;
     s.view.outlines = true;
     s.view.trajectoryFps = 24.5f;
     s.oocAtomsPerBlock = 1024;
@@ -193,6 +195,7 @@ TEST_CASE("a config without a view section keeps today's picture") {
     CHECK(s.view.representation == "default");
     CHECK_FALSE(s.view.cylinderCaps);
     CHECK_FALSE(s.view.ambientOcclusion);
+    CHECK(s.view.ambientOcclusionBlur);
     CHECK_FALSE(s.view.outlines);
     CHECK(s.view.trajectoryFps == 10.0f);
 }

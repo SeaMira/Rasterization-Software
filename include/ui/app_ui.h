@@ -10,8 +10,6 @@
 #include "ui/components/camera_info.h"
 #include "ui/components/input_info.h"
 #include "ui/components/benchmark_info.h"
-#include "ui/components/pipeline_config.h"
-#include "ui/components/ooc_tuning.h"
 #include "ui/components/callback.h"
 
 /**
@@ -53,26 +51,6 @@ public:
      * @param benchmark A pointer to the benchmark object whose data will be displayed in the component.
      */
     void addBenchmarkInfoComponent(std::string name, Benchmark* benchmark);
-
-    /**
-     * @brief Adds a PipelineConfigComponent to the UI app.
-     * 
-     * @param name The name of the component.
-     * @param smallThreshold Reference to the small entity threshold value.
-     * @param tileSize Reference to the tile size value.
-     * @param maxEntitiesPerTile Reference to max entities per tile.
-     * @param tilesX Reference to number of tiles in X.
-     * @param tilesY Reference to number of tiles in Y.
-     */
-    void addPipelineConfigComponent(std::string name, 
-                                    int& smallThreshold,
-                                    int& tileSize,
-                                    int& maxEntitiesPerTile,
-                                    int& tilesX,
-                                    int& tilesY);
-
-    /** Out-of-core: live `visibility_threshold` for GPU kernels. */
-    void addOocTuningComponent(std::string name, float& visibilityThreshold);
 
     /** @brief Adds a section whose widgets are drawn by @p draw on every frame it is open. */
     void addCallbackComponent(std::string name, std::function<void()> draw)

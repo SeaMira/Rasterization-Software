@@ -4,7 +4,7 @@
 #
 # Este proyecto implementa varias versiones de un rasterizador:
 #
-#   1. SEQUENTIAL    - Rasterización en CPU (SDL Renderer)
+#   1. SEQUENTIAL    - Rasterización en CPU (OpenMP)
 #   2. FST_PARALLEL  - Primera versión con OpenGL compute shaders
 #   3. SND_PARALLEL  - Segunda versión con OpenGL compute shaders
 #   4. STANDARD      - Pipeline estándar de OpenGL
@@ -19,15 +19,23 @@
 
 cmake_minimum_required(VERSION 3.20)
 
-# Detectar si CUDA está disponible para habilitarlo condicionalmente
+project(rasterization_software LANGUAGES CXX C)
+
+# CUDA 13 no acepta el preprocesador tradicional de MSVC (error C1189 en cccl). Va en
+# CMAKE_CUDA_FLAGS_INIT para que también lo use la prueba del compilador.
+if(MSVC)
+    string(APPEND CMAKE_CUDA_FLAGS_INIT " -Xcompiler=/Zc:preprocessor")
+endif()
+
+# Detectar si CUDA está disponible para habilitarlo condicionalmente. Debe ir después de
+# project(): antes no se conoce CMAKE_MAKE_PROGRAM y con Ninja la detección siempre falla.
 include(CheckLanguage)
 check_language(CUDA)
 
 if(CMAKE_CUDA_COMPILER)
-    project(rasterization_software LANGUAGES CXX C CUDA)
+    enable_language(CUDA)
     set(CUDA_AVAILABLE ON)
 else()
-    project(rasterization_software LANGUAGES CXX C)
     set(CUDA_AVAILABLE OFF)
     message(STATUS "CUDA no encontrado - versiones CUDA deshabilitadas")
 endif()

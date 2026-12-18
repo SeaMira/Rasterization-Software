@@ -17,6 +17,7 @@
 #include "utils/math_defines.h"
 #include "ux/camera_controller.h"
 #include "ux/cinematic/benchmark.h"
+#include "ux/harness/harness.h"
 #include "ux/profiler/profiler.h"
 
 namespace render
@@ -99,8 +100,17 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     camera.SetPosition(0.0f, 0.0f, 0.0f);
     CameraController cameraController(window, camera);
 
+    // Pipelines build their shaders and buffers for one occlusion mode, so switching it
+    // replaces the renderer and neither mode pays for the other.
+    SceneSettings rendererSettings = settings;
+    const bool methodOcclusion = info.occlusion == OcclusionControl::Method;
+    const std::string occlusionMethod =
+        settings.oocOcclusionMethod == "none" ? "hiz_probabilistic" : settings.oocOcclusionMethod;
+    bool occlusion = methodOcclusion ? settings.oocOcclusionMethod != "none" : settings.withOcclusionCulling;
+    bool activeOcclusion = occlusion;
+
     // Declared after the window: the renderer owns GL objects and must go first.
-    std::unique_ptr<Renderer> renderer = createRenderer(settings);
+    std::unique_ptr<Renderer> renderer = createRenderer(rendererSettings);
     int width = settings.screenWidth;
     int height = settings.screenHeight;
     renderer->resize(width, height);
@@ -147,19 +157,42 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
     PostEffects::Params effects;
     effects.ambientOcclusion = settings.view.ambientOcclusion;
+    effects.ambientOcclusionBlur = settings.view.ambientOcclusionBlur;
     effects.outlines = settings.view.outlines;
     effects.edgeDepth = 0.25f * meanRadius(styled.spheres);
     std::unique_ptr<PostEffects> postEffects;  // Built on first use: the default path never touches it.
 
+    // Every technique that can be switched at run time: a checkbox and a key each.
+    struct Toggle
+    {
+        const char* name;   ///< For the harness option --toggle.
+        const char* label;
+        Key key;
+        bool* value;
+        const bool* needs;  ///< Has no effect while this one is off; may be null.
+    };
+    std::vector<Toggle> toggles = {
+        {"spheres", "Spheres (F1)", Key::F1, &options.spheres, nullptr},
+        {"cylinders", "Cylinders (F2)", Key::F2, &options.cylinders, nullptr},
+        {"cylinder_caps", "Cylinder caps (F3)", Key::F3, &options.cylinderCaps, &options.cylinders},
+        {"ambient_occlusion", "Ambient occlusion (F4)", Key::F4, &effects.ambientOcclusion, nullptr},
+        {"ambient_occlusion_blur", "Smooth ambient occlusion (F5)", Key::F5, &effects.ambientOcclusionBlur,
+         &effects.ambientOcclusion},
+        {"outlines", "Outlines (F6)", Key::F6, &effects.outlines, nullptr},
+    };
+    if (info.occlusion != OcclusionControl::None)
+        toggles.push_back({"occlusion_culling", "Occlusion culling (F7)", Key::F7, &occlusion, nullptr});
+
     window.addGuiSection("View", [&] {
-        ImGui::Checkbox("Spheres", &options.spheres);
-        ImGui::Checkbox("Cylinders", &options.cylinders);
-        ImGui::Checkbox("Cylinder caps", &options.cylinderCaps);
+        for (const Toggle& toggle : toggles)
+        {
+            ImGui::BeginDisabled(toggle.needs && !*toggle.needs);
+            ImGui::Checkbox(toggle.label, toggle.value);
+            ImGui::EndDisabled();
+        }
         restyle |= ImGui::Combo("Color mode", &colorModeIndex, colorModes, IM_ARRAYSIZE(colorModes));
         restyle |= ImGui::Combo("Representation", &representationIndex, representations,
                                 IM_ARRAYSIZE(representations));
-        ImGui::Checkbox("Ambient occlusion", &effects.ambientOcclusion);
-        ImGui::Checkbox("Outlines", &effects.outlines);
         if (effects.ambientOcclusion) ImGui::SliderFloat("AO radius", &effects.aoRadius, 0.5f, 10.0f);
     });
 
@@ -253,6 +286,25 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
             camera.SetScrSize(width, height);
             renderer->resize(width, height);
             if (postEffects) postEffects->resize(width, height);
+        }
+
+        for (const Toggle& toggle : toggles)
+            if (window.getInput().isKeyDown(toggle.key)) *toggle.value = !*toggle.value;
+        std::string flipped;
+        if (harness::consumeToggles(flipped))
+            for (const Toggle& toggle : toggles)
+                if (("," + flipped + ",").find("," + std::string(toggle.name) + ",") != std::string::npos)
+                    *toggle.value = !*toggle.value;
+
+        if (occlusion != activeOcclusion)
+        {
+            activeOcclusion = occlusion;
+            rendererSettings.withOcclusionCulling = occlusion;
+            if (methodOcclusion) rendererSettings.oocOcclusionMethod = occlusion ? occlusionMethod : "none";
+            renderer.reset();  // First, so both never hold GPU memory at once.
+            renderer = createRenderer(rendererSettings);
+            renderer->resize(width, height);
+            renderer->setScene(styled);
         }
 
         if (restyle)

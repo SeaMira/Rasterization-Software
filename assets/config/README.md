@@ -26,7 +26,19 @@ Only affects `LOADED_SCENE`.
 ## view (optional)
 
 Initial state of the viewer controls. A config without this section draws exactly what it
-always did. The same options can be changed at run time in the "View" panel.
+always did. Everything can also be switched at run time, with the checkboxes of the "View"
+panel or their keys:
+
+| Key | Technique |
+|---|---|
+| F1 / F2 | spheres / cylinders |
+| F3 | cylinder caps |
+| F4 / F5 | ambient occlusion / its smoothing |
+| F6 | outlines |
+| F7 | occlusion culling (`render.with_occlusion_culling`; `outofcore.occlusion_method` in the out-of-core version; not available in hybrid binning) |
+
+A technique that is off runs no pass at all. Switching occlusion culling rebuilds the
+pipeline, which takes a moment in large scenes.
 
 | Key | Values | Default |
 |---|---|---|
@@ -34,6 +46,7 @@ always did. The same options can be changed at run time in the "View" panel.
 | `representation` | `default` (as loaded), `ball_and_stick`, `space_filling` (van der Waals radii, no bonds), `licorice` (atoms as wide as bonds) | `default` |
 | `cylinder_caps` | close the open ends of bonds | `false` |
 | `ambient_occlusion` | screen-space ambient occlusion post effect | `false` |
+| `ambient_occlusion_blur` | smooth the ambient occlusion; has no effect while it is off | `true` |
 | `outlines` | silhouette/edge outlines post effect | `false` |
 | `trajectory_fps` | playback speed of multi-frame files | `10` |
 

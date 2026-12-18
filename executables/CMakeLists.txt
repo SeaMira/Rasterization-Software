@@ -3,7 +3,7 @@
 # ==============================================================================
 #
 # Este archivo organiza los ejecutables por versión/tipo:
-#   - Sequential:          Versión 100% CPU (SDL Renderer)
+#   - Sequential:          Versión 100% CPU (OpenMP)
 #   - First Parallel:      Primera versión con OpenGL compute shaders
 #   - Second Parallel:     Segunda versión con OpenGL compute shaders
 #   - Standard:            Pipeline estándar de OpenGL

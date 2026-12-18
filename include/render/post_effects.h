@@ -27,6 +27,7 @@ public:
     struct Params
     {
         bool ambientOcclusion = false;
+        bool ambientOcclusionBlur = true;  ///< Smooth the occlusion (one more pass).
         bool outlines = false;
         float aoRadius = 2.0f;        ///< World units.
         float edgeDepth = 0.1f;       ///< World-unit depth step that counts as an edge.
@@ -56,6 +57,7 @@ private:
 
     ComputeShader m_shader;
     GLuint m_texture = 0;
+    GLuint m_occlusion = 0;  ///< Raw ambient occlusion, blurred when composing.
     GLuint m_framebuffer = 0;
     int m_width = 0;
     int m_height = 0;

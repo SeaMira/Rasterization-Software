@@ -230,6 +230,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         view.representation = parseString(viewSection, "representation", view.representation);
         view.cylinderCaps = parseBool(viewSection, "cylinder_caps", view.cylinderCaps);
         view.ambientOcclusion = parseBool(viewSection, "ambient_occlusion", view.ambientOcclusion);
+        view.ambientOcclusionBlur = parseBool(viewSection, "ambient_occlusion_blur", view.ambientOcclusionBlur);
         view.outlines = parseBool(viewSection, "outlines", view.outlines);
         view.trajectoryFps = parseFloat(viewSection, "trajectory_fps", view.trajectoryFps);
 
@@ -348,6 +349,7 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"representation\": \"" << settings.view.representation << "\",\n";
     file << "        \"cylinder_caps\": " << (settings.view.cylinderCaps ? "true" : "false") << ",\n";
     file << "        \"ambient_occlusion\": " << (settings.view.ambientOcclusion ? "true" : "false") << ",\n";
+    file << "        \"ambient_occlusion_blur\": " << (settings.view.ambientOcclusionBlur ? "true" : "false") << ",\n";
     file << "        \"outlines\": " << (settings.view.outlines ? "true" : "false") << ",\n";
     file << "        \"trajectory_fps\": " << settings.view.trajectoryFps << "\n";
     file << "    },\n";
