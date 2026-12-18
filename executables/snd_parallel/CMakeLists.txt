@@ -16,6 +16,7 @@ set(SND_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin/snd_parallel")
 # ------------------------------------------------------------------------------
 add_executable(snd_gpu_cylinders
     ${CMAKE_SOURCE_DIR}/executables/snd_parallel/gpu_cull/w_cyls.cpp
+    ${CMAKE_SOURCE_DIR}/executables/snd_parallel/gpu_cull/snd_renderer.cpp
 )
 
 target_link_libraries(snd_gpu_cylinders PRIVATE 

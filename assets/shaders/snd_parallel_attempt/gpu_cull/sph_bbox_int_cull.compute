@@ -26,6 +26,12 @@ layout(std430, binding = 7) buffer SphereBillboardDataBuffer
     SphereBillboard sphereBillboardData[];
 };
 
+// One packed color (R in the low byte) per sphere. Only read when useColors is set.
+layout(std430, binding = 12) buffer ColorBuffer
+{
+    uint atomColors[];
+};
+
 layout(binding = 8) buffer CounterBuffer {
     uint sphereCount;
 };
@@ -51,6 +57,9 @@ uniform ivec2 screenResolution;
 
 uniform float far;
 uniform float fov;
+
+uniform bool writeOwnership;  // the entity of each pixel is needed (occlusion culling, auxiliary targets)
+uniform bool useColors;
 
 vec3 lightColor = vec3(0.05, 1.0, 0.01);
 float diffuseI = 0.9;
@@ -88,6 +97,7 @@ void main()
     bool colorChanged = false;
     vec4 color = vec4(0.0);
     uint sphereIndex = 0;
+    float lambertCos = 0.0;
 
     float aspectRatio = float(screenResolution.x) / float(screenResolution.y);
     float fovRad = radians(fov);
@@ -139,9 +149,8 @@ void main()
                     if (minDepth > h)
                     {
                         const vec3 normal = normalize( cameraPos + rd*h - sphereBillboard.sphPosR.xyz );
-                        const float lambertCos = dot(normal, -normalize(rd*h));
+                        lambertCos = dot(normal, -normalize(rd*h));
                         minDepth = h;
-                        color = vec4(lambertCos * lightColor * diffuseI, 1.0);
                         sphereIndex = sphereBillboard.index;
                         colorChanged = true;
                     }
@@ -151,7 +160,12 @@ void main()
     }
     if (inside && colorChanged)
     {
-        pixelOwnershipBuffer[coords.x + screenResolution.x*coords.y] = sphereIndex; 
+        // shading happens once per pixel, with the entity that won it
+        if (useColors)
+            color = vec4(lambertCos * unpackUnorm4x8(atomColors[sphereIndex]).rgb, 1.0);
+        else
+            color = vec4(lambertCos * lightColor * diffuseI, 1.0);
+        if (writeOwnership) pixelOwnershipBuffer[coords.x + screenResolution.x*coords.y] = sphereIndex;
         imageStore(outputImage, coords, color);
         imageStore(depthData, coords, vec4(minDepth));
     }

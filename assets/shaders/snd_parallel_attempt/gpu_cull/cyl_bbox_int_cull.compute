@@ -27,6 +27,25 @@ layout(std430, binding = 10) buffer CylinderBillboardDataBuffer
     CylinderBillboard cylinderBillboardData[];
 };
 
+struct CylinderIndex
+{
+    uint sphereIndexA;
+    uint sphereIndexB;
+    float radius;
+    uint _padding;
+};
+
+layout(std430, binding = 9) buffer CylinderBuffer
+{
+    CylinderIndex cylinderIndices[];
+};
+
+// One packed color (R in the low byte) per sphere. Only read when useColors is set.
+layout(std430, binding = 12) buffer ColorBuffer
+{
+    uint atomColors[];
+};
+
 layout(binding = 8) buffer CounterBuffer {
     uint cylinderCount;
 };
@@ -54,6 +73,11 @@ uniform ivec2 screenResolution;
 uniform float far;
 uniform float fov;
 
+uniform bool writeOwnership;  // the entity of each pixel is needed (occlusion culling, auxiliary targets)
+uniform bool useColors;
+uniform bool caps;
+uniform uint entityOffset;    // entity id of cylinder 0 (the sphere count)
+
 vec3 lightColor = vec3(0.05, 1.0, 0.01);
 float diffuseI = 0.9;
 
@@ -80,10 +104,12 @@ vec4 iCylinder(vec3 ro, vec3 rd, vec3 pa, vec3 pb, float ra)
     float y = baoc + t*bard;
     if( y>0.0f && y<baba ) return vec4( t, oc+t*rd - ba*y/baba );
     
-    // caps
-    // t = ( ((y<0.0f) ? 0.0f : baba) - baoc)/bard;
-    // if( abs(k1+k2*t)<h ) return vec4( t, ba*sign(y)/sqrt(baba) );
-
+    // flat discs at both ends
+    if (caps)
+    {
+        t = ( ((y<0.0f) ? 0.0f : baba) - baoc)/bard;
+        if( abs(k1+k2*t)<h ) return vec4( t, ba*sign(y)/sqrt(baba) );
+    }
     return vec4(-1.0f);
 }
 
@@ -110,6 +136,8 @@ void main()
     bool colorChanged = false;
     vec4 color = vec4(0.0);
     uint cylinderIndex = 0;
+    float lambertCos = 0.0;
+    bool hitsEndB = false;
 
     float aspectRatio = float(screenResolution.x) / float(screenResolution.y);
     float fovRad = radians(fov);
@@ -170,10 +198,12 @@ void main()
                     if (minDepth > depth)
                     {
                         const vec3 normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
-                        const float lambertCos = dot(normal, -normalize(rd*tnor.x));
+                        lambertCos = dot(normal, -normalize(rd*tnor.x));
                         minDepth = depth;
-                        color = vec4(lambertCos * lightColor * diffuseI, 1.0);
                         cylinderIndex = cylinderBillboard.index;
+                        // half of the axis the hit point is on
+                        const vec3 ba = cylinderBillboard.pb_r.xyz - cylinderBillboard.pa_r.xyz;
+                        hitsEndB = dot(cameraPos + rd*depth - cylinderBillboard.pa_r.xyz, ba) > 0.5f * dot(ba, ba);
                         colorChanged = true;
                     }
                 }
@@ -182,7 +212,15 @@ void main()
     }
     if (inside && colorChanged)
     {
-        pixelOwnershipBuffer[coords.x + screenResolution.x*coords.y] = cylinderIndex; 
+        // shading happens once per pixel, with the entity that won it
+        if (useColors)
+        {
+            const CylinderIndex bond = cylinderIndices[cylinderIndex - entityOffset];
+            color = vec4(lambertCos * unpackUnorm4x8(atomColors[hitsEndB ? bond.sphereIndexB : bond.sphereIndexA]).rgb, 1.0);
+        }
+        else
+            color = vec4(lambertCos * lightColor * diffuseI, 1.0);
+        if (writeOwnership) pixelOwnershipBuffer[coords.x + screenResolution.x*coords.y] = cylinderIndex;
         imageStore(outputImage, coords, color);
         imageStore(depthData, coords, vec4(minDepth));
     }
