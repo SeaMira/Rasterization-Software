@@ -45,10 +45,15 @@ void traverseOctree(const GpuResources& gpu, int maxOctreeDepth, const unsigned 
 
 /**
  * Sorts the visible blocks front to back and filters them with the occlusion method
- * into gpu.filteredBlockIds / filteredCount.
+ * into gpu.filteredBlockIds / filteredCount. The passes read the number of visible
+ * blocks on the device; @p bound is an upper bound of it that sizes the sort and the
+ * launches (the count read back by the stream version, the size of a bucket in a graph).
  */
 void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const HizView& hiz,
-                     unsigned int numVisible, cudaStream_t stream);
+                     unsigned int bound, cudaStream_t stream);
+
+/** Zeroes the counters of requests, active atoms and drawn atoms that the passes below fill. */
+void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream);
 
 /**
  * Asks for the filtered blocks that are not resident and gathers the resident ones
@@ -57,9 +62,17 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
 void buildDrawList(const GpuResources& gpu, const StreamingManager& streaming,
                    unsigned int blockBound, int maxRequestsPerFrame, cudaStream_t stream);
 
-/** Rasterizes the draw list into the visibility buffer and counts the atoms that own pixels. */
-void rasterize(const GpuResources& gpu, unsigned int blockBound, int atomsPerBlock,
-               unsigned int lodCount, unsigned long long* visibility, cudaStream_t stream);
+/** Rasterizes the streamed part of the draw list (@p blockBound entries of the filtered list). */
+void rasterizeStreamed(const GpuResources& gpu, unsigned int blockBound, int atomsPerBlock,
+                       unsigned long long* visibility, cudaStream_t stream);
+
+/**
+ * Rasterizes the LOD proxies, which do not depend on streaming and are always drawn.
+ * @p lodBound sizes the launch; with @p onDevice the real count is read from the device
+ * (gpu.lodActiveCount), otherwise @p lodBound is the count.
+ */
+void rasterizeLod(const GpuResources& gpu, unsigned int lodBound, bool onDevice,
+                  unsigned long long* visibility, cudaStream_t stream);
 
 } // namespace ooc
 

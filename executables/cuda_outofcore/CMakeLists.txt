@@ -18,6 +18,7 @@ set(CUDA_OOC_KERNELS
     "${CUDA_OOC_KERNELS_DIR}/outofcore_kernels.cu"
     "${CUDA_OOC_KERNELS_DIR}/visibility_ooc.cu"
     "${CUDA_OOC_KERNELS_DIR}/streaming_scatter.cu"
+    "${CMAKE_SOURCE_DIR}/kernels/common/graph_buckets.cu"
 )
 
 # The renderer (viewer-facing class), its frame passes and logging
@@ -26,6 +27,7 @@ set(CUDA_OOC_HOST_SOURCES
     "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/outofcore_renderer.cpp"
     "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_frame_passes.cpp"
     "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_gpu_resources.cpp"
+    "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_graph.cpp"
     "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_stats_log.cpp"
     "${CMAKE_SOURCE_DIR}/executables/cuda_outofcore/ooc_targets.cpp"
 )
