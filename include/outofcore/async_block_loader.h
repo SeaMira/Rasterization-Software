@@ -51,12 +51,13 @@ public:
      * @param blockFilePath  Binary block file.
      * @param blockMeta      Per-block metadata; must outlive the loader.
      * @param ring           Host buffer of chunkCount * atomsPerChunk vec4s.
+     * @param ringIds        Host buffer of chunkCount * atomsPerChunk original atom indices.
      * @param chunkCount     Number of chunks in the ring.
      * @param atomsPerChunk  Capacity of one chunk.
      */
     bool start(const std::string& blockFilePath,
                const std::vector<OocBlockMetadata>& blockMeta,
-               glm::vec4* ring, uint32_t chunkCount, uint32_t atomsPerChunk);
+               glm::vec4* ring, uint32_t* ringIds, uint32_t chunkCount, uint32_t atomsPerChunk);
 
     /** Stop and join the I/O thread. Safe to call twice. */
     void stop();
@@ -79,6 +80,7 @@ private:
     BlockFileReader                      m_reader;
     const std::vector<OocBlockMetadata>* m_blockMeta = nullptr;
     glm::vec4*                           m_ring = nullptr;
+    uint32_t*                            m_ringIds = nullptr;
     uint32_t                             m_chunkCount = 0;
     uint32_t                             m_atomsPerChunk = 0;
 

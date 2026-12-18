@@ -21,7 +21,8 @@
     } while (0)
 
 extern "C" void launchScatterStagingToPool(
-    const glm::vec4* d_staging, glm::vec4* d_atomPool,
+    const glm::vec4* d_staging, const uint32_t* d_stagingIds,
+    glm::vec4* d_atomPool, uint32_t* d_idPool,
     const unsigned int* d_slotOffsets, const int32_t* d_slotIds,
     const unsigned int* d_atomCounts, unsigned int numUploads,
     int atomsPerBlock, cudaStream_t stream);
@@ -35,8 +36,11 @@ namespace ooc {
 
 namespace {
 constexpr uint32_t FREE_SLOT = UINT32_MAX;
-/** Ring size in frames: one batch uploading while the next one is being read. */
-constexpr int RING_BATCHES = 2;
+/**
+ * Ring size in batches: one per upload set still in the GPU's hands, plus one the
+ * I/O thread is filling.
+ */
+constexpr int RING_BATCHES = 3;
 }
 
 StreamingManager::~StreamingManager()
@@ -51,23 +55,30 @@ void StreamingManager::initialize(int numSlots,
                                   int atomsPerBlock,
                                   int maxRequestsPerFrame)
 {
+    destroy();
+
     m_numSlots            = numSlots;
     m_totalBlocks         = totalBlocks;
     m_blockMeta           = blockMeta;
     m_atomsPerBlock       = atomsPerBlock;
     m_maxRequestsPerFrame = maxRequestsPerFrame;
 
+    const size_t slotAtoms     = static_cast<size_t>(numSlots) * atomsPerBlock;
     const size_t blockBytes    = static_cast<size_t>(atomsPerBlock) * sizeof(glm::vec4);
-    const size_t atomPoolBytes = static_cast<size_t>(numSlots) * blockBytes;
+    const size_t atomPoolBytes = slotAtoms * sizeof(glm::vec4);
     const size_t slotMapBytes  = static_cast<size_t>(totalBlocks) * sizeof(int32_t);
     const size_t mr            = static_cast<size_t>(maxRequestsPerFrame);
+    const size_t stagingAtoms  = mr * atomsPerBlock;
 
     OOC_CUDA_CHECK(cudaMalloc(&m_d_atomPool, atomPoolBytes));
     OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, atomPoolBytes));
+    OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
+    OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
     OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
 
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     mr * blockBytes));
+    OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     stagingAtoms * sizeof(glm::vec4)));
+    OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingIds,  stagingAtoms * sizeof(uint32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotOffsets, mr * sizeof(unsigned int)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotIds,     mr * sizeof(int32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_atomCounts,  mr * sizeof(unsigned int)));
@@ -75,15 +86,24 @@ void StreamingManager::initialize(int numSlots,
     OOC_CUDA_CHECK(cudaMalloc(&m_d_mapSlots,    mr * 2 * sizeof(int32_t)));
 
     m_ringChunks = static_cast<uint32_t>(RING_BATCHES * maxRequestsPerFrame);
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ring, m_ringChunks * blockBytes, cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_slotOffsets, mr * sizeof(unsigned int), cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_slotIds,     mr * sizeof(int32_t), cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_atomCounts,  mr * sizeof(unsigned int), cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_mapBlockIds, mr * 2 * sizeof(uint32_t), cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_mapSlots,    mr * 2 * sizeof(int32_t), cudaHostAllocDefault));
+    const size_t ringAtoms = static_cast<size_t>(m_ringChunks) * atomsPerBlock;
+    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ring,    ringAtoms * sizeof(glm::vec4), cudaHostAllocDefault));
+    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringIds, ringAtoms * sizeof(uint32_t),  cudaHostAllocDefault));
+    for (UploadSet& s : m_sets) {
+        OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotOffsets, mr * sizeof(unsigned int), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotIds,     mr * sizeof(int32_t), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&s.h_atomCounts,  mr * sizeof(unsigned int), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&s.h_mapBlockIds, mr * 2 * sizeof(uint32_t), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&s.h_mapSlots,    mr * 2 * sizeof(int32_t), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaEventCreateWithFlags(&s.copyDone,  cudaEventDisableTiming));
+        OOC_CUDA_CHECK(cudaEventCreateWithFlags(&s.published, cudaEventDisableTiming));
+        s.batch.reserve(mr);
+        s.busy = false;
+    }
 
     OOC_CUDA_CHECK(cudaStreamCreate(&m_copyStream));
-    OOC_CUDA_CHECK(cudaEventCreateWithFlags(&m_uploadDone, cudaEventDisableTiming));
+    OOC_CUDA_CHECK(cudaEventCreateWithFlags(&m_frameEnd, cudaEventDisableTiming));
+    m_frameEndRecorded = false;
 
     // LRU list 0 -> 1 -> ... -> numSlots-1, all free.
     m_lruPrev.resize(numSlots + 1);
@@ -97,18 +117,19 @@ void StreamingManager::initialize(int numSlots,
     m_blockSlot.assign(totalBlocks, -1);
     m_frame = 1;
     m_stats = {};
+    m_current = nullptr;
 
-    m_batch.reserve(mr);
     m_wanted.reserve(mr);
 
-    if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_ringChunks,
+    if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_ringChunks,
                         static_cast<uint32_t>(atomsPerBlock)))
         std::cerr << "[OOC] StreamingManager: I/O thread not started." << std::endl;
 
     std::cout << "[OOC] StreamingManager: " << numSlots << " slots, "
               << totalBlocks << " blocks, pool = "
               << (atomPoolBytes / (1024 * 1024)) << " MB, staging ring = "
-              << (m_ringChunks * blockBytes / (1024 * 1024)) << " MB." << std::endl;
+              << (m_ringChunks * (blockBytes + atomsPerBlock * sizeof(uint32_t)) / (1024 * 1024))
+              << " MB." << std::endl;
 }
 
 size_t StreamingManager::deviceMemoryBytes() const
@@ -116,7 +137,8 @@ size_t StreamingManager::deviceMemoryBytes() const
     if (m_numSlots <= 0 || m_totalBlocks <= 0)
         return 0;
 
-    const size_t blockBytes = static_cast<size_t>(m_atomsPerBlock) * sizeof(glm::vec4);
+    const size_t atomBytes = sizeof(glm::vec4) + sizeof(uint32_t);
+    const size_t blockBytes = static_cast<size_t>(m_atomsPerBlock) * atomBytes;
     const size_t mr = static_cast<size_t>(m_maxRequestsPerFrame);
     const size_t pool = static_cast<size_t>(m_numSlots) * blockBytes +
                         static_cast<size_t>(m_totalBlocks) * sizeof(int32_t);
@@ -136,25 +158,40 @@ void StreamingManager::destroy()
         OOC_CUDA_CHECK(cudaStreamDestroy(m_copyStream));
         m_copyStream = nullptr;
     }
-    if (m_uploadDone) { cudaEventDestroy(m_uploadDone); m_uploadDone = nullptr; }
+    freeEverything();
+}
+
+void StreamingManager::freeEverything()
+{
+    if (m_frameEnd) { cudaEventDestroy(m_frameEnd); m_frameEnd = nullptr; }
+    m_frameEndRecorded = false;
 
     auto freeDevice = [](auto*& p) { if (p) { cudaFree(p); p = nullptr; } };
     auto freeHost   = [](auto*& p) { if (p) { cudaFreeHost(p); p = nullptr; } };
     freeDevice(m_d_atomPool);
+    freeDevice(m_d_idPool);
     freeDevice(m_d_slotMap);
     freeDevice(m_d_staging);
+    freeDevice(m_d_stagingIds);
     freeDevice(m_d_slotOffsets);
     freeDevice(m_d_slotIds);
     freeDevice(m_d_atomCounts);
     freeDevice(m_d_mapBlockIds);
     freeDevice(m_d_mapSlots);
     freeHost(m_h_ring);
-    freeHost(m_h_slotOffsets);
-    freeHost(m_h_slotIds);
-    freeHost(m_h_atomCounts);
-    freeHost(m_h_mapBlockIds);
-    freeHost(m_h_mapSlots);
-    m_batch.clear();
+    freeHost(m_h_ringIds);
+    for (UploadSet& s : m_sets) {
+        freeHost(s.h_slotOffsets);
+        freeHost(s.h_slotIds);
+        freeHost(s.h_atomCounts);
+        freeHost(s.h_mapBlockIds);
+        freeHost(s.h_mapSlots);
+        if (s.copyDone)  { cudaEventDestroy(s.copyDone);  s.copyDone = nullptr; }
+        if (s.published) { cudaEventDestroy(s.published); s.published = nullptr; }
+        s.batch.clear();
+        s.busy = false;
+    }
+    m_current = nullptr;
 }
 
 void StreamingManager::moveToMostRecent(int slot)
@@ -170,15 +207,37 @@ void StreamingManager::moveToMostRecent(int slot)
     m_lruPrev[head] = slot;
 }
 
+void StreamingManager::releaseFinishedSets()
+{
+    for (UploadSet& s : m_sets) {
+        if (!s.busy || cudaEventQuery(s.published) != cudaSuccess) continue;
+        // The GPU has read the pinned chunks of this batch: the I/O thread may refill them.
+        m_loader.release(s.batch);
+        s.batch.clear();
+        s.busy = false;
+    }
+    cudaGetLastError(); // cudaEventQuery reports "not ready" through the error state
+}
+
 void StreamingManager::beginUploads()
 {
-    m_numMapUpdates = 0;
-    m_loader.takeCompleted(m_batch, static_cast<size_t>(m_maxRequestsPerFrame));
-    if (m_batch.empty()) return;
+    m_current = nullptr;
+    releaseFinishedSets();
+
+    UploadSet* set = nullptr;
+    for (UploadSet& s : m_sets) {
+        if (!s.busy) { set = &s; break; }
+    }
+    if (!set) return;  // The GPU is two uploads behind: try again next frame.
+
+    std::vector<LoadedBlock>& batch = set->batch;
+    m_loader.takeCompleted(batch, static_cast<size_t>(m_maxRequestsPerFrame));
+    if (batch.empty()) return;
 
     unsigned int numUploads = 0;
-    for (size_t i = 0; i < m_batch.size(); i++) {
-        const LoadedBlock& b = m_batch[i];
+    unsigned int numMapUpdates = 0;
+    for (size_t i = 0; i < batch.size(); i++) {
+        const LoadedBlock& b = batch[i];
         if (b.atomCount == 0 || m_blockSlot[b.blockId] >= 0) continue;
 
         // Least recently used slot. If even that one was visible in the last
@@ -192,9 +251,9 @@ void StreamingManager::beginUploads()
         const uint32_t evicted = m_slotBlock[slot];
         if (evicted != FREE_SLOT) {
             m_blockSlot[evicted] = -1;
-            m_h_mapBlockIds[m_numMapUpdates] = evicted;
-            m_h_mapSlots[m_numMapUpdates]    = -1;
-            m_numMapUpdates++;
+            set->h_mapBlockIds[numMapUpdates] = evicted;
+            set->h_mapSlots[numMapUpdates]    = -1;
+            numMapUpdates++;
             m_stats.blocksEvicted++;
         }
 
@@ -203,72 +262,98 @@ void StreamingManager::beginUploads()
         m_lastUsed[slot]       = m_frame;
         moveToMostRecent(slot);
 
-        m_h_slotOffsets[numUploads] = static_cast<unsigned int>(i) * m_atomsPerBlock;
-        m_h_slotIds[numUploads]     = slot;
-        m_h_atomCounts[numUploads]  = b.atomCount;
+        set->h_slotOffsets[numUploads] = static_cast<unsigned int>(i) * m_atomsPerBlock;
+        set->h_slotIds[numUploads]     = slot;
+        set->h_atomCounts[numUploads]  = b.atomCount;
         numUploads++;
 
-        m_h_mapBlockIds[m_numMapUpdates] = b.blockId;
-        m_h_mapSlots[m_numMapUpdates]    = slot;
-        m_numMapUpdates++;
+        set->h_mapBlockIds[numMapUpdates] = b.blockId;
+        set->h_mapSlots[numMapUpdates]    = slot;
+        numMapUpdates++;
     }
-    if (numUploads == 0) return;
+    if (numUploads == 0) {
+        // Nothing goes to the GPU: the chunks are free right away.
+        m_loader.release(batch);
+        batch.clear();
+        return;
+    }
     m_stats.blocksUploaded += numUploads;
+    set->numUploads    = numUploads;
+    set->numMapUpdates = numMapUpdates;
+    set->busy          = true;
+    m_current          = set;
 
     // The batch occupies consecutive chunks: at most two copies (ring wrap).
     const size_t apb   = static_cast<size_t>(m_atomsPerBlock);
-    const size_t first = m_batch.front().chunk;
-    const size_t head  = std::min(m_batch.size(), m_ringChunks - first);
-    const size_t tail  = m_batch.size() - head;
+    const size_t first = batch.front().chunk;
+    const size_t head  = std::min(batch.size(), m_ringChunks - first);
+    const size_t tail  = batch.size() - head;
     OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_staging, m_h_ring + first * apb,
                                    head * apb * sizeof(glm::vec4),
+                                   cudaMemcpyHostToDevice, m_copyStream));
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds, m_h_ringIds + first * apb,
+                                   head * apb * sizeof(uint32_t),
                                    cudaMemcpyHostToDevice, m_copyStream));
     if (tail > 0) {
         OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_staging + head * apb, m_h_ring,
                                        tail * apb * sizeof(glm::vec4),
                                        cudaMemcpyHostToDevice, m_copyStream));
+        OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds + head * apb, m_h_ringIds,
+                                       tail * apb * sizeof(uint32_t),
+                                       cudaMemcpyHostToDevice, m_copyStream));
     }
 
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_slotOffsets, m_h_slotOffsets,
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_slotOffsets, set->h_slotOffsets,
                                    numUploads * sizeof(unsigned int),
                                    cudaMemcpyHostToDevice, m_copyStream));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_slotIds, m_h_slotIds,
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_slotIds, set->h_slotIds,
                                    numUploads * sizeof(int32_t),
                                    cudaMemcpyHostToDevice, m_copyStream));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_atomCounts, m_h_atomCounts,
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_atomCounts, set->h_atomCounts,
                                    numUploads * sizeof(unsigned int),
                                    cudaMemcpyHostToDevice, m_copyStream));
+
+    // Everything above overlaps with the previous frame. The scatter overwrites
+    // slots that frame may still be reading, so it waits for the frame to end.
+    if (m_frameEndRecorded)
+        OOC_CUDA_CHECK(cudaStreamWaitEvent(m_copyStream, m_frameEnd, 0));
     launchScatterStagingToPool(
-        m_d_staging, m_d_atomPool,
+        m_d_staging, m_d_stagingIds, m_d_atomPool, m_d_idPool,
         m_d_slotOffsets, m_d_slotIds, m_d_atomCounts, numUploads,
         m_atomsPerBlock, m_copyStream);
 
-    OOC_CUDA_CHECK(cudaEventRecord(m_uploadDone, m_copyStream));
+    OOC_CUDA_CHECK(cudaEventRecord(set->copyDone, m_copyStream));
 }
 
 void StreamingManager::publishUploads(cudaStream_t renderStream)
 {
-    if (m_numMapUpdates == 0) return;
+    UploadSet* set = m_current;
+    if (!set) return;
+    m_current = nullptr;
 
-    OOC_CUDA_CHECK(cudaStreamWaitEvent(renderStream, m_uploadDone, 0));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_mapBlockIds, m_h_mapBlockIds,
-                                   m_numMapUpdates * sizeof(uint32_t),
+    OOC_CUDA_CHECK(cudaStreamWaitEvent(renderStream, set->copyDone, 0));
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_mapBlockIds, set->h_mapBlockIds,
+                                   set->numMapUpdates * sizeof(uint32_t),
                                    cudaMemcpyHostToDevice, renderStream));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_mapSlots, m_h_mapSlots,
-                                   m_numMapUpdates * sizeof(int32_t),
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_mapSlots, set->h_mapSlots,
+                                   set->numMapUpdates * sizeof(int32_t),
                                    cudaMemcpyHostToDevice, renderStream));
     launchApplySlotMapUpdates(m_d_slotMap, m_d_mapBlockIds, m_d_mapSlots,
-                              m_numMapUpdates, renderStream);
-    m_numMapUpdates = 0;
+                              set->numMapUpdates, renderStream);
+    // Polled by releaseFinishedSets(); it also covers the copy stream work above.
+    OOC_CUDA_CHECK(cudaEventRecord(set->published, renderStream));
+}
+
+void StreamingManager::markFrameEnd(cudaStream_t renderStream)
+{
+    if (!m_frameEnd) return;
+    OOC_CUDA_CHECK(cudaEventRecord(m_frameEnd, renderStream));
+    m_frameEndRecorded = true;
 }
 
 void StreamingManager::endFrame(const uint32_t* usedBlockIds, uint32_t usedCount,
                                 const uint32_t* requestIds, uint32_t requestCount)
 {
-    // The upload of this frame has completed: its chunks can be refilled.
-    m_loader.release(m_batch);
-    m_batch.clear();
-
     m_frame++;
     // Back to front, so that the nearest blocks end up as the most recent ones.
     for (uint32_t i = usedCount; i-- > 0;) {

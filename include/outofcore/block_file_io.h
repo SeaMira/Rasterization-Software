@@ -5,11 +5,14 @@
  * The block file stores atoms partitioned into spatially-sorted blocks
  * so that the runtime can seek and load individual blocks on demand.
  *
- * Layout:
+ * Layout (OOC_BLOCK_FILE_VERSION):
  *   [OocBlockFileHeader]
- *   [Block 0: aabbMin, aabbMax, atomCount, atoms...]
+ *   [Block 0: aabbMin, aabbMax, atomCount, atoms..., originalIndices...]
  *   [Block 1: ...]
  *   ...
+ * The atoms of a block are in Morton order; originalIndices[i] is the position
+ * of atom i in the scene that was preprocessed, so colors and picking ids can be
+ * recovered after the reordering.
  */
 
 #ifndef OOC_BLOCK_FILE_IO_H
@@ -25,6 +28,8 @@ namespace ooc {
 
 /**
  * Write sorted atoms to a block file and populate block metadata.
+ *
+ * @param originalIndices  Original index of each atom, or nullptr for the identity.
  */
 bool writeBlockFile(const std::string& path,
                     const glm::vec4* atoms,
@@ -32,15 +37,19 @@ bool writeBlockFile(const std::string& path,
                     glm::vec3 sceneMin,
                     glm::vec3 sceneMax,
                     int atomsPerBlock,
-                    std::vector<OocBlockMetadata>& blocks);
+                    std::vector<OocBlockMetadata>& blocks,
+                    const uint32_t* originalIndices = nullptr);
 
 /**
  * Read a single block's atom data from a previously written file.
  * (Legacy — opens/closes file per call. Prefer BlockFileReader.)
+ *
+ * @param outOriginalIndices  If not null, receives the original index of each atom.
  */
 bool readBlock(const std::string& path,
                const OocBlockMetadata& meta,
-               std::vector<glm::vec4>& outAtoms);
+               std::vector<glm::vec4>& outAtoms,
+               std::vector<uint32_t>* outOriginalIndices = nullptr);
 
 // ─────────────────────────────────────────────────────────
 // Phase 5: Persistent file reader — keeps file handle open
@@ -56,6 +65,7 @@ public:
     BlockFileReader(const BlockFileReader&) = delete;
     BlockFileReader& operator=(const BlockFileReader&) = delete;
 
+    /** Opens the file; false if it cannot be read or is not of OOC_BLOCK_FILE_VERSION. */
     bool open(const std::string& path);
     void close();
     bool isOpen() const { return m_file != nullptr; }
@@ -65,9 +75,12 @@ public:
      * No heap allocation — writes directly to outBuffer.
      * @param meta      Block metadata (file offset, atom count).
      * @param outBuffer Pre-allocated buffer (must hold at least meta.atomCount vec4s).
+     * @param outOriginalIndices Pre-allocated buffer for meta.atomCount original
+     *                  indices, or nullptr to skip them.
      * @return Atom count actually read, or 0 on failure.
      */
-    uint32_t readBlockDirect(const OocBlockMetadata& meta, glm::vec4* outBuffer);
+    uint32_t readBlockDirect(const OocBlockMetadata& meta, glm::vec4* outBuffer,
+                             uint32_t* outOriginalIndices = nullptr);
 
 private:
     FILE* m_file = nullptr;

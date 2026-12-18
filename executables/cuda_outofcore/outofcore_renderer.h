@@ -1,0 +1,145 @@
+/**
+ * @file outofcore_renderer.h
+ * @brief Out-of-core octree streaming pipeline as a render::Renderer.
+ *
+ * Preprocessing (Morton sort, block file, octree, LOD) runs in setScene(). Per frame:
+ *   1. GPU: octree frustum culling (BFS by levels), LOD proxies for distant nodes.
+ *   2. Host sync: the visible block and LOD counts size the following launches.
+ *   3. GPU: depth sort (CUB), depth + area, occlusion culling.
+ *   4. Copy stream: blocks the I/O thread has read are uploaded to the pool.
+ *   5. GPU: requests, draw list, sphere raster into a 64-bit visibility buffer,
+ *      resolve into the color texture (and view depth / entity id when asked).
+ *   6. CPU, a frame or two later and without waiting: the frame's readbacks refresh
+ *      the LRU and queue the disk reads.
+ *
+ * The only host synchronization per frame is the one of step 2. The interop textures
+ * are mapped on the stream around the resolve and unmapped on it, so GL work that
+ * follows waits on the GPU, not on the host. Occlusion method: none, probabilistic,
+ * probabilistic_overlap, hiz, hiz_probabilistic (scene_config.json).
+ *
+ * Only spheres are drawn. Bonds are not part of the octree, so cylinders and caps are
+ * ignored and their statistics are 0.
+ */
+
+#ifndef OUTOFCORE_RENDERER_H
+#define OUTOFCORE_RENDERER_H
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+
+#include "ooc_cuda.h"
+#include "ooc_frame_passes.h"
+#include "ooc_gpu_resources.h"
+#include "ooc_stats_log.h"
+#include "ooc_targets.h"
+#include "outofcore/outofcore_types.h"
+#include "outofcore/streaming_manager.h"
+#include "render/renderer.h"
+#include "utils/scene_config_loader.h"
+#include "vis/gl/cu/depth_downsample_cu.h"
+
+namespace ooc
+{
+
+class OutOfCoreRenderer final : public render::Renderer
+{
+public:
+    explicit OutOfCoreRenderer(const SceneSettings& settings);
+    ~OutOfCoreRenderer() override;
+
+    /** Replaces the scene: runs the whole preprocessing again, which blocks until done. */
+    void setScene(const scene::SceneData& scene) override;
+    /** The octree is built from the positions, so a moving scene would need a rebuild every frame. */
+    bool updateSpheres(const std::vector<glm::vec4>&) override { return false; }
+    void resize(int width, int height) override;
+    void render(Camera& camera, const render::FrameOptions& options) override;
+
+    render::RenderTargets targets() const override { return m_targets.targets(); }
+    render::RenderStats stats() const override { return m_stats; }
+    void drawGui() override;
+
+private:
+    /** Frames in flight: the GPU can be this many frames behind before render() waits for it. */
+    static constexpr int kFramesInFlight = 3;
+
+    /** What a frame leaves behind for the host. Filled by the GPU, read once its event is done. */
+    struct FrameRecord
+    {
+        CudaEvent done;
+        PinnedBuffer<unsigned int> counters;     ///< filtered, requests, active list, drawn atoms
+        PinnedBuffer<unsigned int> filteredIds;  ///< Blocks of the draw list, front to back
+        PinnedBuffer<unsigned int> requests;     ///< Blocks that were not resident
+        Targets::Surfaces surfaces;              ///< Destroyed once the frame is done
+        unsigned int numVisible = 0;
+        unsigned int blockBound = 0;
+        unsigned int lodCount = 0;
+        bool streamed = false;                   ///< Counters and lists above were read back
+        bool cameraStatic = false;
+        uint64_t frameId = 0;
+        double frameMs = 0.0;
+    };
+
+    /** The GPU is idle and no frame is in flight. */
+    void waitIdle();
+    void discardFrames();
+    /** Reads the finished frames (the oldest one is waited for if @p waitForOldest). */
+    void consumeFinishedFrames(bool waitForOldest);
+    void retire(FrameRecord& record);
+    void allocateFrameRecords();
+    void resetTemporalState() { m_hasHistory = false; m_lastBlockBound = 0; m_lastLodCount = 0; }
+    HizView hizView() const;
+
+    SceneSettings m_settings;
+    OocConfig     m_config;
+    bool          m_verbose = false;
+    bool          m_useHiz = false;
+
+    CudaStream m_stream;
+    PinnedBuffer<unsigned int> m_one;        ///< The constant 1, for async host-to-device copies
+    PinnedBuffer<unsigned int> m_syncCounts; ///< Visible blocks and LOD atoms, read after the sync
+
+    // Scene
+    bool m_ready = false;
+    int  m_atomCount = 0;
+    int  m_totalBlocks = 0;
+    int  m_poolSlots = 0;
+    GpuResources     m_gpu;
+    StreamingManager m_streaming;
+    DeviceBuffer<unsigned int> m_colors;     ///< Per original atom; empty without scene colors
+    StatsBatchWriter m_statsLog;
+
+    // Screen
+    int m_width = 0;
+    int m_height = 0;
+    Targets m_targets;
+    DeviceBuffer<unsigned long long> m_visibility;
+    std::unique_ptr<DepthDownsampleCUDA> m_hiz;
+    int m_hizWidth = 0;
+    int m_hizHeight = 0;
+
+    // Frames
+    std::array<FrameRecord, kFramesInFlight> m_frames;
+    int m_frameFirst = 0;
+    int m_frameCount = 0;
+    uint64_t m_frameId = 0;
+    std::chrono::steady_clock::time_point m_lastStart;
+    bool m_hasLastStart = false;
+
+    // Temporal coherence: with a still camera the culling result of the last frame is reused.
+    bool m_hasHistory = false;
+    glm::vec3 m_prevPosition{0.0f};
+    glm::vec3 m_prevFront{0.0f, 0.0f, -1.0f};
+    float m_prevThreshold = 0.0f;
+    unsigned int m_lastNumVisible = 0;
+    unsigned int m_lastBlockBound = 0;
+    unsigned int m_lastLodCount = 0;
+
+    float m_visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
+    render::RenderStats m_stats;
+};
+
+} // namespace ooc
+
+#endif // OUTOFCORE_RENDERER_H

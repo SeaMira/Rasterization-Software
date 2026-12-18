@@ -10,6 +10,10 @@
  *   2 = PROBABILISTIC_OVERLAP — same but only accumulates v when blocks overlap
  *   3 = HIZ                   — two-pass style HiZ test against previous frame
  *   4 = HIZ_PROBABILISTIC     — HiZ (parallel) then probabilistic (sequential)
+ *
+ * Depths here are view depths (distance along the camera axis, world units), the
+ * same quantity the visibility buffer stores, so the HiZ built from it compares
+ * directly with the clip.w of a block corner.
  */
 
 #include <cuda_runtime.h>
@@ -226,7 +230,9 @@ __global__ void octreeFrustumCullLevelLodKernel(
     unsigned int*        __restrict__ visibleBlockCount,
     int                               maxVisibleBlocks,
     const glm::vec4*     __restrict__ lodAtomBuffer,
+    const uint32_t*      __restrict__ lodInfoBuffer,
     glm::vec4*           __restrict__ lodActiveAtoms,
+    uint32_t*            __restrict__ lodActiveInfo,
     unsigned int*        __restrict__ lodActiveCount,
     int                               maxLodAtoms)
 {
@@ -264,6 +270,7 @@ __global__ void octreeFrustumCullLevelLodKernel(
             if (base + node.lodCount <= static_cast<unsigned int>(maxLodAtoms)) {
                 for (int i = 0; i < node.lodCount; i++) {
                     lodActiveAtoms[base + i] = lodAtomBuffer[node.lodOffset + i];
+                    lodActiveInfo[base + i]  = lodInfoBuffer[node.lodOffset + i];
                 }
             }
         } else {
@@ -293,7 +300,9 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     int                  maxVisibleBlocks,
     int                  maxQueueSize,
     const glm::vec4*     d_lodAtomBuffer,
+    const uint32_t*      d_lodInfoBuffer,
     glm::vec4*           d_lodActiveAtoms,
+    uint32_t*            d_lodActiveInfo,
     unsigned int*        d_lodActiveCount,
     int                  maxLodAtoms,
     cudaStream_t         stream)
@@ -304,12 +313,13 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     octreeFrustumCullLevelLodKernel<<<grid, block, 0, stream>>>(
         d_octree, d_blockIndexBuffer, d_inQueue, d_inCount, d_outQueue, d_outCount,
         d_visibleBlockIds, d_visibleBlockCount, maxVisibleBlocks,
-        d_lodAtomBuffer, d_lodActiveAtoms, d_lodActiveCount, maxLodAtoms);
+        d_lodAtomBuffer, d_lodInfoBuffer, d_lodActiveAtoms, d_lodActiveInfo,
+        d_lodActiveCount, maxLodAtoms);
 }
 
 // ═════════════════════════════════════════════════════════
 // Kernel 2: Compute block depth, projected AABB rect, real density,
-//           and min NDC depth for HiZ
+//           and min view depth for HiZ
 // ═════════════════════════════════════════════════════════
 
 __device__ inline glm::vec3 aabbCorner(glm::vec3 bmin, glm::vec3 bmax, int i) {
@@ -338,8 +348,9 @@ __global__ void computeBlockDepthAreaKernel(
     float sh = static_cast<float>(oocCst.screenHeight);
     glm::vec2 smin(sw, sh), smax(0.0f, 0.0f);
 
-    // Track minimum NDC depth across all 8 AABB corners
-    float minNdc = 1.0f;
+    // Closest view depth of the AABB. For a perspective projection clip.w is the
+    // view depth, and it is linear, so the minimum is at a corner.
+    float minView = INFINITY;
     int validCorners = 0;
 
     for (int i = 0; i < 8; i++)
@@ -356,9 +367,7 @@ __global__ void computeBlockDepthAreaKernel(
             smax.x = fmaxf(smax.x, sx);
             smax.y = fmaxf(smax.y, sy);
 
-            // NDC depth = clip.z / clip.w (same depth the rasterizer computes)
-            float ndcZ = clip.z * iw;
-            minNdc = fminf(minNdc, ndcZ);
+            minView = fminf(minView, clip.w);
             validCorners++;
         }
     }
@@ -382,7 +391,8 @@ __global__ void computeBlockDepthAreaKernel(
     info.screenMaxX    = smax.x;
     info.screenMaxY    = smax.y;
     info.atomCount     = bm.atomCount;
-    info.minNdcDepth   = (validCorners > 0) ? minNdc : 0.0f;
+    // A box that reaches the camera plane has no usable depth range: never culled by HiZ.
+    info.minViewDepth  = (validCorners == 8) ? minView : 0.0f;
     info.screenMinU    = smin.x / sw;
     info.screenMinV    = smin.y / sh;
     info.screenMaxU    = smax.x / sw;
@@ -581,18 +591,22 @@ extern "C" void launchProbabilisticOcclusionOverlap(
 //   2. Sample the 4 corners of the AABB's UV rect from the HiZ.
 //      The max of these samples is the farthest occluder depth.
 //
-//   3. Compare: if the block's CLOSEST NDC depth (minNdcDepth)
+//   3. Compare: if the block's CLOSEST view depth (minViewDepth)
 //      is GREATER than the max sampled HiZ depth, the block is
 //      fully behind existing geometry → occluded.
 //
 // Temporal stability:
 //   - The HiZ is built from the PREVIOUS frame's depth buffer.
-//   - Newly revealed areas (camera motion) have far-plane depth
-//     in the HiZ, so new blocks always pass (conservative).
-//   - We use a small epsilon to avoid z-fighting at boundaries.
-//   - Blocks that partially clip the near plane (minNdcDepth <= 0)
+//   - Texels with no geometry hold +infinity, so a region that has
+//     any empty pixel never occludes anything (conservative).
+//   - We use a small relative epsilon to avoid z-fighting at boundaries.
+//   - Blocks that reach the camera plane (minViewDepth <= 0)
 //     always pass (conservative).
 //   - Blocks with no valid screen rect always pass.
+
+// The depth of a block corner and a rasterized depth differ by rounding only;
+// 1e-3 relative keeps the test conservative at silhouettes.
+static constexpr float HIZ_DEPTH_SLACK = 1.001f;
 
 __global__ void hizOcclusionCullKernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
@@ -612,7 +626,7 @@ __global__ void hizOcclusionCullKernel(
     // blocks that intersect the near plane
     if (blk.screenMinU >= blk.screenMaxU ||
         blk.screenMinV >= blk.screenMaxV ||
-        blk.minNdcDepth <= 0.0f)
+        blk.minViewDepth <= 0.0f)
     {
         unsigned int out = atomicAdd(filteredCount, 1u);
         filteredBlockIds[out] = blk.blockId;
@@ -659,25 +673,9 @@ __global__ void hizOcclusionCullKernel(
     // Max depth from all samples = farthest occluder in this region
     float hizMaxDepth = fmaxf(fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)), dcc);
 
-    // The rasterizer writes NDC depth via (hit.z * proj22 + proj32) / (-hit.z).
-    // However, the depth buffer is cleared with __float_as_uint(farPlane)
-    // where farPlane is a large world-space distance, not NDC.
-    // So cleared pixels have depth = farPlane (e.g. 1000.0), which is much
-    // larger than any valid NDC depth (0..1).
-    //
-    // If hizMaxDepth is very large (> 1.0), this region has no rendered
-    // geometry — the block should NOT be culled (conservative).
-    if (hizMaxDepth > 1.0f)
-    {
-        unsigned int out = atomicAdd(filteredCount, 1u);
-        filteredBlockIds[out] = blk.blockId;
-        return;
-    }
-
-    // Compare: block's nearest point vs farthest occluder.
-    // Small epsilon for z-fighting tolerance.
-    const float HIZ_EPSILON = 0.0001f;
-    if (blk.minNdcDepth > hizMaxDepth + HIZ_EPSILON)
+    // Compare: block's nearest point vs farthest occluder. An empty texel holds
+    // +infinity, which can never be smaller than the block depth: the block passes.
+    if (blk.minViewDepth > hizMaxDepth * HIZ_DEPTH_SLACK)
         return;  // Fully occluded
 
     unsigned int out = atomicAdd(filteredCount, 1u);
@@ -729,7 +727,7 @@ __global__ void hizProbabilisticPass1Kernel(
 
     if (blk.screenMinU >= blk.screenMaxU ||
         blk.screenMinV >= blk.screenMaxV ||
-        blk.minNdcDepth <= 0.0f)
+        blk.minViewDepth <= 0.0f)
     {
         hizPassFlags[idx] = 1u;
         return;
@@ -762,16 +760,9 @@ __global__ void hizProbabilisticPass1Kernel(
 
     float hizMaxDepth = fmaxf(fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)), dcc);
 
-    if (hizMaxDepth > 1.0f)
-    {
-        hizPassFlags[idx] = 1u;
-        return;
-    }
-
-    const float HIZ_EPSILON = 0.0001f;
     // One flag per depth-sorted index keeps the front-to-back order for pass 2
     // without compacting, sorting or reading a survivor count back.
-    hizPassFlags[idx] = (blk.minNdcDepth > hizMaxDepth + HIZ_EPSILON) ? 0u : 1u;
+    hizPassFlags[idx] = (blk.minViewDepth > hizMaxDepth * HIZ_DEPTH_SLACK) ? 0u : 1u;
 }
 
 static constexpr int PROB_TILE_GRID = 16;
@@ -953,13 +944,16 @@ extern "C" void launchComputeBlockRequests(
 // list length (blockBound * apb) is known on the host without reading a count
 // back. Unused entries (culled, not resident, short block) get a zero-radius
 // atom behind the camera, which the rasteriser rejects on its first test.
+// activeInfo carries the original scene index of each atom (OOC_INFO_* words).
 __global__ void buildActiveAtomListKernel(
     const glm::vec4*    __restrict__ atomPool,
+    const uint32_t*     __restrict__ idPool,
     const int32_t*      __restrict__ blockSlotMap,
     const unsigned int* __restrict__ filteredBlockIds,
     const unsigned int* __restrict__ d_filteredCount,
     const unsigned int* __restrict__ blockAtomCounts,
     glm::vec4*          __restrict__ activeAtoms,
+    uint32_t*           __restrict__ activeInfo,
     unsigned int*       __restrict__ activeCount)
 {
     const unsigned int entry = blockIdx.x;
@@ -982,74 +976,31 @@ __global__ void buildActiveAtomListKernel(
     __syncthreads();
 
     const glm::vec4 unused(oocCst.cameraPos - oocCst.front, 0.0f);
-    const glm::vec4* src = atomPool + static_cast<size_t>(max(s_slot, 0)) * apb;
-    glm::vec4* dst       = activeAtoms + static_cast<size_t>(entry) * apb;
+    const size_t srcBase = static_cast<size_t>(max(s_slot, 0)) * apb;
+    const size_t dstBase = static_cast<size_t>(entry) * apb;
 
-    for (unsigned int i = threadIdx.x; i < apb; i += blockDim.x)
-        dst[i] = (i < s_count) ? src[i] : unused;
+    for (unsigned int i = threadIdx.x; i < apb; i += blockDim.x) {
+        const bool used = i < s_count;
+        activeAtoms[dstBase + i] = used ? atomPool[srcBase + i] : unused;
+        activeInfo[dstBase + i]  = used ? idPool[srcBase + i] : 0u;
+    }
 }
 
 extern "C" void launchBuildActiveAtomList(
     const glm::vec4*    d_atomPool,
+    const uint32_t*     d_idPool,
     const int32_t*      d_blockSlotMap,
     const unsigned int* d_filteredBlockIds,
     const unsigned int* d_filteredCount,
     unsigned int        blockBound,
     const unsigned int* d_blockAtomCounts,
     glm::vec4*          d_activeAtoms,
+    uint32_t*           d_activeInfo,
     unsigned int*       d_activeCount,
     cudaStream_t        stream)
 {
     if (blockBound == 0) return;
     buildActiveAtomListKernel<<<blockBound, 256, 0, stream>>>(
-        d_atomPool, d_blockSlotMap, d_filteredBlockIds, d_filteredCount,
-        d_blockAtomCounts, d_activeAtoms, d_activeCount);
-}
-
-// ═════════════════════════════════════════════════════════
-// HiZ downsample kernel (builds HiZ from full-res depth buffer)
-// ═════════════════════════════════════════════════════════
-
-__global__ void hizDownsampleKernel(
-    const unsigned int* __restrict__ depthBuffer,
-    cudaSurfaceObject_t              hizSurface,
-    int                              fullWidth,
-    int                              fullHeight,
-    int                              hizWidth,
-    int                              hizHeight)
-{
-    int hx = blockIdx.x * blockDim.x + threadIdx.x;
-    int hy = blockIdx.y * blockDim.y + threadIdx.y;
-    if (hx >= hizWidth || hy >= hizHeight) return;
-
-    int scaleX = (fullWidth  + hizWidth  - 1) / hizWidth;
-    int scaleY = (fullHeight + hizHeight - 1) / hizHeight;
-
-    int x0 = hx * scaleX;
-    int y0 = hy * scaleY;
-    int x1 = min(x0 + scaleX, fullWidth);
-    int y1 = min(y0 + scaleY, fullHeight);
-
-    float maxD = 0.0f;
-    for (int y = y0; y < y1; y++) {
-        for (int x = x0; x < x1; x++) {
-            float d = __uint_as_float(depthBuffer[y * fullWidth + x]);
-            maxD = fmaxf(maxD, d);
-        }
-    }
-
-    surf2Dwrite(maxD, hizSurface, hx * static_cast<int>(sizeof(float)), hy);
-}
-
-extern "C" void launchHizDownsample(
-    const unsigned int*  d_depthBuffer,
-    cudaSurfaceObject_t  hizSurface,
-    int fullWidth, int fullHeight,
-    int hizWidth, int hizHeight,
-    cudaStream_t stream)
-{
-    dim3 block(16, 16);
-    dim3 grid((hizWidth + 15) / 16, (hizHeight + 15) / 16);
-    hizDownsampleKernel<<<grid, block, 0, stream>>>(
-        d_depthBuffer, hizSurface, fullWidth, fullHeight, hizWidth, hizHeight);
+        d_atomPool, d_idPool, d_blockSlotMap, d_filteredBlockIds, d_filteredCount,
+        d_blockAtomCounts, d_activeAtoms, d_activeInfo, d_activeCount);
 }

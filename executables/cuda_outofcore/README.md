@@ -46,12 +46,16 @@ La implementación combina ideas de dos papers:
 │       los cambios del slot map                           │
 │                                                          │
 │  5. GPU: Generar requests (bloques no en pool)           │
-│     → Construir lista activa de átomos                   │
-│     → Rasterizar esferas con ray-sphere intersection     │
+│     → Construir la lista de dibujo (átomos + LOD)        │
+│     → Rasterizar esferas en un visibility buffer de      │
+│       64 bits (profundidad << 32 | índice) con atomicMin │
+│     → Resolve: sombrea cada píxel y escribe las texturas │
+│       del Renderer (color, y profundidad/entidad si se   │
+│       piden)                                             │
 │                                                          │
-│  6. CPU: refrescar LRU con la lista visible y encolar    │
-│     los requests en el hilo de E/S (llegan a tiempo      │
-│     para el frame siguiente)                             │
+│  6. CPU, uno o dos frames después y sin esperar: las     │
+│     lecturas del frame refrescan el LRU y encolan los    │
+│     requests en el hilo de E/S                           │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -76,14 +80,45 @@ src/outofcore/
 
 kernels/outofcore/
   outofcore_kernels.cu   – Kernels: frustum cull, depth/area, occlusion,
-                           requests, lista activa
-  screen_clear_ooc.cu    – Limpieza de pantalla
-  sphere_raster_ooc.cu   – Rasterización de esferas (ray-sphere)
+                           requests, lista de dibujo
+  visibility_ooc.cu      – Visibility buffer: raster de esferas, resolve, HiZ
+  streaming_scatter.cu   – Reparto del staging a los slots del pool
+  ooc_raster_constants.h – Constantes del raster/resolve (usa common/raycast.cuh)
 
 executables/cuda_outofcore/
-  outofcore_pipeline.cpp – Ejecutable principal (render loop)
+  outofcore_pipeline.cpp – main: llama a render::runViewer
+  outofcore_renderer.*   – OutOfCoreRenderer (implementa render::Renderer):
+                           escena, frames en vuelo, GUI
+  ooc_frame_passes.*     – Los pasos de GPU de un frame (cull, oclusión,
+                           lista de dibujo, raster) y sus constantes
+  ooc_gpu_resources.*    – Buffers de dispositivo independientes de la pantalla
+  ooc_targets.*          – Texturas GL compartidas con CUDA (color, profundidad, entidad)
+  ooc_stats_log.*        – CSV de estadísticas por lote y de preprocesado/VRAM
+  ooc_cuda.h, ooc_kernels.h – RAII de CUDA y declaraciones de los lanzadores
   CMakeLists.txt         – Target de CMake
 ```
+
+## Integración con el viewer
+
+El ejecutable usa `render::runViewer`; la ventana, la cámara, la carga de escena,
+el benchmark y el profiler son del viewer.
+
+- **Solo esferas.** Los enlaces (cilindros) no forman parte del octree: no se
+  dibujan, las estadísticas de cilindros son 0 y `drawGui` lo indica. Los
+  interruptores de cilindros y tapas no tienen efecto.
+- **`setScene`** vuelve a ejecutar todo el preprocesado (Morton, archivo de
+  bloques, octree, LOD) y **bloquea** hasta terminar; imprime un mensaje al empezar.
+- **`updateSpheres`** devuelve `false`: el octree depende de las posiciones, así
+  que no hay reproducción de trayectorias.
+- **Colores.** Si `scene.colors` no está vacío se sube un arreglo `uint32` por
+  átomo (4 B/átomo, residente en GPU) y el resolve lo indexa con el índice
+  original del átomo. Los proxies LOD llevan el color medio de su bloque.
+- **`entityId`** (solo con `auxiliaryTargets`): índice original de la esfera;
+  `NO_ENTITY` para los proxies LOD (no son un único átomo) y donde no hay nada.
+  `viewDepth` es la distancia al plano de la cámara. Ambos se escriben solo si
+  el viewer los pide.
+- **Variable de entorno `OOC_VERBOSE=1`** sustituye al antiguo `-v`: imprime el
+  octree durante el preprocesado y el estado cada 60 frames.
 
 ## Formato del archivo de bloques
 
@@ -92,18 +127,24 @@ executables/cuda_outofcore/
   magic        (uint64)  – 0x4F4F43424C4B4454 ("OOCBLKDT")
   numBlocks    (uint32)
   atomsPerBlock(uint32)
-  sceneMin     (vec3 + pad)
+  sceneMin     (vec3) + version (uint32)
   sceneMax     (vec3 + pad)
 
 [Block 0]
   aabbMin    (vec3)
   aabbMax    (vec3)
   atomCount  (uint32)
-  atoms[atomCount] (vec4 cada uno: x, y, z, radius)
+  atoms[atomCount]           (vec4 cada uno: x, y, z, radius)
+  originalIndices[atomCount] (uint32: posición del átomo en la escena original)
 
 [Block 1]
   ...
 ```
+
+`version` es `OOC_BLOCK_FILE_VERSION` (hoy 2; la 1 no tenía los índices
+originales). `BlockFileReader::open` rechaza otras versiones, así que un archivo
+viejo nunca se lee mal. El preprocesado reescribe el archivo en cada arranque o
+`setScene`.
 
 ## Compilación
 
@@ -114,21 +155,16 @@ cmake --build build --target cuda_outofcore_pipeline
 
 ## Modo verbose (construcción del octree paso a paso)
 
-Para observar la construcción del octree durante el preprocesamiento, ejecuta con `-v` o `--verbose`:
+Para observar la construcción del octree durante el preprocesado, define la
+variable de entorno `OOC_VERBOSE` antes de ejecutar (el viewer no pasa argumentos
+a la pipeline):
 
 ```bash
-./cuda_outofcore_pipeline -v
-# En Windows: cuda_outofcore_pipeline.exe -v
+OOC_VERBOSE=1 ./cuda_outofcore_pipeline
+# PowerShell: $env:OOC_VERBOSE = 1; .\cuda_outofcore_pipeline.exe
 ```
 
-### Visual Studio
-
-1. Clic derecho en el proyecto **cuda_outofcore_pipeline** → **Propiedades**
-2. **Configuración** → **Depuración** → **Argumentos de comando**
-3. Escribe `-v` en el campo
-4. Ejecuta con F5 (depuración) o Ctrl+F5 (sin depurador)
-
-La salida se verá en la ventana de consola al iniciar la aplicación.
+En Visual Studio: **Propiedades → Depuración → Entorno** → `OOC_VERBOSE=1`.
 
 ### Contenido del modo verbose
 
@@ -148,7 +184,7 @@ La salida se verá en la ventana de consola al iniciar la aplicación.
 | `cudaEventRecord` / `cudaStreamWaitEvent` | `cuda_runtime.h` | El render stream espera solo la subida |
 | `cub::DeviceRadixSort`   | `cub/device/device_radix_sort.cuh` | Ordenar bloques por profundidad |
 | `atomicAdd`              | device built-in      | Contadores atómicos en kernels         |
-| `atomicMin`              | device built-in      | Depth buffer atómico                   |
+| `atomicMin` (64 bit)     | device built-in      | Visibility buffer: profundidad e id a la vez |
 | `surf2Dwrite`            | `surface_functions.h`| Escritura a surface object (textura)   |
 
 ## Streaming asíncrono
@@ -170,31 +206,82 @@ El frame de render nunca espera al disco.
 
 ### Seguridad de los slots (LRU)
 
-Un solo pool basta (ya no hay doble buffer ni copia de deltas): un slot solo se
-reasigna si su bloque **no estaba en la lista visible del último frame
-completado**. Los kernels de ese frame ya terminaron (sync de fin de frame) y
-los del siguiente se ejecutan después de `publishUploads()`, de modo que
-ningún kernel lee un slot mientras se sobrescribe. Si todos los slots estaban
-en uso, el bloque recién leído se descarta (`dropped` en las estadísticas) y se
-volverá a pedir.
+Un solo pool basta (no hay doble buffer ni copia de deltas). Como el host ya no
+espera a la GPU al final del frame, la seguridad la da el orden en la GPU:
+
+- El kernel de scatter que sobrescribe slots espera (`cudaStreamWaitEvent`) al
+  evento `markFrameEnd` del frame anterior, que se registra justo después de
+  construir la lista de dibujo (lo último que lee el pool y el slot map). Ningún
+  kernel de un frame anterior puede estar leyendo un slot que se reasigna.
+- Los kernels del frame siguiente corren después de `publishUploads()`: solo ven
+  slots consistentes.
+- El resolve y el raster no leen el pool: leen la **lista de dibujo** del frame
+  (átomos + palabra de info), que el frame siguiente solo sobrescribe después en
+  el mismo stream. Un slot evicto nunca lo usa un frame que aún lo referencie.
+- El LRU de la CPU solo decide a quién evictar: un slot cuyo bloque estuvo en la
+  lista visible del último frame consumido se conserva; si todos se conservan, el
+  bloque recién leído se descarta (`dropped`) y se volverá a pedir.
+- La memoria pinned de una subida (2 conjuntos) se reutiliza solo cuando su
+  evento terminó (se consulta, nunca se espera). Con ambos ocupados no hay subida
+  ese frame.
+
+### Tamaño mínimo del pool
+
+`max_block_pool_slots` fija cuántos bloques caben en GPU y cuántos puede dibujar
+un frame (la lista se trunca a los `min(visibles, slots)` más cercanos). Para ver
+toda la escena de una vez necesita al menos tantos slots como bloques filtrados
+por frame (`avg_numFiltered` / `max_numFiltered` del CSV de lotes); la escena
+`package_552k` tiene 1078 bloques de 512 átomos, así que cualquier pool >= 1078
+la contiene entera. Con un pool menor el programa funciona pero muestra solo los
+bloques más cercanos y recarga continuamente (`dropped` crece cuando llegan más
+bloques por frame que slots evictables). Un pool de 1 slot es válido pero solo
+sirve para pruebas funcionales. `max_requests_per_frame` debe ser >= 1.
 
 ## Sincronizaciones host por frame
 
 | Sync | Dónde | Por qué se mantiene |
 |------|-------|---------------------|
 | 1 | Tras el BFS del octree | Los contadores de bloques visibles y de átomos LOD dimensionan el radix sort y los lanzamientos siguientes. Se leen juntos en una sola espera. |
-| 2 | Fin de frame | La textura de salida permanece mapeada para CUDA; los kernels deben haber terminado antes de que GL la lea. Aquí se consumen sin espera extra las lecturas del frame (lista visible, requests, estadísticas). |
+
+Ya no hay sincronización al final del frame. Las texturas de GL se mapean en el
+stream justo antes del resolve y se desmapean en el mismo stream, de modo que el
+trabajo de GL posterior espera a la GPU, no al host. Los resultados del frame
+(lista visible, requests, contadores) se copian a memoria pinned y se consumen
+cuando su evento ya terminó, uno o dos frames después (hasta 3 frames en vuelo; si
+la GPU va más atrasada, `render` espera al más antiguo). Con cámara quieta el
+frame no tiene ninguna espera de host.
 
 Todo lo demás es asíncrono: el número de bloques filtrados se lee en el device
 (`if (idx >= *d_filteredCount) return;`), la lista activa tiene un layout fijo
 (`blockBound × atomsPerBlock`, las entradas no usadas son átomos de radio 0
-detrás de la cámara que el rasterizador descarta en su primer test), la lista
+que el rasterizador descarta en su primer test), la lista
 de requests no necesita `sort+unique` (cada bloque pertenece a una sola hoja, no
 hay duplicados) y la oclusión HiZ+probabilística usa un flag por bloque en vez
 de compactar, ordenar y leer el número de supervivientes. El ordenamiento por
 profundidad usa `cub::DeviceRadixSort` con memoria temporal preasignada, sin
 `cudaMalloc`/`cudaFree` por frame. El `cudaDeviceSynchronize` que queda está
-antes del bucle (solo para que `cudaMemGetInfo` vea todas las reservas).
+en `setScene` (solo para que `cudaMemGetInfo` vea todas las reservas).
+
+## Visibility buffer y HiZ
+
+El raster escribe una palabra de 64 bits por píxel: `profundidad de vista << 32 |
+índice en la lista de dibujo` (ver `kernels/common/raycast.cuh`). Un `atomicMin`
+mantiene juntos profundidad e índice. La profundidad es la distancia al plano de
+la cámara, la misma que reportan las demás pipelines CUDA. El HiZ se construye
+desde esa misma palabra (máximo por tesela, +infinito si hay algún píxel vacío) y
+se compara con `clip.w` de las esquinas del AABB de cada bloque; un bloque que
+llega al plano de la cámara nunca se descarta por HiZ.
+
+## Cámara quieta y LOD
+
+Con la cámara quieta (movimiento y giro bajo umbral, mismo umbral de
+visibilidad) se reutiliza el resultado de culling del frame anterior: la lista de
+bloques filtrados y los proxies LOD siguen en el device. El número de proxies LOD
+se recuerda en el host junto con la cota de bloques. (Antes ese número se ponía
+a 0 en esos frames y los átomos LOD desaparecían; el rasterizado de LOD dependía
+de un contador local al frame que solo se calculaba en la rama de culling
+completo.) Los requests se siguen generando cada frame, así que los bloques que
+llegan por streaming aparecen aunque la cámara no se mueva.
 
 ## Occlusion probabilístico
 

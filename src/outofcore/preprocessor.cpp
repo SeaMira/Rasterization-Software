@@ -94,7 +94,9 @@ bool writeBlockFileStreaming(
     glm::vec3          sceneMin,
     glm::vec3          sceneMax,
     int                atomsPerBlock,
-    std::vector<OocBlockMetadata>& blocks)
+    std::vector<OocBlockMetadata>& blocks,
+    const uint32_t*    colors,       // optional, original order
+    std::vector<uint32_t>& blockRgb) // mean color of each block
 {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) {
@@ -112,10 +114,13 @@ bool writeBlockFileStreaming(
     header.atomsPerBlock = apb;
     header.sceneMin      = sceneMin;
     header.sceneMax      = sceneMax;
+    header.version       = OOC_BLOCK_FILE_VERSION;
     fwrite(&header, sizeof(header), 1, f);
 
-    // Small reusable gather buffer (atomsPerBlock × 16 B ≈ 8 KB)
+    // Small reusable gather buffers (atomsPerBlock × 20 B ≈ 10 KB)
     std::vector<glm::vec4> buf(apb);
+    std::vector<uint32_t>  ids(apb);
+    blockRgb.assign(numBlocks, OOC_DEFAULT_ATOM_RGB);
     uint64_t fileOffset = sizeof(header);
 
     const uint32_t logInterval = std::max(numBlocks / 20u, 1u);
@@ -129,11 +134,19 @@ bool writeBlockFileStreaming(
         glm::vec3 bboxMin(1e18f);
         glm::vec3 bboxMax(-1e18f);
         glm::vec3 centerSum(0.0f);
+        uint64_t rgbSum[3] = {0, 0, 0};
 
         for (uint32_t i = 0; i < count; i++) {
             uint32_t origIdx = static_cast<uint32_t>(sortedKeys[start + i] & 0xFFFFFFFFu);
             glm::vec4 atom = atoms[origIdx];
             buf[i] = atom;
+            ids[i] = origIdx;
+            if (colors) {
+                const uint32_t c = colors[origIdx];
+                rgbSum[0] += c & 0xFFu;
+                rgbSum[1] += (c >> 8) & 0xFFu;
+                rgbSum[2] += (c >> 16) & 0xFFu;
+            }
 
             glm::vec3 p(atom);
             float r = atom.w;
@@ -153,9 +166,16 @@ bool writeBlockFileStreaming(
         fwrite(&bboxMax, sizeof(glm::vec3), 1, f);
         fwrite(&count,   sizeof(uint32_t),  1, f);
         fwrite(buf.data(), sizeof(glm::vec4), count, f);
+        fwrite(ids.data(), sizeof(uint32_t),  count, f);
+
+        if (colors) {
+            blockRgb[b] = static_cast<uint32_t>(rgbSum[0] / count) |
+                          (static_cast<uint32_t>(rgbSum[1] / count) << 8) |
+                          (static_cast<uint32_t>(rgbSum[2] / count) << 16);
+        }
 
         fileOffset += 2 * sizeof(glm::vec3) + sizeof(uint32_t)
-                    + static_cast<uint64_t>(count) * sizeof(glm::vec4);
+                    + static_cast<uint64_t>(count) * (sizeof(glm::vec4) + sizeof(uint32_t));
 
         if (b % logInterval == 0)
             std::cout << "\r[OOC]   Writing blocks... "
@@ -178,7 +198,8 @@ PreprocessResult preprocess(const glm::vec4* atoms,
                             uint32_t numAtoms,
                             const std::string& outputDir,
                             const OocConfig& config,
-                            bool verbose)
+                            bool verbose,
+                            const uint32_t* colors)
 {
     PreprocessResult result{};
     std::cout << "[OOC] Preprocessing " << numAtoms << " atoms ("
@@ -257,9 +278,10 @@ PreprocessResult preprocess(const glm::vec4* atoms,
     result.blockFilePath = outputDir + "/block_data.bin";
 
     auto tBlocks0 = std::chrono::steady_clock::now();
+    std::vector<uint32_t> blockRgb;
     if (!writeBlockFileStreaming(result.blockFilePath, atoms, keys.data(),
                                 numAtoms, sceneMin, sceneMax,
-                                config.atomsPerBlock, result.blocks))
+                                config.atomsPerBlock, result.blocks, colors, blockRgb))
     {
         std::cerr << "[OOC] Failed to write block file!" << std::endl;
         return result;
@@ -296,11 +318,16 @@ PreprocessResult preprocess(const glm::vec4* atoms,
         const int maxLodPerNode = OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE;
         auto& nodes  = result.octreeNodes;
         auto& lodBuf = result.lodAtoms;
+        auto& lodInfo = result.lodInfo;
         lodBuf.clear();
+        lodInfo.clear();
+
+        // A proxy is the block center plus the mean color of its block.
+        struct Proxy { glm::vec4 atom; uint32_t info; };
 
         const size_t numNodes = nodes.size();
         // Per-node LOD candidates (small vectors, max 64 elements each)
-        std::vector<std::vector<glm::vec4>> nodeLod(numNodes);
+        std::vector<std::vector<Proxy>> nodeLod(numNodes);
 
         // Process in reverse BFS order → children before parents
         for (int ni = static_cast<int>(numNodes) - 1; ni >= 0; ni--)
@@ -318,11 +345,12 @@ PreprocessResult preprocess(const glm::vec4* atoms,
                     uint32_t bid = result.blockIndexBuffer[b];
                     if (bid >= result.blocks.size()) continue;
                     const auto& blk = result.blocks[bid];
-                    nodeLod[ni].push_back(glm::vec4(blk.center, avgAtomRadius));
+                    nodeLod[ni].push_back({glm::vec4(blk.center, avgAtomRadius),
+                                           OOC_INFO_PROXY_BIT | (blockRgb[bid] & OOC_INFO_COLOR_MASK)});
                 }
                 // Subsample if more blocks than maxLodPerNode
                 if (static_cast<int>(nodeLod[ni].size()) > maxLodPerNode) {
-                    std::vector<glm::vec4> sub;
+                    std::vector<Proxy> sub;
                     sub.reserve(maxLodPerNode);
                     float step = static_cast<float>(nodeLod[ni].size())
                                / static_cast<float>(maxLodPerNode);
@@ -336,7 +364,7 @@ PreprocessResult preprocess(const glm::vec4* atoms,
             else
             {
                 // Internal: merge children's LOD sets
-                std::vector<glm::vec4> merged;
+                std::vector<Proxy> merged;
                 int childIdx = 0;
                 for (int oct = 0; oct < 8; oct++) {
                     if (node.childMask & (1u << oct)) {
@@ -346,12 +374,12 @@ PreprocessResult preprocess(const glm::vec4* atoms,
                         merged.insert(merged.end(),
                                       nodeLod[ci].begin(), nodeLod[ci].end());
                         // Free child's LOD to reduce peak memory
-                        { std::vector<glm::vec4>().swap(nodeLod[ci]); }
+                        { std::vector<Proxy>().swap(nodeLod[ci]); }
                     }
                 }
                 // Subsample merged set
                 if (static_cast<int>(merged.size()) > maxLodPerNode) {
-                    std::vector<glm::vec4> sub;
+                    std::vector<Proxy> sub;
                     sub.reserve(maxLodPerNode);
                     float step = static_cast<float>(merged.size())
                                / static_cast<float>(maxLodPerNode);
@@ -370,9 +398,10 @@ PreprocessResult preprocess(const glm::vec4* atoms,
                 node.lodOffset = static_cast<int32_t>(lodBuf.size());
                 node.lodCount  = static_cast<uint16_t>(
                     std::min(static_cast<int>(nodeLod[ni].size()), 65535));
-                lodBuf.insert(lodBuf.end(),
-                              nodeLod[ni].begin(),
-                              nodeLod[ni].begin() + node.lodCount);
+                for (int i = 0; i < node.lodCount; i++) {
+                    lodBuf.push_back(nodeLod[ni][i].atom);
+                    lodInfo.push_back(nodeLod[ni][i].info);
+                }
             }
         }
 
@@ -387,7 +416,7 @@ PreprocessResult preprocess(const glm::vec4* atoms,
         result.blocks.size()      * sizeof(OocBlockMetadata) +
         result.octreeNodes.size() * sizeof(OocOctreeNode) +
         result.blockIndexBuffer.size() * sizeof(uint32_t) +
-        result.lodAtoms.size()    * sizeof(glm::vec4);
+        result.lodAtoms.size()    * (sizeof(glm::vec4) + sizeof(uint32_t));
 
     std::cout << "[OOC] Octree built: " << result.octreeNodes.size()
               << " nodes, " << result.blocks.size() << " blocks." << std::endl;
