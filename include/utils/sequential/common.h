@@ -94,4 +94,49 @@ struct ScreenRayCasting
  */
 uint32_t vecToColor(glm::vec3 lambertCos);
 
+/**
+ * @struct RasterExtras
+ * @brief Optional per-primitive output of the draw functions; the default value changes nothing.
+ *
+ * Colors are 0xAABBGGRR (bytes R,G,B,A) as in scene::SceneData::colors. Buffers share the row
+ * order of the framebuffer vector passed to the draw functions.
+ */
+struct RasterExtras
+{
+    bool useColor = false;            ///< Shade with colorA/colorB instead of the uniform light color.
+    uint32_t colorA = 0;              ///< Sphere color, or color of the half of a cylinder next to end A.
+    uint32_t colorB = 0;              ///< Color of the half of a cylinder next to end B.
+    bool caps = false;                ///< Cylinders: close the ends with flat discs.
+    uint32_t entityId = 0;            ///< Written to entityIds where this primitive wins the depth test.
+    uint32_t* entityIds = nullptr;    ///< nullptr unless the auxiliary targets are wanted.
+    float* viewDepth = nullptr;       ///< Distance to the camera plane; written with entityIds.
+};
+
+/** Lambert shading of an atom color (0xAABBGGRR) to an opaque 0xAARRGGBB pixel. */
+inline uint32_t shadeAtomColor(uint32_t abgr, float lambertCos)
+{
+    const float k = (lambertCos > 0.0f ? lambertCos : 0.0f) * diffuseI;
+    const uint32_t r = (uint32_t)((abgr & 0xFFu) * k);
+    const uint32_t g = (uint32_t)(((abgr >> 8) & 0xFFu) * k);
+    const uint32_t b = (uint32_t)(((abgr >> 16) & 0xFFu) * k);
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
+}
+
+/** Pixel color of a hit: the original uniform shading unless ex.useColor. */
+inline uint32_t shadePixel(const RasterExtras& ex, uint32_t atomColor, float lambertCos)
+{
+    return ex.useColor ? shadeAtomColor(atomColor, lambertCos)
+                       : vecToColor(255 * lambertCos * lightColor * diffuseI);
+}
+
+/** Writes the auxiliary outputs of a winning pixel, if they are wanted. */
+inline void writeAux(const RasterExtras& ex, int index, float viewDepth)
+{
+    if (ex.entityIds)
+    {
+        ex.entityIds[index] = ex.entityId;
+        ex.viewDepth[index] = viewDepth;
+    }
+}
+
 #endif // _AUX_SEQUENTIAL_COMMON_H_

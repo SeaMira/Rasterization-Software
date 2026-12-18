@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cfloat>
 #include <functional>
 #include "utils/sequential/aux_functions_cylinder.h"
 
@@ -222,11 +223,96 @@ float intersectX(const glm::vec2& a, const glm::vec2& b, float y)
     return a.x + t * (b.x - a.x);
 }
 
+// Flat discs closing the open ends. Rays are intersected with the end planes; the nearest hit
+// still wins through the shared depth buffer, like the body hits.
+static void drawCylinderCaps(const glm::mat4& proj, const glm::mat4& view,
+    const glm::vec3& up, const glm::vec3& front, const glm::vec3& right, const glm::vec3& camPos,
+    const int SCR_WIDTH, const int SCR_HEIGHT,
+    const glm::vec3& pa, const glm::vec3& pb, const float cylRadius, const float fov,
+    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer,
+    const RasterExtras& ex, std::vector<int>* pixelOwnership)
+{
+    const glm::vec3 ab = pb - pa;
+    if (glm::dot(ab, ab) <= 0.0f) return;
+    const glm::vec3 axis = glm::normalize(ab);
+    const glm::vec3 helper = std::abs(axis.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+    const glm::vec3 u = glm::normalize(glm::cross(axis, helper)) * cylRadius;
+    const glm::vec3 v = glm::cross(axis, glm::normalize(u)) * cylRadius;
+
+    const float aspectRatio = (float)SCR_WIDTH / (float)SCR_HEIGHT;
+    const float fovTan = tan(glm::radians(fov) * 0.5f);
+    const float halfFovTan = fovTan * aspectRatio;
+    ScreenRayCasting screenRayCasting(fov, aspectRatio, SCR_WIDTH, SCR_HEIGHT, right, up, front, view);
+    const glm::mat4 viewProj = proj * view;
+
+    for (int end = 0; end < 2; ++end)
+    {
+        const glm::vec3 center = end ? pb : pa;
+        const glm::vec3 outward = end ? axis : -axis;
+        const uint32_t atomColor = end ? ex.colorB : ex.colorA;
+
+        // Screen box of the square around the disc; the whole screen if a corner is behind the camera.
+        int x0 = 0, y0 = 0, x1 = SCR_WIDTH - 1, y1 = SCR_HEIGHT - 1;
+        glm::vec2 lo(FLT_MAX), hi(-FLT_MAX);
+        bool behind = false;
+        for (int k = 0; k < 4 && !behind; ++k)
+        {
+            const glm::vec3 corner = center + ((k & 1) ? u : -u) + ((k & 2) ? v : -v);
+            const glm::vec4 clip = viewProj * glm::vec4(corner, 1.0f);
+            if (clip.w <= 1e-4f) { behind = true; break; }
+            const glm::vec2 ndc = glm::vec2(clip.x, clip.y) / clip.w;
+            lo = glm::min(lo, ndc);
+            hi = glm::max(hi, ndc);
+        }
+        if (!behind)
+        {
+            x0 = std::max(0, (int)std::floor((lo.x * 0.5f + 0.5f) * SCR_WIDTH) - 1);
+            x1 = std::min(SCR_WIDTH - 1, (int)std::ceil((hi.x * 0.5f + 0.5f) * SCR_WIDTH) + 1);
+            y0 = std::max(0, (int)std::floor((lo.y * 0.5f + 0.5f) * SCR_HEIGHT) - 1);
+            y1 = std::min(SCR_HEIGHT - 1, (int)std::ceil((hi.y * 0.5f + 0.5f) * SCR_HEIGHT) + 1);
+        }
+        if (x0 > x1 || y0 > y1) continue;
+
+        const float planeDist = glm::dot(center - camPos, outward);
+        const float r2 = cylRadius * cylRadius;
+
+        // Every pixel is written by one iteration only.
+        #pragma omp parallel for if((x1 - x0 + 1) * (y1 - y0 + 1) > 4096)
+        for (int py = y0; py <= y1; ++py)
+        {
+            const glm::vec3 rayRowStart = screenRayCasting.rayStart + float(py) * screenRayCasting.dy;
+            for (int px = x0; px <= x1; ++px)
+            {
+                const glm::vec2 p = (-glm::vec2(SCR_WIDTH, SCR_HEIGHT) + 2.0f * glm::vec2(px, py)) / glm::vec2(SCR_WIDTH, SCR_HEIGHT);
+                const glm::vec3 rd = glm::normalize(p.x * right * halfFovTan + p.y * up * fovTan + front);
+
+                const float facing = glm::dot(outward, rd);
+                if (facing >= 0.0f) continue; // seen from inside or edge on
+                const float t = planeDist / facing;
+                if (t <= 0.0f) continue;
+                const glm::vec3 offset = camPos + t * rd - center;
+                if (glm::dot(offset, offset) > r2) continue;
+
+                const glm::vec3 hit = (rayRowStart + float(px) * screenRayCasting.dx) * t;
+                const float depth = (hit.z * proj[2].z + proj[3].z) / -hit.z;
+                const int index = (SCR_HEIGHT - py - 1) * SCR_WIDTH + px;
+                if (depth < depthBuffer[index])
+                {
+                    depthBuffer[index] = depth;
+                    framebuffer[index] = shadePixel(ex, atomColor, -facing);
+                    writeAux(ex, index, t * glm::dot(rd, front));
+                    if (pixelOwnership) (*pixelOwnership)[index] = (int)ex.entityId;
+                }
+            }
+        }
+    }
+}
+
 bool drawCylinder(const glm::mat4& proj, const glm::mat4& view, 
     const glm::vec3& up, const glm::vec3& front, const glm::vec3& right, const glm::vec3& camPos, 
     const int SCR_WIDTH, const int SCR_HEIGHT, 
     const glm::vec3& pa, const glm::vec3& pb, const float& cylRadius, const float& fov,
-    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer)
+    std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer, const RasterExtras& ex)
 {
     glm::vec3 camSpaceCylA = glm::vec3(view * glm::vec4(pa.x, pa.y, pa.z, 1.0f));
     glm::vec3 camSpaceCylB = glm::vec3(view * glm::vec4(pb.x, pb.y, pb.z, 1.0f));
@@ -270,6 +356,8 @@ bool drawCylinder(const glm::mat4& proj, const glm::mat4& view,
     // Start ray origin in world
     glm::vec3 rayStart = screenRayCasting.rayStart;
     
+    const glm::vec3 axisBA = pb - pa;
+    const float axisLen2 = glm::dot(axisBA, axisBA);
     #pragma omp parallel for collapse(2)
     for (int py = std::min(SCR_HEIGHT-1, maxY); py >= std::max(0, minY); --py)
     {
@@ -322,12 +410,23 @@ bool drawCylinder(const glm::mat4& proj, const glm::mat4& view,
                         glm::vec3  normal = glm::normalize(glm::vec3(tnor.y, tnor.z, tnor.w));
                         const float lambertCos = glm::dot(normal, -glm::normalize(t*rd));
                         depthBuffer[index] = depth;
-                        framebuffer[index] = vecToColor(255 * lambertCos * lightColor * diffuseI);
+                        uint32_t atomColor = ex.colorA;
+                        if (ex.useColor)
+                        {
+                            // Fraction along A->B decides which atom the hit point is nearer to.
+                            const float s = glm::dot(camPos + t * rd - pa, axisBA);
+                            atomColor = (2.0f * s < axisLen2) ? ex.colorA : ex.colorB;
+                        }
+                        framebuffer[index] = shadePixel(ex, atomColor, lambertCos);
+                        writeAux(ex, index, t * glm::dot(rd, front));
                     }
                 }
             }
         }
     }
+
+    if (ex.caps)
+        drawCylinderCaps(proj, view, up, front, right, camPos, SCR_WIDTH, SCR_HEIGHT, pa, pb, cylRadius, fov, framebuffer, depthBuffer, ex, nullptr);
 
     return true;
 
@@ -384,7 +483,7 @@ bool drawCylinderWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& vi
     const glm::vec3& pa, const glm::vec3& pb, const float& cylRadius, const float& fov,
     std::vector<uint32_t>& framebuffer, std::vector<float>& depthBuffer,
     HierarchicalZBuffer& hizPyramid, 
-    uint8_t& cylinderVisibilityFrameCache, std::vector<int>& pixelOwnership, int cylinderIndex, int pixelsOwned)
+    uint8_t& cylinderVisibilityFrameCache, std::vector<int>& pixelOwnership, int cylinderIndex, int pixelsOwned, const RasterExtras& ex)
 {
     glm::vec3 camSpaceCylA = glm::vec3(view * glm::vec4(pa.x, pa.y, pa.z, 1.0f));
     glm::vec3 camSpaceCylB = glm::vec3(view * glm::vec4(pb.x, pb.y, pb.z, 1.0f));
@@ -448,6 +547,8 @@ bool drawCylinderWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& vi
         return false;
     ////
     
+    const glm::vec3 axisBA = pb - pa;
+    const float axisLen2 = glm::dot(axisBA, axisBA);
     #pragma omp parallel for collapse(2)
     for (int py = std::min(SCR_HEIGHT-1, maxY); py >= std::max(0, minY); --py)
     {
@@ -500,13 +601,24 @@ bool drawCylinderWithOcclusionCulling(const glm::mat4& proj, const glm::mat4& vi
                         glm::vec3  normal = glm::normalize(glm::vec3(tnor.y, tnor.z, tnor.w));
                         const float lambertCos = glm::dot(normal, -glm::normalize(t*rd));
                         depthBuffer[index] = depth;
-                        framebuffer[index] = vecToColor(255 * lambertCos * lightColor * diffuseI);
+                        uint32_t atomColor = ex.colorA;
+                        if (ex.useColor)
+                        {
+                            // Fraction along A->B decides which atom the hit point is nearer to.
+                            const float s = glm::dot(camPos + t * rd - pa, axisBA);
+                            atomColor = (2.0f * s < axisLen2) ? ex.colorA : ex.colorB;
+                        }
+                        framebuffer[index] = shadePixel(ex, atomColor, lambertCos);
+                        writeAux(ex, index, t * glm::dot(rd, front));
                         pixelOwnership[index] = cylinderIndex;
                     }
                 }
             }
         }
     }
+
+    if (ex.caps)
+        drawCylinderCaps(proj, view, up, front, right, camPos, SCR_WIDTH, SCR_HEIGHT, pa, pb, cylRadius, fov, framebuffer, depthBuffer, ex, &pixelOwnership);
 
     return true;
 
