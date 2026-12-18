@@ -1,19 +1,29 @@
+#include <charconv>
 #include <filesystem>
 #include <stdexcept>
-#include <set>
-#include <tuple>
 #include "molecule_loader/basic_loader.h"
 #include "utils/math_defines.h"
 
-ChemFilesLoader::ChemFilesLoader(const std::filesystem::path & path)
+int parseFrameMode(const std::string& mode)
 {
-    load(path);
+    if (mode == "merge_all") return kMergeAllFrames;
+    if (mode == "first") return 0;
+
+    int index = -1;
+    const char* end = mode.data() + mode.size();
+    const auto [parsed, error] = std::from_chars(mode.data(), end, index);
+    if (error != std::errc{} || parsed != end || index < 0)
+        throw std::runtime_error("Invalid scene.frame_mode '" + mode +
+                                 "' (expected merge_all, first or a frame index)");
+    return index;
 }
 
-std::set<std::tuple<float,float,float,float>> unique_atoms;
-std::set<std::pair<int,int>> unique_bonds;
+ChemFilesLoader::ChemFilesLoader(const std::filesystem::path & path, int frame)
+{
+    load(path, frame);
+}
 
-void ChemFilesLoader::load(const std::filesystem::path& path)
+void ChemFilesLoader::load(const std::filesystem::path& path, int frame_index)
 {
     if (!std::filesystem::exists(path)) {
         std::cerr << "Molecule file " << path << " not found." << std::endl;
@@ -23,6 +33,7 @@ void ChemFilesLoader::load(const std::filesystem::path& path)
     prepareChemfiles();
     m_positions.clear();
     m_bonds.clear();
+    m_atomicNumbers.clear();
 
     try {
         chemfiles::Trajectory trajectory{ path.string() };
@@ -34,26 +45,17 @@ void ChemFilesLoader::load(const std::filesystem::path& path)
         int n_steps = trajectory.nsteps();
         if (n_steps == 0)
             throw std::runtime_error("Trajectory is empty");
+        if (frame_index >= n_steps)
+            throw std::runtime_error("Frame " + std::to_string(frame_index) + " requested but '" +
+                                     path.string() + "' has " + std::to_string(n_steps));
 
+        const int first_step = (frame_index == kMergeAllFrames) ? 0 : frame_index;
+        const int end_step = (frame_index == kMergeAllFrames) ? n_steps : frame_index + 1;
 
         std::unordered_map<glm::vec4, int, Vec4Hash, Vec4Equal> atom_index_map;
         std::unordered_set<std::pair<int,int>, BondHash, BondEqual> bond_set; 
-        
-        int frames_atoms_sum = 0;
-        int frames_bonds_sum = 0;
 
-        for (int i = 0; i < n_steps; ++i) 
-        {
-            chemfiles::Frame frame = trajectory.read_step(i);
-            frames_atoms_sum += frame.size();
-            frames_bonds_sum += frame.topology().bonds().size();
-        }
-        
-        // reserva inicial
-        atom_index_map.reserve(frames_atoms_sum); 
-        bond_set.reserve(frames_bonds_sum);
-
-        for (int i = 0; i < n_steps; ++i) 
+        for (int i = first_step; i < end_step; ++i) 
         {
             chemfiles::Frame frame = trajectory.read_step(i);
             auto positions = frame.positions();
@@ -62,12 +64,13 @@ void ChemFilesLoader::load(const std::filesystem::path& path)
 
             std::vector<int> global_indices(frame.size());
 
-            // --- Procesar átomos ---
+            // --- Atoms ---
             for (int j = 0; j < frame.size(); ++j) 
             {
                 auto position = positions[j];
                 auto atom     = frame[j];
-                float radius  = SymbolRadius[atom.atomic_number().value_or(0)];
+                const auto atomic_number = atom.atomic_number().value_or(0);
+                float radius  = SymbolRadius[atomic_number];
 
                 glm::vec4 atom_vec(position[0], position[1], position[2], radius * 0.2f);
 
@@ -78,12 +81,13 @@ void ChemFilesLoader::load(const std::filesystem::path& path)
                 {
                     int new_index = static_cast<int>(m_positions.size());
                     m_positions.emplace_back(position[0], position[1], position[2], radius * 0.2f);
+                    m_atomicNumbers.push_back(static_cast<uint8_t>(atomic_number));
                     atom_index_map.emplace(m_positions.back(), new_index);
                     global_indices[j] = new_index;
                 }
             }
 
-            // --- Procesar enlaces ---
+            // --- Bonds ---
             for (const auto& bond : bonds) 
             {
                 int a = global_indices[bond[0]];
