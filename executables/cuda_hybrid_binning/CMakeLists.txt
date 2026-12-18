@@ -16,8 +16,8 @@ set(CUDA_HYBRID_BINNING_KERNELS
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/screen_clear.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/small_entity_raster.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/tiled_raster_binning.cu"
-    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/sphere_pipeline_binning.cu"
-    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/cylinder_pipeline_binning.cu"
+    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/resolve.cu"
+    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/binning_pipeline.cu"
 )
 
 add_executable(cuda_hybrid_binning_pipeline

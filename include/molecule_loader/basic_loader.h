@@ -10,9 +10,13 @@
 #include <utility>               // std::pair, std::swap
 #include <functional>            // std::hash
 #include <algorithm>             // std::find (si lo mantienes en alguna parte)
+#include <cstdint>               // uint8_t
+#include <string>                // std::string
 
 #include <chemfiles.hpp>         // chemfiles::Trajectory, chemfiles::Frame, etc.
 #include <glm/vec4.hpp>          // glm::vec4
+
+#include "molecule_loader/frame_mode.h"
 
 /**
  * @struct BondHash
@@ -108,8 +112,9 @@ public:
      * Initializes a loader instance and loads the chemical file at the specified path.
      * 
      * @param path The path to the chemical file to be loaded.
+     * @param frame Frame index to load, or kMergeAllFrames.
      */
-    ChemFilesLoader(const std::filesystem::path & path);
+    ChemFilesLoader(const std::filesystem::path & path, int frame = kMergeAllFrames);
 
     /**
      * @brief Deleted copy constructor.
@@ -155,10 +160,11 @@ public:
     /**
      * @brief Loads the chemical data from the specified file path.
      * @param path The path to the chemical file to load.
+     * @param frame Frame index to load, or kMergeAllFrames.
      * 
      * This function processes the specified file and stores the necessary data (specifically the atoms positions and radiuses).
      */
-    void load( const std::filesystem::path & path );
+    void load( const std::filesystem::path & path, int frame = kMergeAllFrames );
 
     /**
      * @brief Returns a reference to the vector of sphere position data.
@@ -178,6 +184,11 @@ public:
     std::vector<std::pair<int, int>> & getBondsInfo();
 
     /**
+     * @brief Returns the atomic number of each sphere (0 if unknown), parallel to getSphereInfo().
+     */
+    const std::vector<uint8_t> & getAtomicNumbers() const { return m_atomicNumbers; }
+
+    /**
      * @brief Returns the number of bonds in the loaded data.
      * @return The number of bonds.
      * 
@@ -194,8 +205,8 @@ public:
 
 private:
     std::vector<glm::vec4> m_positions; /**< A vector of glm::vec4 containing the sphere positions and their radius. Each sphere represents an atom. */
-    std::vector<std::pair<int, int>> m_bonds; /**< A vector of glm::vec4 containing the sphere positions and their radius. Each sphere represents an atom. */
-
+    std::vector<std::pair<int, int>> m_bonds; /**< Bonds as pairs of indices into m_positions. */
+    std::vector<uint8_t> m_atomicNumbers; /**< Atomic number of each entry of m_positions. */
 
 };
 

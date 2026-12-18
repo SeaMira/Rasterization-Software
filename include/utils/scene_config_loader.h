@@ -7,6 +7,14 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "molecule_loader/frame_mode.h"
+
+/** True for the scene types SceneSettings::sceneType may hold. */
+inline bool isKnownSceneType(const std::string& type)
+{
+    return type == "LOADED_SCENE" || type == "GRID_SCENE" || type == "PACKAGE_SCENE";
+}
+
 /**
  * @struct SceneSettings
  * @brief Structure containing all scene configuration parameters.
@@ -22,6 +30,8 @@ struct SceneSettings
     std::string sceneFile = "1AGA.mmtf";
     int sphereCount = 552008;
     int cylinderCount = 519767;
+    /** "merge_all" (default), "first" or a frame index. See assets/config/README.md. */
+    std::string frameMode = "merge_all";
 
     // Grid settings
     int gridWidth = 10;
@@ -117,10 +127,9 @@ public:
     static SceneSettings loadDefault();
 
     /**
-     * @brief Applies loaded settings to the global variables in benchmark_resources.
+     * @brief Installs the settings used by the deprecated wrappers in benchmark_resources.
      * 
-     * This function updates the global variables used by the existing code
-     * to maintain backwards compatibility.
+     * @deprecated Pass the SceneSettings to scene::loadScene instead.
      * 
      * @param settings The settings to apply.
      */

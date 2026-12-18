@@ -1,0 +1,49 @@
+{
+    "scene": {
+        "type": "PACKAGE_SCENE",
+        "file": "fixture.cif",
+        "sphere_count": 111,
+        "cylinder_count": 222,
+        "frame_mode": "3"
+    },
+    "grid": { "width": 3, "height": 4, "depth": 5 },
+    "benchmark": {
+        "interleave_width": 6,
+        "interleave_height": 7,
+        "interleave_angle": 9,
+        "interleave_z": 11,
+        "interleave_y": 12,
+        "radius_factor": 3.5
+    },
+    "geometry": {
+        "separation": 4.5,
+        "sphere_radius": 1.25,
+        "cylinder_radius": 0.75
+    },
+    "render": {
+        "screen_width": 1920,
+        "screen_height": 1080,
+        "with_occlusion_culling": true,
+        "downsample_level": 2,
+        "work_group_size_per_pixel_x": 8,
+        "work_group_size_per_pixel_y": 32,
+        "work_group_size_per_sphere": 64,
+        "work_group_size_per_cylinder": 128
+    },
+    "profiler": {
+        "timer_duration": 12.5,
+        "benchmarking_enabled": true
+    },
+    "outofcore": {
+        "atoms_per_block": 1024,
+        "max_octree_depth": 6,
+        "blocks_per_leaf": 2,
+        "max_block_pool_slots": 4096,
+        "max_requests_per_frame": 32,
+        "visibility_threshold": 0.25,
+        "occlusion_method": "hiz_probabilistic",
+        "stats_accumulate_frames": 90,
+        "stats_csv_path": "out/stats.csv",
+        "preprocess_stats_csv_path": "out/preprocess.csv"
+    }
+}

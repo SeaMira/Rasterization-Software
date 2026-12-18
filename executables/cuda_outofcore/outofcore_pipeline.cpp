@@ -6,10 +6,19 @@
  *   1. Preprocess: Morton sort + block file + octree (once).
  *   2. Per frame:
  *      a) GPU: octree frustum culling (BFS by levels).
- *      b) GPU: depth+area computation, thrust sort, occlusion culling.
- *      c) GPU: request generation, uniqueness via thrust sort+unique.
- *      d) CPU: LRU eviction + async block upload (double buffered).
- *      e) GPU: build active atom list, rasterise.
+ *      b) GPU: depth radix sort (CUB), depth+area, occlusion culling.
+ *      c) CPU/copy stream: upload the blocks the I/O thread has read.
+ *      d) GPU: request generation, build active atom list, rasterise.
+ *      e) CPU: refresh the LRU and hand the requests to the I/O thread.
+ *
+ * Host synchronizations per frame (the only ones in the loop):
+ *   1. After the octree BFS: the visible block and LOD atom counts size the
+ *      following launches and the radix sort.
+ *   2. End of frame: the output texture stays mapped for CUDA, so the kernels
+ *      must be done before GL reads it. The frame's readbacks (visible list,
+ *      requests, statistics) are consumed here without any extra wait.
+ * Disk reads happen on the streaming manager's I/O thread and are never waited
+ * for: a block that is not resident yet is not drawn.
  *
  * Occlusion culling method is selectable via scene_config.json:
  *   "none"                  — no occlusion culling
@@ -33,10 +42,6 @@
 #include <SDL3/SDL.h>
 #include <cuda_runtime.h>
 #include <nvtx3/nvToolsExt.h>
-#include <thrust/device_vector.h>
-#include <thrust/sort.h>
-#include <thrust/unique.h>
-#include <thrust/execution_policy.h>
 
 #include "appSDLGL.h"
 #include "utils/benchmark_resources.h"
@@ -92,6 +97,13 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     unsigned int* d_lodActiveCount, int maxLodAtoms,
     cudaStream_t stream);
 
+extern "C" size_t oocDepthSortTempBytes(unsigned int maxBlocks);
+extern "C" cudaError_t launchSortBlocksByDepth(
+    const OocBlockMetadata* d_blockMeta, const unsigned int* d_visibleBlockIds,
+    unsigned int visibleCount, float* d_depthKeys, float* d_sortedKeys,
+    unsigned int* d_sortedBlockIds, void* d_temp, size_t tempBytes,
+    cudaStream_t stream);
+
 extern "C" void launchComputeBlockDepthArea(
     const OocBlockMetadata* d_blockMeta, const unsigned int* d_visibleBlockIds,
     unsigned int visibleCount, OocBlockDepthInfo* d_depthInfo,
@@ -121,7 +133,7 @@ extern "C" void launchHizOcclusionCull(
 extern "C" void launchHizProbabilisticOcclusion(
     const OocBlockDepthInfo* d_depthInfo, unsigned int count,
     cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
-    unsigned int* d_hizPassIndices, unsigned int* d_hizPassCount,
+    unsigned int* d_hizPassFlags,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount,
     cudaStream_t stream);
 
@@ -131,30 +143,21 @@ extern "C" void launchHizDownsample(
     cudaStream_t stream);
 
 extern "C" void launchComputeBlockRequests(
-    const unsigned int* d_filteredBlockIds, unsigned int filteredCount,
-    const int32_t* d_blockSlotMap, unsigned int* d_requestBuffer,
-    unsigned int* d_requestCount, int maxRequests, cudaStream_t stream);
+    const unsigned int* d_filteredBlockIds, const unsigned int* d_filteredCount,
+    unsigned int blockBound, const int32_t* d_blockSlotMap,
+    unsigned int* d_requestBuffer, unsigned int* d_requestCount,
+    int maxRequests, cudaStream_t stream);
 
 extern "C" void launchBuildActiveAtomList(
     const glm::vec4* d_atomPool, const int32_t* d_blockSlotMap,
-    const unsigned int* d_filteredBlockIds, unsigned int filteredCount,
-    const unsigned int* d_blockAtomCounts, glm::vec4* d_activeAtoms,
-    unsigned int* d_activeCount, cudaStream_t stream);
+    const unsigned int* d_filteredBlockIds, const unsigned int* d_filteredCount,
+    unsigned int blockBound, const unsigned int* d_blockAtomCounts,
+    glm::vec4* d_activeAtoms, unsigned int* d_activeCount, cudaStream_t stream);
 
 extern "C" void launchSphereRasterOoc(
     const glm::vec4* d_activeAtoms, unsigned int activeCount,
     unsigned int* d_depthBuffer, cudaSurfaceObject_t outputImage,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
-
-// ─────────────────── Thrust comparator ───────────────────
-
-struct DepthInfoLess
-{
-    __host__ __device__
-    bool operator()(const OocBlockDepthInfo& a, const OocBlockDepthInfo& b) const {
-        return a.depth < b.depth;
-    }
-};
 
 // ─────────────────── Pipeline GPU resources ───────────────────
 
@@ -173,6 +176,13 @@ struct OocGpuResources
     unsigned int* d_visibleBlockIds   = nullptr;
     unsigned int* d_visibleBlockCount = nullptr;
 
+    // Front-to-back radix sort of the visible blocks
+    float*        d_depthKeys      = nullptr;
+    float*        d_sortedKeys     = nullptr;
+    unsigned int* d_sortedBlockIds = nullptr;
+    void*         d_sortTemp       = nullptr;
+    size_t        sortTempBytes    = 0;
+
     OocBlockDepthInfo* d_depthInfo    = nullptr;
 
     unsigned int* d_filteredBlockIds  = nullptr;
@@ -185,8 +195,7 @@ struct OocGpuResources
     unsigned int* d_activeCount       = nullptr;
     unsigned int* d_rasterAtomCount   = nullptr;
 
-    unsigned int* d_hizPassIndices    = nullptr;
-    unsigned int* d_hizPassCount      = nullptr;
+    unsigned int* d_hizPassFlags      = nullptr;
 
     // Phase 3: LOD
     glm::vec4*    d_lodAtomBuffer     = nullptr;  ///< Always-resident LOD atoms
@@ -237,6 +246,12 @@ static void allocGpuResources(OocGpuResources& r,
     cudaMalloc(&r.d_visibleBlockIds,   numBlocks * sizeof(unsigned int));
     cudaMalloc(&r.d_visibleBlockCount, sizeof(unsigned int));
 
+    cudaMalloc(&r.d_depthKeys,      numBlocks * sizeof(float));
+    cudaMalloc(&r.d_sortedKeys,     numBlocks * sizeof(float));
+    cudaMalloc(&r.d_sortedBlockIds, numBlocks * sizeof(unsigned int));
+    r.sortTempBytes = oocDepthSortTempBytes(static_cast<unsigned int>(numBlocks));
+    cudaMalloc(&r.d_sortTemp, r.sortTempBytes);
+
     cudaMalloc(&r.d_depthInfo,        numBlocks * sizeof(OocBlockDepthInfo));
     cudaMalloc(&r.d_filteredBlockIds, numBlocks * sizeof(unsigned int));
     cudaMalloc(&r.d_filteredCount,    sizeof(unsigned int));
@@ -248,8 +263,7 @@ static void allocGpuResources(OocGpuResources& r,
     cudaMalloc(&r.d_activeCount, sizeof(unsigned int));
     cudaMalloc(&r.d_rasterAtomCount, sizeof(unsigned int));
 
-    cudaMalloc(&r.d_hizPassIndices, numBlocks * sizeof(unsigned int));
-    cudaMalloc(&r.d_hizPassCount,   sizeof(unsigned int));
+    cudaMalloc(&r.d_hizPassFlags, numBlocks * sizeof(unsigned int));
 
     // Phase 3: LOD buffer (always resident on GPU)
     r.lodTotalAtoms = static_cast<int>(prep.lodAtoms.size());
@@ -275,6 +289,10 @@ static void freeGpuResources(OocGpuResources& r) {
     cudaFree(r.d_queueCountB);
     cudaFree(r.d_visibleBlockIds);
     cudaFree(r.d_visibleBlockCount);
+    cudaFree(r.d_depthKeys);
+    cudaFree(r.d_sortedKeys);
+    cudaFree(r.d_sortedBlockIds);
+    cudaFree(r.d_sortTemp);
     cudaFree(r.d_depthInfo);
     cudaFree(r.d_filteredBlockIds);
     cudaFree(r.d_filteredCount);
@@ -283,8 +301,7 @@ static void freeGpuResources(OocGpuResources& r) {
     cudaFree(r.d_activeAtoms);
     cudaFree(r.d_activeCount);
     cudaFree(r.d_rasterAtomCount);
-    cudaFree(r.d_hizPassIndices);
-    cudaFree(r.d_hizPassCount);
+    cudaFree(r.d_hizPassFlags);
     cudaFree(r.d_lodAtomBuffer);
     cudaFree(r.d_lodActiveAtoms);
     cudaFree(r.d_lodActiveCount);
@@ -305,6 +322,8 @@ static size_t oocPipelineGpuDeviceBytes(const OocGpuResources& r, int maxRequest
     s += 2ull * sizeof(unsigned int);
     s += static_cast<size_t>(numBlocks) * sizeof(unsigned int);
     s += sizeof(unsigned int);
+    s += static_cast<size_t>(numBlocks) * (2 * sizeof(float) + sizeof(unsigned int));
+    s += r.sortTempBytes;
     s += static_cast<size_t>(numBlocks) * sizeof(OocBlockDepthInfo);
     s += static_cast<size_t>(numBlocks) * sizeof(unsigned int);
     s += sizeof(unsigned int);
@@ -313,8 +332,7 @@ static size_t oocPipelineGpuDeviceBytes(const OocGpuResources& r, int maxRequest
     s += static_cast<size_t>(r.maxActiveAtoms) * sizeof(glm::vec4);
     s += sizeof(unsigned int);
     s += sizeof(unsigned int);  // d_rasterAtomCount
-    s += static_cast<size_t>(numBlocks) * sizeof(unsigned int);
-    s += sizeof(unsigned int);
+    s += static_cast<size_t>(numBlocks) * sizeof(unsigned int);  // d_hizPassFlags
     // LOD
     s += static_cast<size_t>(r.lodTotalAtoms) * sizeof(glm::vec4);
     s += static_cast<size_t>(r.maxLodActiveAtoms) * sizeof(glm::vec4);
@@ -638,6 +656,8 @@ int main(int argc, char* argv[]) {
                          prep.blockFilePath, prep.blocks,
                          oocCfg.atomsPerBlock, oocCfg.maxRequestsPerFrame);
 
+    // One-time setup sync (outside the render loop) so cudaMemGetInfo sees
+    // every allocation.
     cudaDeviceSynchronize();
     size_t vramOocPipe = oocPipelineGpuDeviceBytes(gpu, oocCfg.maxRequestsPerFrame);
     size_t vramStream  = streamMgr.deviceMemoryBytes();
@@ -691,25 +711,26 @@ int main(int argc, char* argv[]) {
     window.setupBenchmarkInfoGui("Benchmark", &benchmark);
     window.setupOocTuningGui("Out-of-core", oocVisibilityThresholdUi);
 
-    // ── CUDA streams ──
-    cudaStream_t renderStream, uploadStream;
+    // ── CUDA stream (the streaming manager owns the copy stream) ──
+    cudaStream_t renderStream;
     cudaStreamCreate(&renderStream);
-    cudaStreamCreate(&uploadStream);
 
     // Pinned host buffers
     unsigned int* h_visibleBlockCount;
+    unsigned int* h_lodCount;
     unsigned int* h_filteredCount;
     unsigned int* h_requestCount;
     unsigned int* h_activeCount;
+    unsigned int* h_rasterAtomCount;
     unsigned int* h_requestBuffer;
     unsigned int* h_filteredBlockIds;
-    unsigned int* h_queueCount;
 
     cudaHostAlloc(&h_visibleBlockCount, sizeof(unsigned int), cudaHostAllocDefault);
+    cudaHostAlloc(&h_lodCount,          sizeof(unsigned int), cudaHostAllocDefault);
     cudaHostAlloc(&h_filteredCount,     sizeof(unsigned int), cudaHostAllocDefault);
     cudaHostAlloc(&h_requestCount,      sizeof(unsigned int), cudaHostAllocDefault);
     cudaHostAlloc(&h_activeCount,       sizeof(unsigned int), cudaHostAllocDefault);
-    cudaHostAlloc(&h_queueCount,        sizeof(unsigned int), cudaHostAllocDefault);
+    cudaHostAlloc(&h_rasterAtomCount,   sizeof(unsigned int), cudaHostAllocDefault);
     cudaHostAlloc(&h_requestBuffer,
                   oocCfg.maxRequestsPerFrame * sizeof(unsigned int),
                   cudaHostAllocDefault);
@@ -720,15 +741,12 @@ int main(int argc, char* argv[]) {
     uint64_t frameId = 0;
 
     // ── Phase 6: Temporal coherence state ──
-    // When the camera is static (below movement thresholds), skip the
-    // full culling pipeline and reuse the previous frame's filtered block list.
+    // When the camera is static (below movement thresholds), skip the culling
+    // pipeline: d_filteredBlockIds still holds the previous frame's list.
     glm::vec3 prevCamPos(0.0f);
     glm::vec3 prevCamFront(0.0f, 0.0f, -1.0f);
     bool hasPrevFrame = false;
-    unsigned int cachedFilteredCount = 0;
-    unsigned int* d_cachedFilteredBlockIds = nullptr;
-    cudaMalloc(&d_cachedFilteredBlockIds,
-               static_cast<size_t>(totalBlocks) * sizeof(unsigned int));
+    unsigned int lastFilteredCount = 0;
     static constexpr float CAMERA_POS_EPSILON   = 1e-4f;
     static constexpr float CAMERA_DOT_THRESHOLD = 0.99999f;
 
@@ -839,17 +857,17 @@ int main(int argc, char* argv[]) {
         unsigned int numFiltered = 0;
         unsigned int numRequests = 0;
         unsigned int activeCount = 0;
+        unsigned int lodCount    = 0;
+        // Host-side upper bound of the filtered list length (<= pool slots).
+        unsigned int blockBound  = 0;
 
-        if (cameraStatic && cachedFilteredCount > 0) {
-            // ── Reuse previous frame's filtered block list ──
-            nvtxRangePushA("Temporal Coherence (cache reuse)");
-            numFiltered = cachedFilteredCount;
-            cudaMemcpyAsync(gpu.d_filteredBlockIds, d_cachedFilteredBlockIds,
-                            numFiltered * sizeof(unsigned int),
-                            cudaMemcpyDeviceToDevice, renderStream);
-            // Reset LOD counter — no BFS means no new LOD atoms
-            cudaMemsetAsync(gpu.d_lodActiveCount, 0, sizeof(unsigned int), renderStream);
-            visibleAtoms = static_cast<int>(numFiltered) * oocCfg.atomsPerBlock;
+        if (cameraStatic && lastFilteredCount > 0) {
+            // ── Reuse the previous frame's filtered block list ──
+            blockBound   = lastFilteredCount;
+            visibleAtoms = static_cast<int>(blockBound) * oocCfg.atomsPerBlock;
+
+            nvtxRangePushA("Stream Uploads");
+            streamMgr.beginUploads();
             nvtxRangePop();
         } else {
             // ── Full culling pipeline ──
@@ -858,6 +876,7 @@ int main(int argc, char* argv[]) {
             nvtxRangePushA("Octree BFS Frustum Culling");
             cudaMemsetAsync(gpu.d_visibleBlockCount, 0, sizeof(unsigned int), renderStream);
             cudaMemsetAsync(gpu.d_lodActiveCount, 0, sizeof(unsigned int), renderStream);
+            cudaMemsetAsync(gpu.d_filteredCount, 0, sizeof(unsigned int), renderStream);
 
             unsigned int rootIdx = 0;
             cudaMemcpyAsync(gpu.d_queueA, &rootIdx, sizeof(unsigned int),
@@ -897,27 +916,39 @@ int main(int argc, char* argv[]) {
 
             cudaMemcpyAsync(h_visibleBlockCount, gpu.d_visibleBlockCount,
                             sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-            cudaStreamSynchronize(renderStream);
+            cudaMemcpyAsync(h_lodCount, gpu.d_lodActiveCount,
+                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
+            cudaStreamSynchronize(renderStream); // sync 1 of 2: counts size the launches
             nvtxRangePop(); // Octree BFS Frustum Culling
-            numVisible = *h_visibleBlockCount;
+            numVisible = std::min(*h_visibleBlockCount,
+                                  static_cast<unsigned int>(gpu.maxBlocks));
+            lodCount = std::min(*h_lodCount,
+                                static_cast<unsigned int>(gpu.maxLodActiveAtoms));
             visibleAtoms = static_cast<int>(numVisible) * oocCfg.atomsPerBlock;
+            blockBound = std::min(numVisible, static_cast<unsigned int>(poolSlots));
+
+            // Upload while the culling below runs.
+            nvtxRangePushA("Stream Uploads");
+            streamMgr.beginUploads();
+            nvtxRangePop();
 
             if (numVisible > 0)
             {
-                // Depth + area, sort, occlusion culling
+                // Sort front to back, depth + area, occlusion culling
+                nvtxRangePushA("Depth Sort");
+                const cudaError_t sortError = launchSortBlocksByDepth(
+                    gpu.d_blockMeta, gpu.d_visibleBlockIds, numVisible,
+                    gpu.d_depthKeys, gpu.d_sortedKeys, gpu.d_sortedBlockIds,
+                    gpu.d_sortTemp, gpu.sortTempBytes, renderStream);
+                if (sortError != cudaSuccess)
+                    std::cerr << "[OOC] depth sort: " << cudaGetErrorString(sortError) << std::endl;
+                nvtxRangePop();
+
                 nvtxRangePushA("Compute Block Depth+Area");
                 launchComputeBlockDepthArea(
-                    gpu.d_blockMeta, gpu.d_visibleBlockIds, numVisible,
+                    gpu.d_blockMeta, gpu.d_sortedBlockIds, numVisible,
                     gpu.d_depthInfo, renderStream);
                 nvtxRangePop();
-
-                nvtxRangePushA("Thrust Sort (Depth)");
-                thrust::device_ptr<OocBlockDepthInfo> depthPtr(gpu.d_depthInfo);
-                thrust::sort(thrust::cuda::par.on(renderStream),
-                             depthPtr, depthPtr + numVisible, DepthInfoLess());
-                nvtxRangePop();
-
-                cudaMemsetAsync(gpu.d_filteredCount, 0, sizeof(unsigned int), renderStream);
 
                 nvtxRangePushA("Occlusion Culling");
                 switch (oocCfg.occlusionMethod) {
@@ -957,7 +988,7 @@ int main(int argc, char* argv[]) {
                             launchHizProbabilisticOcclusion(
                                 gpu.d_depthInfo, numVisible,
                                 hizBuffer.getTexture(), hizWidth, hizHeight,
-                                gpu.d_hizPassIndices, gpu.d_hizPassCount,
+                                gpu.d_hizPassFlags,
                                 gpu.d_filteredBlockIds, gpu.d_filteredCount, renderStream);
                         } else {
                             launchProbabilisticOcclusion(
@@ -967,113 +998,54 @@ int main(int argc, char* argv[]) {
                         break;
                 }
                 nvtxRangePop(); // Occlusion Culling
-
-                cudaMemcpyAsync(h_filteredCount, gpu.d_filteredCount,
-                                sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-                cudaStreamSynchronize(renderStream);
-                numFiltered = std::min(*h_filteredCount,
-                                       static_cast<unsigned int>(poolSlots));
             }
-
-            // Cache filtered list for temporal coherence
-            if (numFiltered > 0) {
-                cudaMemcpyAsync(d_cachedFilteredBlockIds, gpu.d_filteredBlockIds,
-                                numFiltered * sizeof(unsigned int),
-                                cudaMemcpyDeviceToDevice, renderStream);
-            }
-            cachedFilteredCount = numFiltered;
         } // end else (full culling pipeline)
 
-        // ── Request generation, streaming, render (always when numFiltered > 0) ──
-        if (numFiltered > 0)
+        // Make the uploaded blocks resident (the render stream waits for the copy).
+        streamMgr.publishUploads(renderStream);
+
+        // ── Request generation and render ──
+        const unsigned int activeListSize =
+            blockBound * static_cast<unsigned int>(oocCfg.atomsPerBlock);
+        if (blockBound > 0 || lodCount > 0)
+            cudaMemsetAsync(gpu.d_rasterAtomCount, 0, sizeof(unsigned int), renderStream);
+
+        if (blockBound > 0)
         {
-            // Request generation
             nvtxRangePushA("Request Generation");
             cudaMemsetAsync(gpu.d_requestCount, 0, sizeof(unsigned int), renderStream);
             launchComputeBlockRequests(
-                gpu.d_filteredBlockIds, numFiltered,
-                streamMgr.getReadSlotMap(),
+                gpu.d_filteredBlockIds, gpu.d_filteredCount, blockBound,
+                streamMgr.getSlotMap(),
                 gpu.d_requestBuffer, gpu.d_requestCount,
                 oocCfg.maxRequestsPerFrame, renderStream);
-
-            cudaMemcpyAsync(h_requestCount, gpu.d_requestCount,
-                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-            cudaMemcpyAsync(h_filteredBlockIds, gpu.d_filteredBlockIds,
-                            numFiltered * sizeof(unsigned int),
-                            cudaMemcpyDeviceToHost, renderStream);
-            cudaStreamSynchronize(renderStream);
-            numRequests = std::min(*h_requestCount,
-                static_cast<unsigned int>(oocCfg.maxRequestsPerFrame));
-
-            if (numRequests > 0)
-            {
-                nvtxRangePushA("Thrust Sort+Unique (Requests)");
-                thrust::device_ptr<unsigned int> reqPtr(gpu.d_requestBuffer);
-                thrust::sort(thrust::cuda::par.on(renderStream),
-                             reqPtr, reqPtr + numRequests);
-                auto newEnd = thrust::unique(thrust::cuda::par.on(renderStream),
-                                            reqPtr, reqPtr + numRequests);
-                numRequests = static_cast<unsigned int>(newEnd - reqPtr);
-                nvtxRangePop();
-
-                cudaMemcpyAsync(h_requestBuffer, gpu.d_requestBuffer,
-                                numRequests * sizeof(unsigned int),
-                                cudaMemcpyDeviceToHost, renderStream);
-                cudaStreamSynchronize(renderStream);
-            }
-            nvtxRangePop(); // Request Generation
-
-            // CPU streaming (uploads go to write buffer, async)
-            nvtxRangePushA("CPU Streaming");
-            streamMgr.processRequests(
-                h_requestBuffer, numRequests,
-                h_filteredBlockIds, numFiltered,
-                frameId, uploadStream);
             nvtxRangePop();
 
-            // Build active atom list + render
             nvtxRangePushA("Build Active Atom List");
             cudaMemsetAsync(gpu.d_activeCount, 0, sizeof(unsigned int), renderStream);
             launchBuildActiveAtomList(
-                streamMgr.getReadAtomPool(),
-                streamMgr.getReadSlotMap(),
-                gpu.d_filteredBlockIds, numFiltered,
+                streamMgr.getAtomPool(), streamMgr.getSlotMap(),
+                gpu.d_filteredBlockIds, gpu.d_filteredCount, blockBound,
                 gpu.d_blockAtomCounts,
                 gpu.d_activeAtoms, gpu.d_activeCount, renderStream);
+            nvtxRangePop();
 
-            cudaMemcpyAsync(h_activeCount, gpu.d_activeCount,
-                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-            cudaStreamSynchronize(renderStream);
-            nvtxRangePop(); // Build Active Atom List
-            activeCount = *h_activeCount;
-
-            if (activeCount > 0) {
-                nvtxRangePushA("Sphere Raster OOC");
-                cudaMemsetAsync(gpu.d_rasterAtomCount, 0, sizeof(unsigned int),
-                                renderStream);
-                launchSphereRasterOoc(
-                    gpu.d_activeAtoms, activeCount,
-                    depthBuffer, outputSurface,
-                    gpu.d_rasterAtomCount, renderStream);
-                nvtxRangePop();
-            }
+            nvtxRangePushA("Sphere Raster OOC");
+            launchSphereRasterOoc(
+                gpu.d_activeAtoms, activeListSize,
+                depthBuffer, outputSurface,
+                gpu.d_rasterAtomCount, renderStream);
+            nvtxRangePop();
         }
 
         // Phase 3: Rasterize LOD atoms (always, independent of streaming)
-        {
-            unsigned int lodCount = 0;
-            cudaMemcpyAsync(&lodCount, gpu.d_lodActiveCount,
-                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-            cudaStreamSynchronize(renderStream);
-            if (lodCount > 0) {
-                nvtxRangePushA("LOD Sphere Raster");
-                launchSphereRasterOoc(
-                    gpu.d_lodActiveAtoms, lodCount,
-                    depthBuffer, outputSurface,
-                    gpu.d_rasterAtomCount, renderStream);
-                drawnAtoms += static_cast<int>(lodCount);
-                nvtxRangePop();
-            }
+        if (lodCount > 0) {
+            nvtxRangePushA("LOD Sphere Raster");
+            launchSphereRasterOoc(
+                gpu.d_lodActiveAtoms, lodCount,
+                depthBuffer, outputSurface,
+                gpu.d_rasterAtomCount, renderStream);
+            nvtxRangePop();
         }
 
         // Update camera state for next frame's temporal coherence check
@@ -1090,29 +1062,58 @@ int main(int argc, char* argv[]) {
             nvtxRangePop();
         }
 
+        // ── End of frame: readbacks, then the second and last sync ──
+        nvtxRangePushA("Frame End Sync");
+        if (blockBound > 0) {
+            cudaMemcpyAsync(h_filteredCount, gpu.d_filteredCount,
+                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
+            cudaMemcpyAsync(h_filteredBlockIds, gpu.d_filteredBlockIds,
+                            blockBound * sizeof(unsigned int),
+                            cudaMemcpyDeviceToHost, renderStream);
+            cudaMemcpyAsync(h_requestCount, gpu.d_requestCount,
+                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
+            cudaMemcpyAsync(h_requestBuffer, gpu.d_requestBuffer,
+                            oocCfg.maxRequestsPerFrame * sizeof(unsigned int),
+                            cudaMemcpyDeviceToHost, renderStream);
+            cudaMemcpyAsync(h_activeCount, gpu.d_activeCount,
+                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
+        }
+        if (blockBound > 0 || lodCount > 0) {
+            cudaMemcpyAsync(h_rasterAtomCount, gpu.d_rasterAtomCount,
+                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
+        }
+        cudaStreamSynchronize(renderStream); // sync 2 of 2: GL presents the texture next
+        nvtxRangePop();
+
+        if (blockBound > 0) {
+            numFiltered = std::min(*h_filteredCount, blockBound);
+            numRequests = std::min(*h_requestCount,
+                static_cast<unsigned int>(oocCfg.maxRequestsPerFrame));
+            activeCount = *h_activeCount;
+        }
+        drawnAtoms = static_cast<int>(lodCount);
+        if (activeCount > 0)
+            drawnAtoms = static_cast<int>(*h_rasterAtomCount);
+        lastFilteredCount = numFiltered;
+
+        // Release the staging chunks, refresh the LRU, queue the disk reads.
+        nvtxRangePushA("Stream Requests");
+        streamMgr.endFrame(h_filteredBlockIds, numFiltered,
+                           h_requestBuffer, numRequests);
+        nvtxRangePop();
+
         if (frameId % 60 == 0 && octreeVerbose)
         {
+            const ooc::StreamingStats& ss = streamMgr.stats();
             std::cout << "[OOC] Frame " << frameId
                       << " visible=" << numVisible << " filtered=" << numFiltered
                       << " requests=" << numRequests << " active_list=" << activeCount
                       << " raster_atoms=" << drawnAtoms
+                      << " uploaded=" << ss.blocksUploaded
+                      << " evicted=" << ss.blocksEvicted
+                      << " dropped=" << ss.blocksDropped
                       << (cameraStatic ? " [CACHED]" : "") << std::endl;
         }
-
-        // Phase 2: deferred raster count readback (moved from raster section)
-        if (activeCount > 0) {
-            unsigned int rasterSubmitted = 0;
-            cudaMemcpyAsync(&rasterSubmitted, gpu.d_rasterAtomCount,
-                            sizeof(unsigned int), cudaMemcpyDeviceToHost, renderStream);
-            cudaStreamSynchronize(renderStream);
-            drawnAtoms = static_cast<int>(rasterSubmitted);
-        }
-
-        // Ensure upload stream finished before swapping buffers
-        nvtxRangePushA("Swap Buffers");
-        cudaStreamSynchronize(uploadStream);
-        streamMgr.swapBuffers();
-        nvtxRangePop();
 
         nvtxRangePop(); // OOC Frame
 
@@ -1132,23 +1133,27 @@ int main(int argc, char* argv[]) {
     oocStats.flushPartialIfAny();
 
     // ── Cleanup ──
+    {
+        const ooc::StreamingStats& ss = streamMgr.stats();
+        std::cout << "[OOC] Streaming totals: uploaded=" << ss.blocksUploaded
+                  << " evicted=" << ss.blocksEvicted
+                  << " dropped=" << ss.blocksDropped << std::endl;
+    }
+
     cudaStreamDestroy(renderStream);
-    cudaStreamDestroy(uploadStream);
     texWrapper.cudaUnmapResources();
     texWrapper.cudaDestroySurfaceObj();
     freeGpuResources(gpu);
     streamMgr.destroy();
 
-    // Phase 6: free cached filtered list
-    cudaFree(d_cachedFilteredBlockIds);
-
     cudaFreeHost(h_visibleBlockCount);
     cudaFreeHost(h_filteredCount);
     cudaFreeHost(h_requestCount);
     cudaFreeHost(h_activeCount);
+    cudaFreeHost(h_rasterAtomCount);
+    cudaFreeHost(h_lodCount);
     cudaFreeHost(h_requestBuffer);
     cudaFreeHost(h_filteredBlockIds);
-    cudaFreeHost(h_queueCount);
 
     std::cout << "Done." << std::endl;
     return 0;

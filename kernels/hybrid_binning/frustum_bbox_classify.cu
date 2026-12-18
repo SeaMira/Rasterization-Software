@@ -7,8 +7,7 @@
 #include <device_launch_parameters.h>
 #include <glm/glm.hpp>
 
-#include "hybrid_binning_types.h"
-#include "geometry/cylinder/cylinder.h"
+#include "raster_kernels.cuh"
 
 __constant__ HybridConstants hybridCst;
 
@@ -181,11 +180,9 @@ __device__ inline void computeCylinderBBox(
 __global__ void sphereFrustumBBoxClassifyKernel(
     const glm::vec4* __restrict__ spheres,
     unsigned int* __restrict__ smallSphereIndices,
-    unsigned int* __restrict__ smallSphereCount,
+    BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ d_tile_entity_pairs,
-    unsigned int* __restrict__ d_pair_count,
-    unsigned int* __restrict__ frustumPassedCount,
-    int maxPairs)
+    unsigned int maxPairs)
 {
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= hybridCst.sphereCount) return;
@@ -193,7 +190,7 @@ __global__ void sphereFrustumBBoxClassifyKernel(
     glm::vec4 spherePosR = spheres[idx];
     if (!isSphereInsideFrustum(spherePosR)) return;
     
-    if (hybridCst.benchmark) atomicAdd(frustumPassedCount, 1u);
+    if (hybridCst.benchmark) atomicAdd(&counters->frustumPassed, 1u);
     
     glm::vec2 screenMin, screenMax;
     float centerDepth;
@@ -209,7 +206,7 @@ __global__ void sphereFrustumBBoxClassifyKernel(
 
     if (area <= (float)hybridCst.smallEntityThreshold) 
     {
-        unsigned int outIdx = atomicAdd(smallSphereCount, 1u);
+        unsigned int outIdx = atomicAdd(&counters->smallEntities, 1u);
         if (outIdx < (unsigned int)hybridCst.sphereCount)
             smallSphereIndices[outIdx] = idx;
     } 
@@ -227,8 +224,9 @@ __global__ void sphereFrustumBBoxClassifyKernel(
             for (int tx = tileMinX; tx <= tileMaxX; ++tx) {
                 unsigned int tileId = (unsigned int)(ty * hybridCst.tilesX + tx);
                 unsigned long long pair = ((unsigned long long)tileId << 32) | (unsigned long long)idx;
-                unsigned int outIdx = atomicAdd(d_pair_count, 1u);
-                if (outIdx < (unsigned int)maxPairs)
+                // Counts every pair even past maxPairs, so the host sees the real demand.
+                unsigned int outIdx = atomicAdd(&counters->pairs, 1u);
+                if (outIdx < maxPairs)
                     d_tile_entity_pairs[outIdx] = pair;
             }
         }
@@ -250,11 +248,9 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
     const Cylinder* __restrict__ cylinders,
     const glm::vec4* __restrict__ spheres,
     unsigned int* __restrict__ smallCylinderIndices,
-    unsigned int* __restrict__ smallCylinderCount,
+    BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ d_tile_entity_pairs,
-    unsigned int* __restrict__ d_pair_count,
-    unsigned int* __restrict__ frustumPassedCount,
-    int maxPairs)
+    unsigned int maxPairs)
 {
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= hybridCst.cylinderCount) return;
@@ -267,7 +263,7 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
     float radius = cyl.radius;
     if (!isCylinderInsideFrustum(pa, pb, radius)) return;
     
-    if (hybridCst.benchmark) atomicAdd(frustumPassedCount, 1u);
+    if (hybridCst.benchmark) atomicAdd(&counters->frustumPassed, 1u);
     
     glm::vec2 projectedPoints[4];
     computeCylinderBBox(pa, pb, radius, projectedPoints);
@@ -289,7 +285,7 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
     // raster uses point-fallback for tiny bboxes (see small_entity_raster.cu).
 
     if (area <= (float)hybridCst.smallEntityThreshold) {
-        unsigned int outIdx = atomicAdd(smallCylinderCount, 1u);
+        unsigned int outIdx = atomicAdd(&counters->smallEntities, 1u);
         if (outIdx < (unsigned int)hybridCst.cylinderCount)
             smallCylinderIndices[outIdx] = idx;
         } 
@@ -311,8 +307,9 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
             for (int tx = tileMinX; tx <= tileMaxX; ++tx) {
                 unsigned int tileId = (unsigned int)(ty * hybridCst.tilesX + tx);
                 unsigned long long pair = ((unsigned long long)tileId << 32) | (unsigned long long)idx;
-                unsigned int outIdx = atomicAdd(d_pair_count, 1u);
-                if (outIdx < (unsigned int)maxPairs)
+                // Counts every pair even past maxPairs, so the host sees the real demand.
+                unsigned int outIdx = atomicAdd(&counters->pairs, 1u);
+                if (outIdx < maxPairs)
                     d_tile_entity_pairs[outIdx] = pair;
             }
         }
@@ -325,37 +322,33 @@ extern "C" void uploadHybridConstants(const HybridConstants& constants, cudaStre
 
 extern "C" void launchSphereFrustumBBoxClassify(
     const glm::vec4* d_spheres,
-    unsigned int* d_smallSphereIndices,
-    unsigned int* d_smallSphereCount,
-    unsigned long long* d_tile_entity_pairs,
-    unsigned int* d_pair_count,
-    unsigned int* d_frustumPassedCount,
+    unsigned int* d_smallIndices,
+    BinningCounters* d_counters,
+    unsigned long long* d_pairs,
     int sphereCount,
-    int maxPairs,
+    unsigned int maxPairs,
     cudaStream_t stream)
 {
     dim3 block(CULL_BLOCK_SIZE);
     dim3 grid((sphereCount + block.x - 1) / block.x);
     sphereFrustumBBoxClassifyKernel<<<grid, block, 0, stream>>>(
-        d_spheres, d_smallSphereIndices, d_smallSphereCount,
-        d_tile_entity_pairs, d_pair_count, d_frustumPassedCount, maxPairs);
+        d_spheres, d_smallIndices, d_counters, d_pairs, maxPairs);
+    HB_CHECK_LAUNCH("sphere classify");
 }
 
 extern "C" void launchCylinderFrustumBBoxClassify(
     const Cylinder* d_cylinders,
     const glm::vec4* d_spheres,
-    unsigned int* d_smallCylinderIndices,
-    unsigned int* d_smallCylinderCount,
-    unsigned long long* d_tile_entity_pairs,
-    unsigned int* d_pair_count,
-    unsigned int* d_frustumPassedCount,
+    unsigned int* d_smallIndices,
+    BinningCounters* d_counters,
+    unsigned long long* d_pairs,
     int cylinderCount,
-    int maxPairs,
+    unsigned int maxPairs,
     cudaStream_t stream)
 {
     dim3 block(CULL_BLOCK_SIZE);
     dim3 grid((cylinderCount + block.x - 1) / block.x);
     cylinderFrustumBBoxClassifyKernel<<<grid, block, 0, stream>>>(
-        d_cylinders, d_spheres, d_smallCylinderIndices, d_smallCylinderCount,
-        d_tile_entity_pairs, d_pair_count, d_frustumPassedCount, maxPairs);
+        d_cylinders, d_spheres, d_smallIndices, d_counters, d_pairs, maxPairs);
+    HB_CHECK_LAUNCH("cylinder classify");
 }

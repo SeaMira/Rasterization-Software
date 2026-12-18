@@ -43,6 +43,16 @@ void StorageBufferCUDAWrapper::cudaUnmapResources()
     CUDA_CHECK(cudaGraphicsUnmapResources(1, &m_cudaResource, 0));
 }
 
+void StorageBufferCUDAWrapper::cudaMapResources(cudaStream_t stream)
+{
+    CUDA_CHECK(cudaGraphicsMapResources(1, &m_cudaResource, stream));
+}
+
+void StorageBufferCUDAWrapper::cudaUnmapResources(cudaStream_t stream)
+{
+    CUDA_CHECK(cudaGraphicsUnmapResources(1, &m_cudaResource, stream));
+}
+
 
 
 // For template linkage
