@@ -8,7 +8,7 @@ struct CylinderIndex
     uint _padding;
 };
 
-layout(std430, binding = 6) buffer SphereBuffer
+layout(std430, binding = 1) buffer SphereBuffer
 {
     vec4 spheres[];
 };
@@ -32,6 +32,7 @@ flat out vec3  paCamPos; // Sphere position in view space.
 flat out vec3  pbCamPos; // Sphere position in view space.
 flat out float cylinderRad;
 flat out uint  id;
+flat out uvec2 sphereIds; // A and B, as stored in the cylinder
 
 void main()
 {
@@ -39,6 +40,7 @@ void main()
     CylinderIndex cylinder = cylinderIndices[id];
     pa = spheres[cylinder.sphereIndexA].xyz;
     pb = spheres[cylinder.sphereIndexB].xyz;
+    sphereIds = uvec2(cylinder.sphereIndexA, cylinder.sphereIndexB);
     cylinderRad = cylinder.radius;
     paCamPos = vec3( view * vec4( pa, 1. ) );
     pbCamPos = vec3( view * vec4( pb, 1. ) );
