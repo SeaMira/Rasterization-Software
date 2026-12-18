@@ -3,7 +3,8 @@
     "type": "PACKAGE_SCENE",
     "file": "1AGA.mmtf",
     "sphere_count": 552008,
-    "cylinder_count": 519767
+    "cylinder_count": 519767,
+    "frame_mode": "merge_all"
   },
   "grid": {
     "width": 10,

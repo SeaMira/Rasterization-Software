@@ -4,7 +4,6 @@
 #include "doctest/doctest.h"
 #include "outofcore/outofcore_types.h"
 #include "temp_dir.h"
-#include "utils/benchmark_resources.h"
 #include "utils/scene_config_loader.h"
 
 namespace {
@@ -16,6 +15,7 @@ SceneSettings loadFixture(const std::string& name) {
 void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.sceneType == b.sceneType);
     CHECK(a.sceneFile == b.sceneFile);
+    CHECK(a.frameMode == b.frameMode);
     CHECK(a.sphereCount == b.sphereCount);
     CHECK(a.cylinderCount == b.cylinderCount);
     CHECK(a.gridWidth == b.gridWidth);
@@ -58,6 +58,7 @@ SceneSettings fullSettings() {
     s.sceneFile = "fixture.cif";
     s.sphereCount = 111;
     s.cylinderCount = 222;
+    s.frameMode = "3";
     s.gridWidth = 3;
     s.gridHeight = 4;
     s.gridDepth = 5;
@@ -129,29 +130,32 @@ TEST_CASE("getScenePath resolves against assets/molecules") {
     CHECK(s.getScenePath() == std::filesystem::path("assets/molecules") / "abc.cif");
 }
 
-TEST_CASE("applyToGlobals publishes scene, grid, benchmark and geometry settings") {
-    SceneConfigLoader::applyToGlobals(fullSettings());
-    CHECK(currentScene == SceneType::PACKAGE_SCENE);
-    CHECK(scene_file == "fixture.cif");
-    CHECK(scene_path == fullSettings().getScenePath());
-    CHECK(gridWidth == 3);
-    CHECK(gridHeight == 4);
-    CHECK(gridDepth == 5);
-    CHECK(interleaveW == 6);
-    CHECK(interleaveH == 7);
-    CHECK(interleaveAngle == 9);
-    CHECK(interleaveZ == 11);
-    CHECK(interleaveY == 12);
-    CHECK(radFactor == 3.5f);
-    CHECK(separation == 4.5f);
-    CHECK(sphereRadius == 1.25f);
-    CHECK(cylinderRadius == 0.75f);
+TEST_CASE("frame_mode defaults to merge_all and parses all accepted forms") {
+    CHECK(SceneSettings{}.frameMode == "merge_all");
+    CHECK(parseFrameMode("merge_all") == kMergeAllFrames);
+    CHECK(parseFrameMode("first") == 0);
+    CHECK(parseFrameMode("7") == 7);
+    CHECK_THROWS(parseFrameMode(""));
+    CHECK_THROWS(parseFrameMode("-1"));
+    CHECK_THROWS(parseFrameMode("2x"));
+    CHECK_THROWS(parseFrameMode("last"));
+}
 
-    SceneSettings unknown = fullSettings();
-    unknown.sceneType = "NOT_A_SCENE";
-    currentScene = SceneType::GRID_SCENE;
-    SceneConfigLoader::applyToGlobals(unknown);
-    CHECK(currentScene == SceneType::GRID_SCENE);
+TEST_CASE("an unknown scene type or frame mode is an error, not a silent default") {
+    TempDir dir;
+    const std::string badType = dir.file("bad_type.json");
+    std::ofstream(badType) << R"({ "scene": { "type": "GRDI_SCENE" } })";
+    CHECK_THROWS_AS(SceneConfigLoader::loadFromFile(badType), std::runtime_error);
+
+    const std::string badMode = dir.file("bad_mode.json");
+    std::ofstream(badMode) << R"({ "scene": { "frame_mode": "bogus" } })";
+    CHECK_THROWS_AS(SceneConfigLoader::loadFromFile(badMode), std::runtime_error);
+}
+
+TEST_CASE("the old config without frame_mode still loads") {
+    SceneSettings s = loadFixture("scene_config_partial.json");
+    CHECK(s.frameMode == "merge_all");
+    CHECK(s.sceneType == "LOADED_SCENE");
 }
 
 TEST_CASE("occlusion method names map to the enum") {
@@ -163,9 +167,8 @@ TEST_CASE("occlusion method names map to the enum") {
     CHECK(parseOcclusionMethod("typo") == OocOcclusionMethod::NONE);
 }
 
-// Known bug: an empty string is treated as "key absent", so the documented way to
-// disable the preprocess CSV ("If non-empty, append...") does not work from JSON.
-TEST_CASE("an empty string value overrides a non-empty default" * doctest::skip()) {
+// An empty string is a value, not an absent key: it is how the preprocess CSV is disabled.
+TEST_CASE("an empty string value overrides a non-empty default") {
     TempDir dir;
     const std::string path = dir.file("empty.json");
     std::ofstream(path) << R"({ "outofcore": { "preprocess_stats_csv_path": "" } })";

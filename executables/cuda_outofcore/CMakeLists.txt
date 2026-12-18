@@ -2,7 +2,7 @@
 # cuda_outofcore - Out-of-core octree streaming pipeline
 # ==============================================================================
 # Hierarchical view frustum culling + probabilistic occlusion culling
-# with LRU block pool and double-buffered GPU streaming.
+# with LRU block pool and asynchronous GPU streaming.
 #
 # Based on:
 #   - Sharma et al., CPC 2004 (Atomsviewer)
@@ -22,6 +22,7 @@ set(CUDA_OOC_KERNELS
 )
 
 set(CUDA_OOC_SOURCES
+    "${CMAKE_SOURCE_DIR}/src/outofcore/async_block_loader.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/block_file_io.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/octree_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/preprocessor.cpp"

@@ -33,24 +33,25 @@ La implementación combina ideas de dos papers:
 │  1. GPU: Frustum culling BFS sobre octree               │
 │     → Lista de block IDs visibles                        │
 │                                                          │
-│  2. GPU: Calcular profundidad + área proyectada          │
-│     → thrust::sort por profundidad (front-to-back)       │
+│  2. GPU: Ordenar por profundidad (CUB radix sort)        │
+│     → Calcular profundidad + área proyectada             │
 │                                                          │
-│  3. GPU: Occlusion probabilístico                        │
+│  3. GPU: Occlusion (probabilístico / HiZ)                │
 │     v_c = (1 - D_c) · v_{c-1}, filtrar v_c < umbral     │
 │     → Lista filtrada de block IDs                        │
 │                                                          │
-│  4. GPU: Generar requests (bloques no en pool)           │
-│     → thrust::sort + thrust::unique                      │
-│     → Readback a CPU                                     │
+│  4. Hilo de E/S + copy stream (en paralelo, sin esperar) │
+│     → Los bloques leídos del disco se suben al pool      │
+│     → El render stream espera solo ese evento y publica  │
+│       los cambios del slot map                           │
 │                                                          │
-│  5. CPU: LRU eviction + carga de disco                   │
-│     → cudaMemcpyAsync al write buffer                    │
-│                                                          │
-│  6. GPU: Construir lista activa de átomos                │
+│  5. GPU: Generar requests (bloques no en pool)           │
+│     → Construir lista activa de átomos                   │
 │     → Rasterizar esferas con ray-sphere intersection     │
 │                                                          │
-│  7. Swap double buffer                                   │
+│  6. CPU: refrescar LRU con la lista visible y encolar    │
+│     los requests en el hilo de E/S (llegan a tiempo      │
+│     para el frame siguiente)                             │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -63,12 +64,14 @@ include/outofcore/
   block_file_io.h        – Lectura/escritura del archivo de bloques
   octree_builder.h       – Construcción del octree reducido
   preprocessor.h         – Pipeline de preprocesamiento completo
-  streaming_manager.h    – LRU + doble buffering CPU-side
+  async_block_loader.h   – Hilo de E/S + anillo de staging pinned
+  streaming_manager.h    – LRU, copy stream y eventos
 
 src/outofcore/
   block_file_io.cpp      – Implementación de I/O binario
   octree_builder.cpp     – Construcción recursiva del octree
   preprocessor.cpp       – Morton sort → bloques → octree
+  async_block_loader.cpp – Lectura de disco en un hilo dedicado
   streaming_manager.cpp  – Gestión del pool con LRU
 
 kernels/outofcore/
@@ -141,22 +144,57 @@ La salida se verá en la ventana de consola al iniciar la aplicación.
 | `cudaMemcpyToSymbolAsync`| `cuda_runtime.h`     | Subir constantes a `__constant__`      |
 | `cudaMemcpyAsync`        | `cuda_runtime.h`     | Transferencias asíncronas              |
 | `cudaHostAlloc`          | `cuda_runtime.h`     | Memoria pinned para readback           |
-| `cudaStreamCreate`       | `cuda_runtime.h`     | Streams para paralelismo               |
-| `thrust::sort`           | `thrust/sort.h`      | Ordenar bloques por profundidad        |
-| `thrust::unique`         | `thrust/unique.h`    | Deduplicar request buffer              |
-| `thrust::device_ptr`     | `thrust/device_ptr.h`| Wrapper para punteros device en thrust |
+| `cudaStreamCreate`       | `cuda_runtime.h`     | Render stream y copy stream            |
+| `cudaEventRecord` / `cudaStreamWaitEvent` | `cuda_runtime.h` | El render stream espera solo la subida |
+| `cub::DeviceRadixSort`   | `cub/device/device_radix_sort.cuh` | Ordenar bloques por profundidad |
 | `atomicAdd`              | device built-in      | Contadores atómicos en kernels         |
 | `atomicMin`              | device built-in      | Depth buffer atómico                   |
 | `surf2Dwrite`            | `surface_functions.h`| Escritura a surface object (textura)   |
 
-## Streaming con transferencias batched
+## Streaming asíncrono
 
-En `processRequests`, en lugar de un `cudaMemcpyAsync` por bloque, se usa:
+El frame de render nunca espera al disco.
 
-1. **Staging buffer**: Todos los bloques se cargan desde disco a un buffer host pinned contiguo.
-2. **Una sola transferencia**: `cudaMemcpyAsync` del buffer completo al staging en GPU.
-3. **Kernel de scatter**: `launchScatterStagingToPool` dispersa cada bloque al slot correspondiente.
-4. **Slot map**: `launchApplySlotMapUpdates` aplica todas las actualizaciones (invalidaciones + nuevas asignaciones) en un solo kernel.
+1. **Hilo de E/S** (`AsyncBlockLoader`): lee los bloques pedidos directamente a
+   un anillo de staging pinned (`cudaHostAlloc`, `2 × max_requests_per_frame`
+   chunks). Cada frame los requests nuevos reemplazan a los que aún no han
+   empezado, así que no se lee lo que ya dejó de ser visible.
+2. **Copy stream**: `beginUploads()` copia en una sola transferencia los bloques
+   terminados al staging de la GPU y un kernel de scatter los reparte a sus
+   slots. Se lanza justo después del culling, así que solapa con el sort y la
+   oclusión.
+3. **Evento**: `publishUploads()` hace que el render stream espere únicamente
+   ese evento y aplica en un kernel las actualizaciones del slot map
+   (evicciones y nuevas asignaciones).
+4. Un bloque que no está en el slot map simplemente no se dibuja ese frame.
+
+### Seguridad de los slots (LRU)
+
+Un solo pool basta (ya no hay doble buffer ni copia de deltas): un slot solo se
+reasigna si su bloque **no estaba en la lista visible del último frame
+completado**. Los kernels de ese frame ya terminaron (sync de fin de frame) y
+los del siguiente se ejecutan después de `publishUploads()`, de modo que
+ningún kernel lee un slot mientras se sobrescribe. Si todos los slots estaban
+en uso, el bloque recién leído se descarta (`dropped` en las estadísticas) y se
+volverá a pedir.
+
+## Sincronizaciones host por frame
+
+| Sync | Dónde | Por qué se mantiene |
+|------|-------|---------------------|
+| 1 | Tras el BFS del octree | Los contadores de bloques visibles y de átomos LOD dimensionan el radix sort y los lanzamientos siguientes. Se leen juntos en una sola espera. |
+| 2 | Fin de frame | La textura de salida permanece mapeada para CUDA; los kernels deben haber terminado antes de que GL la lea. Aquí se consumen sin espera extra las lecturas del frame (lista visible, requests, estadísticas). |
+
+Todo lo demás es asíncrono: el número de bloques filtrados se lee en el device
+(`if (idx >= *d_filteredCount) return;`), la lista activa tiene un layout fijo
+(`blockBound × atomsPerBlock`, las entradas no usadas son átomos de radio 0
+detrás de la cámara que el rasterizador descarta en su primer test), la lista
+de requests no necesita `sort+unique` (cada bloque pertenece a una sola hoja, no
+hay duplicados) y la oclusión HiZ+probabilística usa un flag por bloque en vez
+de compactar, ordenar y leer el número de supervivientes. El ordenamiento por
+profundidad usa `cub::DeviceRadixSort` con memoria temporal preasignada, sin
+`cudaMalloc`/`cudaFree` por frame. El `cudaDeviceSynchronize` que queda está
+antes del bucle (solo para que `cudaMemGetInfo` vea todas las reservas).
 
 ## Occlusion probabilístico
 
