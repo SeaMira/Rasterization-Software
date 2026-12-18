@@ -146,7 +146,7 @@ void storeSphereBBox(Sphere sphere, uint sphereIndex)
 
     uint currentCounter = atomicAdd(counter, 1);
     sphereBillboardData[int(currentCounter)] =
-        SphereBillboard(sphere.positionr, screenMin, screenMax, currentCounter, 0, 0, 0);
+        SphereBillboard(sphere.positionr, screenMin, screenMax, sphereIndex, 0, 0, 0);
 
 }
 
