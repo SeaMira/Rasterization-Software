@@ -52,8 +52,8 @@ int notOccludedCylindersCount = 0;
 
 // downsample settings
 int downsampleLevel = 4;
-int downsampleWorkGroupSizeX = 16/downsampleLevel;
-int downsampleWorkGroupSizeY = 16/downsampleLevel;
+// every work group of mipmap_gen.compute reduces a tile of 16x16 pixels into one texel
+constexpr int hizTilePixels = 16;
 
 double timerDuration = 48.0;
 
@@ -73,9 +73,6 @@ void loadConfiguration()
     workGroupSizeXPerSphere = settings.workGroupSizePerSphere;
     workGroupSizeXPerCylinder = settings.workGroupSizePerCylinder;
     timerDuration = settings.timerDuration;
-    
-    downsampleWorkGroupSizeX = 16/downsampleLevel;
-    downsampleWorkGroupSizeY = 16/downsampleLevel;
 }
 
 struct SphereBillboard 
@@ -242,7 +239,9 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
             
             if (window.getInput().isKeyDown(Key::T)) profiler.startSavingNextFrames(benchmark.getCheckpointID());
 
-            canvas.downsampleCanvasDepth(downsampleWorkGroupSizeX, downsampleWorkGroupSizeY);
+            canvas.downsampleCanvasDepth(hizTilePixels, hizTilePixels);
+            // the bbox extraction shaders fetch the Hi-Z texture written with imageStore
+            glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
             
             canvas.cleanCanvasBuffers(workGroupSizeXPerPixel, workGroupSizeYPerPixel, camera.getFar());
 
@@ -264,9 +263,10 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
             sphBboxExtractionShader.setInt("sphereCount", actualSphereCount);
             sphBboxExtractionShader.setUint("visibilityFrameBufferIndexOffset", 0);
             sphBboxExtractionShader.setVec2I("screenResolution", screenResolution);
+            sphBboxExtractionShader.setFloat("far", camera.getFar());
             setFrustumUniforms(sphBboxExtractionShader, frustum);
             setCameraUniforms(sphBboxExtractionShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
             
             // bbox intersection shader
@@ -298,9 +298,10 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
             cylBboxExtractionShader.setInt("cylinderCount", actualCylinderCount); // visible sphere count given
             cylBboxExtractionShader.setUint("visibilityFrameBufferIndexOffset", actualSphereCount);
             cylBboxExtractionShader.setVec2I("screenResolution", screenResolution);
+            cylBboxExtractionShader.setFloat("far", camera.getFar());
             setFrustumUniforms(cylBboxExtractionShader, frustum);
             setCameraUniforms(cylBboxExtractionShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
             
             // bbox intersection shader
             cylBboxIntersectionShader.use();
@@ -311,7 +312,8 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
                 (SCR_WIDTH + workGroupSizeXPerPixel - 1) / workGroupSizeXPerPixel, 
                 (SCR_HEIGHT + workGroupSizeYPerPixel - 1) / workGroupSizeYPerPixel, 
                 "Cylinder Bbox Intersection Shader", 
-                GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT
+                GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT |
+                GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT
             );
             ///// CYLINDERS //////////
 
@@ -490,7 +492,7 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
             sphBboxExtractionShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(sphBboxExtractionShader, frustum);
             setCameraUniforms(sphBboxExtractionShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
             
             // bbox intersection shader
             sphBboxIntersectionShader.use();
@@ -518,7 +520,7 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
             cylBboxExtractionShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(cylBboxExtractionShader, frustum);
             setCameraUniforms(cylBboxExtractionShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Bbox Extraction Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
             
             // bbox intersection shader
             cylBboxIntersectionShader.use();
@@ -529,7 +531,8 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
                 (SCR_WIDTH + workGroupSizeXPerPixel - 1) / workGroupSizeXPerPixel, 
                 (SCR_HEIGHT + workGroupSizeYPerPixel - 1) / workGroupSizeYPerPixel, 
                 "Cylinder Bbox Intersection Shader", 
-                GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT
+                GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT |
+                GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT
             );
             ///// CYLINDERS //////////
 

@@ -1,12 +1,6 @@
 #version 460
 
 layout(local_size_x = 256) in;
-layout(rgba8, binding = 0) uniform image2D outputImage;
-
-layout(std430, binding = 3) buffer DepthBuffer 
-{
-    uint depthBuffer[];
-};
 
 struct CylinderIndex
 {
@@ -52,7 +46,6 @@ uniform float fov;
 uniform int cylinderCount;
 uniform int benchmark;
 
-const vec3 lightColor = vec3(0.01, 1.0, 0.05);
 const float diffuseI = 0.9;
 
 // frustum culling
@@ -95,45 +88,6 @@ bool isCylinderInside(vec3 pa, vec3 pb, float radius)
 }
 // frustum culling
 
-
-struct ScreenRayCasting
-{
-    vec3 rayStart; ///< Starting caster ray in world coordinates.
-    vec3 dx; ///< Per pixel delta direction vector for the x-axis.
-    vec3 dy; ///< Per pixel delta direction vector for the y-axis.
-};
-
-ScreenRayCasting makeScreenRayCasting(float aspectRatio)
-{
-    float fovRad = radians(fov);
-    float fovTan = tan(fovRad * 0.5f);
-    float halfFovTan = fovTan * aspectRatio;
-
-    // View-space ray directions for screen corners
-    vec3 corner00 = normalize((-1.0f * halfFovTan) * right + (-1.0f * fovTan) * up + front); // bottom-left
-    vec3 corner10 = normalize(( 1.0f * halfFovTan) * right + (-1.0f * fovTan) * up + front); // bottom-right
-    vec3 corner01 = normalize((-1.0f * halfFovTan) * right + ( 1.0f * fovTan) * up + front); // top-left
-
-    // Transform to world space only once
-    vec3 wCorner00 = mat3(view) * corner00;
-    vec3 wCorner10 = mat3(view) * corner10;
-    vec3 wCorner01 = mat3(view) * corner01;
-
-    // Delta per pixel
-    vec3 dx = (wCorner10 - wCorner00) / float(screenResolution.x);
-    vec3 dy = (wCorner01 - wCorner00) / float(screenResolution.y);
-
-    vec3 rayStart = wCorner00;
-
-    return ScreenRayCasting(rayStart, dx, dy);
-}
-
-uint vecToColor(vec3 lambertCos) {
-    uint R = uint(lambertCos.r * 255.0);
-    uint G = uint(lambertCos.g * 255.0);
-    uint B = uint(lambertCos.b * 255.0);
-    return (R << 0) | (G << 8) | (B << 16) | (0xFF << 24);
-}
 
 vec4 iCylinder(vec3 ro, vec3 rd, vec3 pa, vec3 pb, float ra) 
 {
@@ -270,14 +224,6 @@ void drawCylinder(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
     float fovTan = tan(fovRad * 0.5f);
     float halfFovTan = fovTan * aspectRatio;
 
-    ScreenRayCasting screenRayCasting = makeScreenRayCasting(aspectRatio);
-
-    // Delta per pixel
-    vec3 dx = screenRayCasting.dx;
-    vec3 dy = screenRayCasting.dy;
-
-    // Start ray origin in world
-    vec3 rayStart = screenRayCasting.rayStart;
     
     for (int py = min(screenResolution.y-1, maxY); py >= max(0, minY); --py)
     {
@@ -307,7 +253,6 @@ void drawCylinder(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
                 xMax = max(xMax, xIntersections[i]);
             }
 
-            vec3 rayColStart = rayStart + float(py) * dy;
             for (int px = max(0, int(ceil(xMin))); px <= min(int(floor(xMax)), screenResolution.x -1); ++px) 
             {
                 vec2 p = (-vec2(screenResolution.x, screenResolution.y) + 2.0f*vec2(px, py))/vec2(screenResolution.x, screenResolution.y);
@@ -325,17 +270,10 @@ void drawCylinder(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
                 // if (showBbox) imageStore(outputImage, ivec2(px, py), vec4(0.0));
                 if (tnor.x > 0.0f) 
                 {
-                    float t = tnor.x;
-                    const vec3  hit = (rayColStart + float(px) * dx) * t;
-                    const float depth = (hit.z * proj[2].z + proj[3].z) / -hit.z ;
-                    const uint depthUint = floatBitsToUint(depth);
-                    uint old = atomicMin(depthBuffer[index], depthUint);
-                    if (uintBitsToFloat(old) > depth)
-                    {
-                        vec3  normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
-                        const float lambertCos = dot(normal, -normalize(t*rd));
-                        imageStore(outputImage, ivec2(px, py), vec4(lambertCos * lightColor * diffuseI, 1.0));
-                    }
+                    // rd is normalized
+                    const vec3 normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
+                    const float lambertCos = dot(normal, -rd);
+                    emitFragment(index, tnor.x, cylinderIndex, lambertCos * diffuseI);
                 }
             }
 

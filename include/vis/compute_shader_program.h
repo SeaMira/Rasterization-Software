@@ -32,6 +32,16 @@ class ComputeShader
          * @param computeName name of the compute shader.
          */
         ComputeShader(const char* computePath, const char* computeName);
+
+        /**
+         * @brief Same as above, inserting the source of another file right after the
+         * first line (the #version directive) of the compute shader.
+         *
+         * @param computePath file name with compute shader.
+         * @param computeName name of the compute shader.
+         * @param preludePath file with GLSL code shared between shaders.
+         */
+        ComputeShader(const char* computePath, const char* computeName, const char* preludePath);
         
         /**
          * @brief ComputeShader class destructor.

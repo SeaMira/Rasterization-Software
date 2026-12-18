@@ -1,32 +1,43 @@
 #include "vis/compute_shader_program.h"
 
 
+namespace
+{
+std::string readShaderSource(const char* path)
+{
+    std::ifstream file(path);
+    if (!file)
+    {
+        std::cerr << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << path << std::endl;
+        return {};
+    }
+    std::stringstream stream;
+    stream << file.rdbuf();
+    return stream.str();
+}
+}
+
 // constructor generates the shader on the fly
 // ------------------------------------------------------------------------
 ComputeShader::ComputeShader(const char* computePath, const char* computeName)
+    : ComputeShader(computePath, computeName, nullptr)
+{
+}
+
+ComputeShader::ComputeShader(const char* computePath, const char* computeName, const char* preludePath)
 {
     m_computeName = computeName;
     // 1. retrieve the vertex/fragment source code from filePath
-    std::string computeCode;
-    std::ifstream cShaderFile;
-    // ensure ifstream objects can throw exceptions:
-    cShaderFile.exceptions(std::ifstream::failbit | std::ifstream::badbit);
-    try
+    std::string computeCode = readShaderSource(computePath);
+    if (preludePath != nullptr)
     {
-        // open files
-        cShaderFile.open(computePath);
-
-        std::stringstream cShaderStream;
-        // read file's buffer contents into streams
-        cShaderStream << cShaderFile.rdbuf();
-        // close file handlers
-        cShaderFile.close();
-        // convert stream into string
-        computeCode = cShaderStream.str();
-    }
-    catch (std::ifstream::failure& e)
-    {
-        std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << e.what() << std::endl;
+        const size_t firstLineEnd = computeCode.find('\n');
+        if (firstLineEnd != std::string::npos)
+        {
+            // #line keeps the line numbers of the compile log pointing at each file
+            computeCode.insert(firstLineEnd + 1,
+                "#line 1 1\n" + readShaderSource(preludePath) + "\n#line 2 0\n");
+        }
     }
     const char* cShaderCode = computeCode.c_str();
     // 2. compile shaders
@@ -35,7 +46,7 @@ ComputeShader::ComputeShader(const char* computePath, const char* computeName)
     compute = glCreateShader(GL_COMPUTE_SHADER);
     glShaderSource(compute, 1, &cShaderCode, NULL);
     glCompileShader(compute);
-    checkCompileErrors(compute, "COMPUTE");
+    checkCompileErrors(compute, std::string("COMPUTE ") + computePath);
 
     glObjectLabel(GL_SHADER, compute, -1, computeName);
     
@@ -44,9 +55,14 @@ ComputeShader::ComputeShader(const char* computePath, const char* computeName)
     glAttachShader(ID, compute);
     glLinkProgram(ID);
     checkCompileErrors(ID, "PROGRAM");
+    GLint linked = GL_FALSE;
+    glGetProgramiv(ID, GL_LINK_STATUS, &linked);
     // delete the shaders as they're linked into our program now and no longer necessary
     glDeleteShader(compute);
-    std::cout << "Loaded Compute Shader: " << computeName << "\n";
+    if (linked)
+        std::cout << "Loaded Compute Shader: " << computeName << "\n";
+    else
+        std::cerr << "FAILED to load Compute Shader: " << computeName << " (" << computePath << ")" << std::endl;
 }
 void ComputeShader::use() 
 { 
@@ -134,24 +150,21 @@ void ComputeShader::setMat4(const std::string &name, const glm::mat4 &mat) const
 
 void ComputeShader::checkCompileErrors(GLuint shader, std::string type)
 {
-    GLint success;
-    GLchar infoLog[1024];
-    if(type != "PROGRAM")
-    {
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-        if(!success)
-        {
-            glGetShaderInfoLog(shader, 1024, NULL, infoLog);
-            std::cout << "ERROR::SHADER_COMPILATION_ERROR of type: " << type << "\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
-        }
-    }
-    else
-    {
-        glGetProgramiv(shader, GL_LINK_STATUS, &success);
-        if(!success)
-        {
-            glGetProgramInfoLog(shader, 1024, NULL, infoLog);
-            std::cout << "ERROR::PROGRAM_LINKING_ERROR of type: " << type << "\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
-        }
-    }
+    const bool isProgram = type == "PROGRAM";
+    GLint success = GL_FALSE;
+    if (isProgram) glGetProgramiv(shader, GL_LINK_STATUS, &success);
+    else glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (success) return;
+
+    // ask for the log length so that long logs are not truncated
+    GLint length = 0;
+    if (isProgram) glGetProgramiv(shader, GL_INFO_LOG_LENGTH, &length);
+    else glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+    std::string infoLog(length > 1 ? length : 1, '\0');
+    if (isProgram) glGetProgramInfoLog(shader, length, NULL, infoLog.data());
+    else glGetShaderInfoLog(shader, length, NULL, infoLog.data());
+
+    std::cerr << (isProgram ? "ERROR::PROGRAM_LINKING_ERROR" : "ERROR::SHADER_COMPILATION_ERROR")
+              << " of type: " << type << " (" << m_computeName << ")\n" << infoLog.c_str()
+              << "\n -- --------------------------------------------------- -- " << std::endl;
 }

@@ -39,7 +39,7 @@ void ShaderProgram::attachShader(const char* shaderPath, GLenum shaderType, cons
     }
     catch (std::ifstream::failure& e)
     {
-        std::cout << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << e.what() << std::endl;
+        std::cerr << "ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: " << shaderPath << " (" << e.what() << ")" << std::endl;
     }
     const char* sShaderCode = shaderCode.c_str();
     // 2. compile shaders
@@ -48,7 +48,7 @@ void ShaderProgram::attachShader(const char* shaderPath, GLenum shaderType, cons
     shader = glCreateShader(shaderType);
     glShaderSource(shader, 1, &sShaderCode, NULL);
     glCompileShader(shader);
-    checkCompileErrors(shader, "SHADER");
+    checkCompileErrors(shader, std::string("SHADER ") + shaderPath);
     
     glAttachShader(ID, shader);
 
@@ -149,24 +149,21 @@ void ShaderProgram::setMat4(const std::string &name, const glm::mat4 &mat) const
 
 void ShaderProgram::checkCompileErrors(GLuint shader, std::string type)
 {
-    GLint success;
-    GLchar infoLog[1024];
-    if(type != "PROGRAM")
-    {
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-        if(!success)
-        {
-            glGetShaderInfoLog(shader, 1024, NULL, infoLog);
-            std::cout << "ERROR::SHADER_COMPILATION_ERROR of type: " << type << "\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
-        }
-    }
-    else
-    {
-        glGetProgramiv(shader, GL_LINK_STATUS, &success);
-        if(!success)
-        {
-            glGetProgramInfoLog(shader, 1024, NULL, infoLog);
-            std::cout << "ERROR::PROGRAM_LINKING_ERROR of type: " << type << "\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
-        }
-    }
+    const bool isProgram = type == "PROGRAM";
+    GLint success = GL_FALSE;
+    if (isProgram) glGetProgramiv(shader, GL_LINK_STATUS, &success);
+    else glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (success) return;
+
+    // ask for the log length so that long logs are not truncated
+    GLint length = 0;
+    if (isProgram) glGetProgramiv(shader, GL_INFO_LOG_LENGTH, &length);
+    else glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+    std::string infoLog(length > 1 ? length : 1, '\0');
+    if (isProgram) glGetProgramInfoLog(shader, length, NULL, infoLog.data());
+    else glGetShaderInfoLog(shader, length, NULL, infoLog.data());
+
+    std::cerr << (isProgram ? "ERROR::PROGRAM_LINKING_ERROR" : "ERROR::SHADER_COMPILATION_ERROR")
+              << " of type: " << type << " (" << m_shaderProgramName << ")\n" << infoLog.c_str()
+              << "\n -- --------------------------------------------------- -- " << std::endl;
 }

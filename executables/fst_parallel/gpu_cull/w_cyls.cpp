@@ -21,6 +21,7 @@
 #include "ux/cinematic/benchmark.h"
 #include "ux/profiler/profiler.h"
 
+#include "vis/gl/atomic64_support.h"
 #include "vis/gl/frame_buffer.h"
 #include "vis/gl/storage_buffer.h"
 #include "vis/gl/texture.h"
@@ -54,8 +55,18 @@ int notOccludedCylindersCount = 0;
 
 // downsample settings
 int downsampleLevel = 4;
-int downsampleWorkGroupSizeX = 16/downsampleLevel;
-int downsampleWorkGroupSizeY = 16/downsampleLevel;
+// every work group of mipmap_gen.compute reduces a tile of 16x16 pixels into one texel
+constexpr int hizTilePixels = 16;
+
+// Values of the drawPass uniform of the draw shaders (see fragment_output.glsl).
+constexpr int PASS_ATOMIC64 = 0; // depth, shade and id in one 64-bit atomicMin
+constexpr int PASS_DEPTH = 1;    // fallback, first pass: nearest depth only
+constexpr int PASS_COLOR = 2;    // fallback, second pass: the owner of that depth writes its fragment
+
+// Entity ids are packed in 28 bits (see fragment_output.glsl).
+constexpr long long maxPackedEntities = 1ll << 28;
+
+constexpr const char* fragmentOutputPath = "assets/shaders/fst_parallel_attempt/gpu_cull/fragment_output.glsl";
 
 double timerDuration = 48.0;
 
@@ -76,8 +87,6 @@ void loadConfiguration()
     workGroupSizeXPerSphere = settings.workGroupSizePerSphere;
     workGroupSizeXPerCylinder = settings.workGroupSizePerCylinder;
     downsampleLevel = settings.downsampleLevel;
-    downsampleWorkGroupSizeX = 16 / downsampleLevel;
-    downsampleWorkGroupSizeY = 16 / downsampleLevel;
     timerDuration = settings.timerDuration;
 }
 
@@ -120,10 +129,11 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
 
     CameraController camera_controller(window, camera);
     
-    ComputeShader spheresShader("assets/shaders/fst_parallel_attempt/gpu_cull/sphere_culling.compute", "Spheres Shader");
-    ComputeShader cylinderShader("assets/shaders/fst_parallel_attempt/gpu_cull/cylinder_culling.compute", "Cylinders Shader");
+    ComputeShader spheresShader("assets/shaders/fst_parallel_attempt/gpu_cull/sphere_culling.compute", "Spheres Shader", fragmentOutputPath);
+    ComputeShader cylinderShader("assets/shaders/fst_parallel_attempt/gpu_cull/cylinder_culling.compute", "Cylinders Shader", fragmentOutputPath);
 
     ComputeShader cleaningComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/set_to_black.compute", "Cleaning Shader");
+    ComputeShader resolveComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/resolve.compute", "Resolve Shader");
     ComputeShader hizPyramidComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/mipmap_gen.compute", "Hiz Pyramid Shader");
     ComputeShader pixelCountComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/pixel_count.compute", "Pixel Count Shader");
 
@@ -131,6 +141,13 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
     canvas.setFBO(GL_COLOR_ATTACHMENT0);
     canvas.setupDepthData(SCR_WIDTH, SCR_HEIGHT);
     canvas.setupCleaningProgram(cleaningComputeShader);
+
+    const bool useAtomic64 = supportsShaderAtomicInt64();
+    std::cout << "Depth/color race free path: " << (useAtomic64 ? "64-bit atomicMin (one pass)" : "depth pass + color pass (fallback)") << std::endl;
+    // per pixel nearest fragment: depth, entity id and shade (see fragment_output.glsl)
+    StorageBuffer visibilityWordsBuffer(GL_SHADER_STORAGE_BUFFER, SCR_WIDTH * SCR_HEIGHT * 2 * sizeof(GLuint), 12,
+        nullptr, GL_DYNAMIC_COPY);
+    const int firstDrawPass = useAtomic64 ? PASS_ATOMIC64 : PASS_DEPTH;
     canvas.setupDepthDownsample(downsampleLevel, SCR_WIDTH, SCR_HEIGHT);
     canvas.setupDownsamplingProgram(hizPyramidComputeShader);
     
@@ -142,6 +159,11 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
     getCompleteScene(spheres, sphere_count, cylinders, cylinder_count);
     const int actualSphereCount = static_cast<int>(spheres.size());
     const int actualCylinderCount = static_cast<int>(cylinders.size());
+    if (static_cast<long long>(actualSphereCount) + actualCylinderCount >= maxPackedEntities)
+    {
+        std::cerr << "Error: more entities than the 28 bit ids of the packed depth buffer can address." << std::endl;
+        return;
+    }
 
     std::vector<std::pair<glm::vec3, glm::vec3>> chkPoints = getCheckpoints(sphere_count, spheres, cylinders);
     
@@ -194,6 +216,35 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
     GLuint numGroupsXCylinders = (actualCylinderCount + workGroupSizeXPerCylinder - 1) / workGroupSizeXPerCylinder;
     GLuint numGroupsY = 1;
 
+    // second pass of the fallback path: every visible entity writes the fragments owning the depth
+    auto drawColorPass = [&]()
+    {
+        spheresShader.use();
+        spheresShader.setInt("drawPass", PASS_COLOR);
+        spheresShader.setInt("benchmark", 0);
+        dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Color Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+        cylinderShader.use();
+        cylinderShader.setInt("drawPass", PASS_COLOR);
+        cylinderShader.setInt("benchmark", 0);
+        dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Color Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+    };
+
+    // turns the nearest fragment of every pixel into color (and entity id and depth for the Hi-Z test)
+    auto resolvePixels = [&](bool withOcclusion)
+    {
+        resolveComputeShader.use();
+        resolveComputeShader.setVec2I("screenResolution", SCR_WIDTH, SCR_HEIGHT);
+        resolveComputeShader.setFloat("far", camera.getFar());
+        resolveComputeShader.setInt("writeOcclusionData", withOcclusion ? 1 : 0);
+        dispatchComputeShaderWithLabel(
+            (SCR_WIDTH + workGroupSizeXPerPixel - 1) / workGroupSizeXPerPixel,
+            (SCR_HEIGHT + workGroupSizeYPerPixel - 1) / workGroupSizeYPerPixel,
+            "Resolve Shader",
+            // blit/screenshot of the image, Hi-Z pass of the next frame samples the depth and the
+            // pixel count pass reads the entity ids
+            GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    };
+
     canvas.bindTexture();
     canvas.bindFBO();
 
@@ -225,7 +276,9 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
 
             if (window.getInput().isKeyDown(Key::T)) profiler.startSavingNextFrames(benchmark.getCheckpointID());
 
-            canvas.downsampleCanvasDepth(downsampleWorkGroupSizeX, downsampleWorkGroupSizeY);
+            canvas.downsampleCanvasDepth(hizTilePixels, hizTilePixels);
+            // the cull shaders fetch the Hi-Z texture written with imageStore
+            glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
             
             canvas.cleanCanvasBuffers(workGroupSizeXPerPixel, workGroupSizeYPerPixel, camera.getFar());
 
@@ -248,12 +301,14 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
                 spheresShader.setInt("benchmark", 0);
             #endif
             spheresShader.setInt("sphereCount", actualSphereCount);
+            spheresShader.setInt("drawPass", firstDrawPass);
+            spheresShader.setFloat("far", camera.getFar());
             spheresShader.setUint("visibilityFrameBufferIndexOffset", 0);
             spheresShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(spheresShader, frustum);
             setCameraUniforms(spheresShader, camera);
 
-            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Shader", GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Shader", GL_SHADER_STORAGE_BARRIER_BIT);
             
             cylinderShader.use();
             #if BENCHMARKING 
@@ -272,18 +327,22 @@ void mainWithOcclusionCulling(Camera& camera, AppOpenGL& window)
                 cylinderShader.setInt("benchmark", 0);
             #endif
             cylinderShader.setInt("cylinderCount", actualCylinderCount);
+            cylinderShader.setInt("drawPass", firstDrawPass);
+            cylinderShader.setFloat("far", camera.getFar());
             cylinderShader.setUint("visibilityFrameBufferIndexOffset", actualSphereCount);
             cylinderShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(cylinderShader, frustum);
             setCameraUniforms(cylinderShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Shader", GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            if (!useAtomic64) drawColorPass();
+            resolvePixels(true);
 
             pixelCountComputeShader.use();
             pixelCountComputeShader.setVec2I("screenResolution", screenResolution);
 
             dispatchComputeShaderWithLabel((SCR_WIDTH + workGroupSizeXPerPixel - 1) / workGroupSizeXPerPixel, 
                 (SCR_HEIGHT + workGroupSizeYPerPixel - 1) / workGroupSizeYPerPixel, 
-                "Pixel Count Shader", GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                "Pixel Count Shader", GL_SHADER_STORAGE_BARRIER_BIT);
             
             glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Bind Read Framebuffer");
             glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas.getFramebuffer().getId());
@@ -337,20 +396,33 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
 
     CameraController camera_controller(window, camera);
     
-    ComputeShader spheresShader("assets/shaders/fst_parallel_attempt/gpu_cull/sphere_culling_no_occ.compute", "Spheres Shader");
-    ComputeShader cylinderShader("assets/shaders/fst_parallel_attempt/gpu_cull/cylinder_culling_no_occ.compute", "Cylinders Shader");
-    ComputeShader cleaningComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/set_to_black_no_occ.compute", "Cleaning Shader");
+    ComputeShader spheresShader("assets/shaders/fst_parallel_attempt/gpu_cull/sphere_culling_no_occ.compute", "Spheres Shader", fragmentOutputPath);
+    ComputeShader cylinderShader("assets/shaders/fst_parallel_attempt/gpu_cull/cylinder_culling_no_occ.compute", "Cylinders Shader", fragmentOutputPath);
+    ComputeShader cleaningComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/set_to_black.compute", "Cleaning Shader");
+    ComputeShader resolveComputeShader("assets/shaders/fst_parallel_attempt/gpu_cull/resolve.compute", "Resolve Shader");
 
     Canvas canvas(GL_TEXTURE_2D, GL_RGBA8, SCR_WIDTH, SCR_HEIGHT);
     canvas.setFBO(GL_COLOR_ATTACHMENT0);
     canvas.setupDepthData(SCR_WIDTH, SCR_HEIGHT);
     canvas.setupCleaningProgram(cleaningComputeShader);
+
+    const bool useAtomic64 = supportsShaderAtomicInt64();
+    std::cout << "Depth/color race free path: " << (useAtomic64 ? "64-bit atomicMin (one pass)" : "depth pass + color pass (fallback)") << std::endl;
+    // per pixel nearest fragment: depth, entity id and shade (see fragment_output.glsl)
+    StorageBuffer visibilityWordsBuffer(GL_SHADER_STORAGE_BUFFER, SCR_WIDTH * SCR_HEIGHT * 2 * sizeof(GLuint), 12,
+        nullptr, GL_DYNAMIC_COPY);
+    const int firstDrawPass = useAtomic64 ? PASS_ATOMIC64 : PASS_DEPTH;
     
     std::vector<Sphere> spheres;
     std::vector<Cylinder> cylinders;
     getCompleteScene(spheres, sphere_count, cylinders, cylinder_count);
     const int actualSphereCount = static_cast<int>(spheres.size());
     const int actualCylinderCount = static_cast<int>(cylinders.size());
+    if (static_cast<long long>(actualSphereCount) + actualCylinderCount >= maxPackedEntities)
+    {
+        std::cerr << "Error: more entities than the 28 bit ids of the packed depth buffer can address." << std::endl;
+        return;
+    }
 
     std::vector<std::pair<glm::vec3, glm::vec3>> chkPoints = getCheckpoints(sphere_count, spheres, cylinders);
     
@@ -390,6 +462,35 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
     GLuint numGroupsXSpheres = (actualSphereCount + workGroupSizeXPerSphere - 1) / workGroupSizeXPerSphere;
     GLuint numGroupsXCylinders = (actualCylinderCount + workGroupSizeXPerCylinder - 1) / workGroupSizeXPerCylinder;
     GLuint numGroupsY = 1;
+
+    // second pass of the fallback path: every visible entity writes the fragments owning the depth
+    auto drawColorPass = [&]()
+    {
+        spheresShader.use();
+        spheresShader.setInt("drawPass", PASS_COLOR);
+        spheresShader.setInt("benchmark", 0);
+        dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Color Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+        cylinderShader.use();
+        cylinderShader.setInt("drawPass", PASS_COLOR);
+        cylinderShader.setInt("benchmark", 0);
+        dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Color Shader", GL_SHADER_STORAGE_BARRIER_BIT);
+    };
+
+    // turns the nearest fragment of every pixel into color (and entity id and depth for the Hi-Z test)
+    auto resolvePixels = [&](bool withOcclusion)
+    {
+        resolveComputeShader.use();
+        resolveComputeShader.setVec2I("screenResolution", SCR_WIDTH, SCR_HEIGHT);
+        resolveComputeShader.setFloat("far", camera.getFar());
+        resolveComputeShader.setInt("writeOcclusionData", withOcclusion ? 1 : 0);
+        dispatchComputeShaderWithLabel(
+            (SCR_WIDTH + workGroupSizeXPerPixel - 1) / workGroupSizeXPerPixel,
+            (SCR_HEIGHT + workGroupSizeYPerPixel - 1) / workGroupSizeYPerPixel,
+            "Resolve Shader",
+            // blit/screenshot of the image, Hi-Z pass of the next frame samples the depth and the
+            // pixel count pass reads the entity ids
+            GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+    };
 
     canvas.bindTexture();
     canvas.bindFBO();
@@ -434,10 +535,12 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
                 spheresShader.setInt("benchmark", 0);
             #endif
             spheresShader.setInt("sphereCount", actualSphereCount);
+            spheresShader.setInt("drawPass", firstDrawPass);
+            spheresShader.setFloat("far", camera.getFar());
             spheresShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(spheresShader, frustum);
             setCameraUniforms(spheresShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Shader", GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXSpheres, numGroupsY, "Sphere Shader", GL_SHADER_STORAGE_BARRIER_BIT);
             
             cylinderShader.use();
             #if BENCHMARKING 
@@ -451,10 +554,14 @@ void mainWithoutOcclusionCulling(Camera& camera, AppOpenGL& window)
                 cylinderShader.setInt("benchmark", 0);
             #endif
             cylinderShader.setInt("cylinderCount", actualCylinderCount);
+            cylinderShader.setInt("drawPass", firstDrawPass);
+            cylinderShader.setFloat("far", camera.getFar());
             cylinderShader.setVec2I("screenResolution", screenResolution);
             setFrustumUniforms(cylinderShader, frustum);
             setCameraUniforms(cylinderShader, camera);
-            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Shader", GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+            dispatchComputeShaderWithLabel(numGroupsXCylinders, numGroupsY, "Cylinder Shader", GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            if (!useAtomic64) drawColorPass();
+            resolvePixels(false);
             
             glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas.getFramebuffer().getId());
             isRunning = window.update();

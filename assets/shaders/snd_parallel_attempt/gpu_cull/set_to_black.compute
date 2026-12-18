@@ -16,7 +16,9 @@ uniform ivec2 screenResolution;
 
 void main() {
     ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
-    pixelOwnershipBuffer[coords.x + screenResolution.x * coords.y] = 0;
+    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y) return;
+    // 0xFFFFFFFF: no entity owns the pixel
+    pixelOwnershipBuffer[coords.x + screenResolution.x * coords.y] = 0xFFFFFFFFu;
     imageStore(depthData, coords, vec4(far));
     imageStore(outputImage, coords, vec4(1.0, 1.0, 0.0, 1.0)); 
 }

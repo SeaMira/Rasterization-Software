@@ -1,0 +1,47 @@
+#version 460
+
+// Unpacks the per pixel word written by the draw shaders (see fragment_output.glsl).
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(rgba8, binding = 0) uniform writeonly image2D outputImage;
+layout(binding = 1, r32f) uniform writeonly image2D depthData;
+
+layout(std430, binding = 4) writeonly buffer PixelOwnershipBuffer
+{
+    uint pixelOwnershipBuffer[];
+};
+
+layout(std430, binding = 12) readonly buffer VisibilityBuffer
+{
+    uvec2 visibility[];  // x = low word, y = high word
+};
+
+uniform ivec2 screenResolution;
+uniform float far;
+uniform int writeOcclusionData;  // entity id and depth are only used by occlusion culling
+
+const vec3 lightColor = vec3(0.01, 1.0, 0.05);
+const uint NO_ENTITY = 0xFFFFFFFFu;
+
+void main()
+{
+    const ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y) return;
+
+    const int pixel = coords.x + screenResolution.x * coords.y;
+    const uvec2 word = visibility[pixel];
+    const bool empty = word.y == 0xFFFFFFFFu;
+
+    vec4 color = vec4(1.0, 1.0, 0.0, 1.0);
+    if (!empty) color = vec4(lightColor * (float(word.x & 0xFFu) / 255.0), 1.0);
+    imageStore(outputImage, coords, color);
+
+    if (writeOcclusionData == 1)
+    {
+        pixelOwnershipBuffer[pixel] = empty ? NO_ENTITY : (word.x >> 8) | ((word.y & 0xFu) << 24);
+        // the 3 dropped mantissa bits are rounded up so the Hi-Z test stays conservative
+        const float depth = empty ? far : uintBitsToFloat(((word.y >> 4) << 3) | 7u);
+        imageStore(depthData, coords, vec4(depth));
+    }
+}

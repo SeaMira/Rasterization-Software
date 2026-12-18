@@ -1,6 +1,8 @@
 #version 460
 
-layout (depth_less) out float gl_FragDepth;
+// gl_FragDepth is window space depth ([0,1], what the depth buffer holds and what the Hi-Z
+// culling compares with). Unlike the billboard depth, the hit of the impostor can be farther
+// or nearer than the billboard, so no conservative depth layout is promised.
 
 flat in vec3	f_spherePos; // Sphere position.
 flat in vec3	f_sphereCamPos; // Sphere position in view space.
@@ -35,7 +37,7 @@ void main()
         const vec3 hit	  = f_impCamPos * t;
 		const vec3 normal = normalize( hit - f_sphereCamPos );
 
-        gl_FragDepth = (hit.z * proj[2].z + proj[3].z) / -hit.z ;
+        gl_FragDepth = 0.5f * ((hit.z * proj[2].z + proj[3].z) / -hit.z) + 0.5f;
 
         const float lambertCos = dot(normal, -normalize(hit));
         FragColor = vec4(lambertCos * lightColor * diffuseI, 1.0);

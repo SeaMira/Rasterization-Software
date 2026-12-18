@@ -44,38 +44,6 @@ uniform float fov;
 vec3 lightColor = vec3(0.05, 1.0, 0.01);
 float diffuseI = 0.9;
 
-struct ScreenRayCasting
-{
-    vec3 rayStart; ///< Starting caster ray in world coordinates.
-    vec3 dx; ///< Per pixel delta direction vector for the x-axis.
-    vec3 dy; ///< Per pixel delta direction vector for the y-axis.
-};
-
-ScreenRayCasting makeScreenRayCasting(float aspectRatio)
-{
-    float fovRad = radians(fov);
-    float fovTan = tan(fovRad * 0.5f);
-    float halfFovTan = fovTan * aspectRatio;
-
-    // View-space ray directions for screen corners
-    vec3 corner00 = normalize((-1.0f * halfFovTan) * right + (-1.0f * fovTan) * up + front); // bottom-left
-    vec3 corner10 = normalize(( 1.0f * halfFovTan) * right + (-1.0f * fovTan) * up + front); // bottom-right
-    vec3 corner01 = normalize((-1.0f * halfFovTan) * right + ( 1.0f * fovTan) * up + front); // top-left
-
-    // Transform to world space only once
-    vec3 wCorner00 = mat3(view) * corner00;
-    vec3 wCorner10 = mat3(view) * corner10;
-    vec3 wCorner01 = mat3(view) * corner01;
-
-    // Delta per pixel
-    vec3 dx = (wCorner10 - wCorner00) / float(screenResolution.x);
-    vec3 dy = (wCorner01 - wCorner00) / float(screenResolution.y);
-
-    vec3 rayStart = wCorner00;
-
-    return ScreenRayCasting(rayStart, dx, dy);
-}
-
 float iSphere(vec3 ro, vec3 rd, vec3 sph, float radius )
 {
     vec3 oc = ro - sph;
@@ -96,7 +64,7 @@ vec3 computeRd(int px, int py,
 void main()
 {
     const ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
-    if (coords.x + screenResolution.x * (screenResolution.y - coords.y - 1) > screenResolution.x*screenResolution.y) return;
+    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y) return;
 
     const int localID = int(gl_LocalInvocationIndex);
     const int threadsPerWorkGroup = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);
@@ -112,15 +80,6 @@ void main()
     float fovRad = radians(fov);
     float fovTan = tan(fovRad * 0.5f);
     float halfFovTan = fovTan * aspectRatio;
-
-    ScreenRayCasting screenRayCasting = makeScreenRayCasting(aspectRatio);
-
-    // Delta per pixel
-    vec3 dx = screenRayCasting.dx;
-    vec3 dy = screenRayCasting.dy;
-
-    // Start ray origin in world
-    vec3 ray = screenRayCasting.rayStart + float(coords.x) * dx + float(coords.y) * dy;
 
     for (int batch = 0; batch < batches; batch++)
     {
@@ -153,8 +112,8 @@ void main()
             // imageStore(outputImage, coords, vec4(1.0));
             if (h > 0.0f) 
             {
-                const vec3 hit = ray * h;
-                const float depth = (hit.z * proj[2].z + proj[3].z) / -hit.z ;
+                // the depth is the distance along the (normalized) pixel ray
+                const float depth = h;
                 if (minDepth > depth) 
                 {
                     const vec3 normal = normalize( cameraPos + rd*h - sphereBillboard.sphPosR.xyz );

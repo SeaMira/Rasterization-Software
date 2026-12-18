@@ -1,7 +1,7 @@
 #version 450
 layout(local_size_x = 16, local_size_y = 16) in;  
 
-layout(binding = 0, r32ui) uniform uimage2D IDImage;
+layout(binding = 0, r32ui) uniform readonly uimage2D IDImage;
 
 struct FramePixelsCount
 {
@@ -28,7 +28,10 @@ void main() {
     // Obtener el índice de la esfera desde la matriz
     uint index = imageLoad(IDImage, coord).r;
 
-    // Incrementar el contador correspondiente de forma segura
-    visibilityFrameBuffer[index].pixels += 1;
+    // pixels without entity (cleared) do not count for anyone
+    if (index == 0xFFFFFFFFu) return;
+
+    // many threads can own pixels of the same entity: the counter must be atomic
+    atomicAdd(visibilityFrameBuffer[index].pixels, 1u);
     
 }
