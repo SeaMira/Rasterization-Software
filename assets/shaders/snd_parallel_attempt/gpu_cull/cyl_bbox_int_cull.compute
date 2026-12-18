@@ -31,7 +31,15 @@ layout(binding = 8) buffer CounterBuffer {
     uint cylinderCount;
 };
 
-shared CylinderBillboard sharedCylinderBillboards[1+ int(gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z)];
+const int THREADS = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);
+const int MASK_WORDS = THREADS / 32;
+
+shared CylinderBillboard sharedCylinderBillboards[THREADS];
+// Screen bounds (minX, minY, maxX, maxY) of every billboard of the batch, computed once.
+shared ivec4 sharedBounds[THREADS];
+// Bit i is set when billboard i of the batch overlaps the pixel tile of this work group.
+// Two copies: one is filled while the other may still be read.
+shared uint overlapMask[2][THREADS / 32];
 
 uniform mat4 proj;
 uniform mat4 view;
@@ -89,15 +97,16 @@ vec3 computeRd(int px, int py,
 void main()
 {
     const ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
-    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y)  return;
+    // No early return: every thread of the group must reach the barriers.
+    const bool inside = coords.x < screenResolution.x && coords.y < screenResolution.y;
 
     const int localID = int(gl_LocalInvocationIndex);
-    const int threadsPerWorkGroup = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);
-    const int batches = int((int(cylinderCount)-1) / threadsPerWorkGroup) + 1;
-    const int lastBatchAmount = int(cylinderCount) - (batches-1) * threadsPerWorkGroup;
-    int count = threadsPerWorkGroup;
+    const int batches = (int(cylinderCount) - 1) / THREADS + 1;
 
-    float minDepth = imageLoad(depthData, coords).x;
+    const ivec2 tileMin = ivec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy);
+    const ivec2 tileMax = tileMin + ivec2(gl_WorkGroupSize.xy) - 1;
+
+    float minDepth = inside ? imageLoad(depthData, coords).x : 0.0;
     bool colorChanged = false;
     vec4 color = vec4(0.0);
     uint cylinderIndex = 0;
@@ -106,76 +115,75 @@ void main()
     float fovRad = radians(fov);
     float fovTan = tan(fovRad * 0.5f);
     float halfFovTan = fovTan * aspectRatio;
+    const vec3 rd = computeRd(coords.x, coords.y, fovTan, halfFovTan);
+
+    if (localID < MASK_WORDS) overlapMask[0][localID] = 0u;
 
     for (int batch = 0; batch < batches; batch++)
     {
-        int batchIndex = localID + batch * threadsPerWorkGroup;
+        const int cur = batch & 1;
+        const int batchIndex = localID + batch * THREADS;
         barrier();
+        // the copy of the next batch is cleared here: nobody reads it any more
+        if (localID < MASK_WORDS) overlapMask[cur ^ 1][localID] = 0u;
         if (batchIndex < int(cylinderCount))
         {
-            sharedCylinderBillboards[localID] = cylinderBillboardData[batchIndex];
+            const CylinderBillboard bb = cylinderBillboardData[batchIndex];
+            sharedCylinderBillboards[localID] = bb;
+            const vec2 corners[4] = vec2[](bb.corner0, bb.corner1, bb.corner2, bb.corner3);
+            ivec4 bounds = ivec4(screenResolution.x, screenResolution.y, 0, 0);
+            for (int i = 0; i < 4; i++)
+            {
+                bounds.x = min(bounds.x, int(floor(corners[i].x)));
+                bounds.y = min(bounds.y, int(floor(corners[i].y)));
+                bounds.z = max(bounds.z, int(ceil(corners[i].x)));
+                bounds.w = max(bounds.w, int(ceil(corners[i].y)));
+            }
+            sharedBounds[localID] = bounds;
+            if (bounds.x <= tileMax.x && bounds.z >= tileMin.x && bounds.y <= tileMax.y && bounds.w >= tileMin.y)
+                atomicOr(overlapMask[cur][localID >> 5], 1u << (localID & 31));
         }
         barrier();
-        
 
-        count = threadsPerWorkGroup;
-        if (batch == batches - 1) count = min(threadsPerWorkGroup, lastBatchAmount);
-
-        for (int index = 0; index < count; index++)
+        if (!inside) continue;
+        // Only the billboards that touch this tile, in the same order as before.
+        for (int w = 0; w < MASK_WORDS; w++)
         {
-            CylinderBillboard cylinderBillboard = sharedCylinderBillboards[index];
-            vec2 corners[4] = vec2[](
-                cylinderBillboard.corner0,
-                cylinderBillboard.corner1,
-                cylinderBillboard.corner2,
-                cylinderBillboard.corner3
-            );
-
-            int minY = screenResolution.y;
-            int maxY = 0;
-            int minX = screenResolution.x;
-            int maxX = 0;
-            for (int i = 0; i < 4; i++) 
+            uint mask = overlapMask[cur][w];
+            while (mask != 0u)
             {
-                minY = min(minY, int(floor(corners[i].y))); 
-                maxY = max(maxY, int(ceil(corners[i].y)));
-                minX = min(minX, int(floor(corners[i].x))); 
-                maxX = max(maxX, int(ceil(corners[i].x)));
-            }
+                const int index = w * 32 + findLSB(mask);
+                mask &= mask - 1u;
 
-            // pixel not in the bounding box
-            if ( (minX > coords.x || coords.x > maxX) || 
-                (minY > coords.y || coords.y > maxY) ) 
+                const ivec4 bounds = sharedBounds[index];
+                // pixel not in the bounding box
+                if (bounds.x > coords.x || coords.x > bounds.z || bounds.y > coords.y || coords.y > bounds.w)
                     continue;
 
-            const vec3 rd = computeRd(coords.x, coords.y, fovTan, halfFovTan);
-            vec4 tnor = iCylinder( cameraPos, rd, cylinderBillboard.pa_r.xyz, cylinderBillboard.pb_r.xyz, cylinderBillboard.pa_r.w);
+                const CylinderBillboard cylinderBillboard = sharedCylinderBillboards[index];
+                vec4 tnor = iCylinder( cameraPos, rd, cylinderBillboard.pa_r.xyz, cylinderBillboard.pb_r.xyz, cylinderBillboard.pa_r.w);
 
-            // imageStore(outputImage, coords, vec4(0.0));
-            if (tnor.x > 0.0f) 
-            {
-                // the depth is the distance along the (normalized) pixel ray
-                const float depth = tnor.x;
-                if (minDepth > depth) 
+                if (tnor.x > 0.0f)
                 {
-                    const vec3 normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
-                    const float lambertCos = dot(normal, -normalize(rd*tnor.x));
-                    minDepth = depth;
-                    color = vec4(lambertCos * lightColor * diffuseI, 1.0);
-                    cylinderIndex = cylinderBillboard.index;
-                    if (!colorChanged) colorChanged = true;
+                    // the depth is the distance along the (normalized) pixel ray
+                    const float depth = tnor.x;
+                    if (minDepth > depth)
+                    {
+                        const vec3 normal = normalize(vec3(tnor.y, tnor.z, tnor.w));
+                        const float lambertCos = dot(normal, -normalize(rd*tnor.x));
+                        minDepth = depth;
+                        color = vec4(lambertCos * lightColor * diffuseI, 1.0);
+                        cylinderIndex = cylinderBillboard.index;
+                        colorChanged = true;
+                    }
                 }
-                
             }
-                
         }
-        
     }
-    if (colorChanged) 
+    if (inside && colorChanged)
     {
         pixelOwnershipBuffer[coords.x + screenResolution.x*coords.y] = cylinderIndex; 
         imageStore(outputImage, coords, color);
         imageStore(depthData, coords, vec4(minDepth));
     }
-    // else imageStore(outputImage, coords, vec4(1.0, 0.0, 0.0, 1.0));
 }
