@@ -13,36 +13,20 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 function(setup_media_directories)
     # Directorios CSV
     set(CSV_DIRS
-        media/csv/sequential
         media/csv/sequential_w_cyl
-        media/csv/fst_parallel/cpu_cull
-        media/csv/fst_parallel/gpu_cull
-        media/csv/fst_parallel_w_cyl/cpu_cull
         media/csv/fst_parallel_w_cyl/gpu_cull
-        media/csv/snd_parallel/cpu_cull
-        media/csv/snd_parallel/gpu_cull
-        media/csv/snd_parallel_w_cyl/cpu_cull
         media/csv/snd_parallel_w_cyl/gpu_cull
-        media/csv/standard_version/cpu_cull
         media/csv/standard_version/gpu_cull
-        media/csv/cuda/gpu_cull
     )
     
     # Directorios de imágenes
     set(IMG_DIRS
-        media/img/sequential
         media/img/sequential_w_cyl
-        media/img/fst_parallel/cpu_cull
         media/img/fst_parallel/gpu_cull
-        media/img/fst_parallel_w_cyl/cpu_cull
         media/img/fst_parallel_w_cyl/gpu_cull
-        media/img/snd_parallel/cpu_cull
         media/img/snd_parallel/gpu_cull
-        media/img/snd_parallel_w_cyl/cpu_cull
         media/img/snd_parallel_w_cyl/gpu_cull
-        media/img/standard_version/cpu_cull
         media/img/standard_version/gpu_cull
-        media/img/cuda/gpu_cull
     )
     
     # Crear todos los directorios

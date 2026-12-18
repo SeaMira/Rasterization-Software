@@ -39,7 +39,6 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/utils/math_defines.h
     ${CMAKE_SOURCE_DIR}/include/utils/benchmark_resources.h
     ${CMAKE_SOURCE_DIR}/include/utils/scene_config_loader.h
-    # scene_descriptor.h es específico de CUDA
     
     # UX
     ${CMAKE_SOURCE_DIR}/include/ux/camera_controller.h
@@ -64,33 +63,9 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/appSDLGL.h
     ${CMAKE_SOURCE_DIR}/include/appSDLRenderer.h
 
-    # ==== NEW SOLID Architecture ====
-    # Core - Main include
-    ${CMAKE_SOURCE_DIR}/include/core/core.h
-    
-    # Core - Interfaces
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_renderable.h
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_cullable.h
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_shader.h
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_scene_loader.h
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_culling_strategy.h
-    ${CMAKE_SOURCE_DIR}/include/core/interfaces/i_renderer.h
-    
-    # Core - Configuration
+    # Configuration (header-only, used by std_gpu_cull)
     ${CMAKE_SOURCE_DIR}/include/core/config/render_config.h
     ${CMAKE_SOURCE_DIR}/include/core/config/scene_config.h
-    
-    # Core - Scene Management
-    ${CMAKE_SOURCE_DIR}/include/core/scene/scene.h
-    ${CMAKE_SOURCE_DIR}/include/core/scene/scene_builder.h
-    
-    # Core - Rendering
-    ${CMAKE_SOURCE_DIR}/include/core/rendering/base_compute_renderer.h
-    ${CMAKE_SOURCE_DIR}/include/core/rendering/render_pipeline.h
-    ${CMAKE_SOURCE_DIR}/include/core/rendering/gpu_cull_renderer.h
-    
-    # Core - Shaders
-    ${CMAKE_SOURCE_DIR}/include/core/shader/shader_base.h
 )
 
 set(CORE_SOURCES
@@ -117,7 +92,6 @@ set(CORE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/utils/math_defines.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/benchmark_resources.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/scene_config_loader.cpp
-    # scene_descriptor.cpp es específico de CUDA
     
     # UX
     ${CMAKE_SOURCE_DIR}/src/ux/camera_controller.cpp
@@ -141,19 +115,6 @@ set(CORE_SOURCES
     # Application
     ${CMAKE_SOURCE_DIR}/src/appSDLGL.cpp
     ${CMAKE_SOURCE_DIR}/src/appSDLRenderer.cpp
-
-    # ==== NEW SOLID Architecture ====
-    # Core - Scene Management
-    ${CMAKE_SOURCE_DIR}/src/core/scene/scene.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/scene/scene_builder.cpp
-    
-    # Core - Rendering
-    ${CMAKE_SOURCE_DIR}/src/core/rendering/base_compute_renderer.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/rendering/render_pipeline.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/rendering/gpu_cull_renderer.cpp
-    
-    # Core - Shaders
-    ${CMAKE_SOURCE_DIR}/src/core/shader/shader_base.cpp
 )
 
 add_library(lib_core STATIC ${CORE_HEADERS} ${CORE_SOURCES} ${EXTERN_INCLUDE_DIRS})
