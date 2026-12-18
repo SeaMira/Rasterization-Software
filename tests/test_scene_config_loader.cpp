@@ -40,6 +40,12 @@ void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.workGroupSizePerCylinder == b.workGroupSizePerCylinder);
     CHECK(a.timerDuration == b.timerDuration);
     CHECK(a.benchmarkingEnabled == b.benchmarkingEnabled);
+    CHECK(a.view.colorMode == b.view.colorMode);
+    CHECK(a.view.representation == b.view.representation);
+    CHECK(a.view.cylinderCaps == b.view.cylinderCaps);
+    CHECK(a.view.ambientOcclusion == b.view.ambientOcclusion);
+    CHECK(a.view.outlines == b.view.outlines);
+    CHECK(a.view.trajectoryFps == b.view.trajectoryFps);
     CHECK(a.oocAtomsPerBlock == b.oocAtomsPerBlock);
     CHECK(a.oocMaxOctreeDepth == b.oocMaxOctreeDepth);
     CHECK(a.oocBlocksPerLeaf == b.oocBlocksPerLeaf);
@@ -81,6 +87,12 @@ SceneSettings fullSettings() {
     s.workGroupSizePerCylinder = 128;
     s.timerDuration = 12.5f;
     s.benchmarkingEnabled = true;
+    s.view.colorMode = "cpk";
+    s.view.representation = "ball_and_stick";
+    s.view.cylinderCaps = true;
+    s.view.ambientOcclusion = true;
+    s.view.outlines = true;
+    s.view.trajectoryFps = 24.5f;
     s.oocAtomsPerBlock = 1024;
     s.oocMaxOctreeDepth = 6;
     s.oocBlocksPerLeaf = 2;
@@ -173,4 +185,36 @@ TEST_CASE("an empty string value overrides a non-empty default") {
     const std::string path = dir.file("empty.json");
     std::ofstream(path) << R"({ "outofcore": { "preprocess_stats_csv_path": "" } })";
     CHECK(SceneConfigLoader::loadFromFile(path).oocPreprocessStatsCsvPath.empty());
+}
+
+TEST_CASE("a config without a view section keeps today's picture") {
+    const SceneSettings s = loadFixture("scene_config_partial.json");
+    CHECK(s.view.colorMode == "uniform");
+    CHECK(s.view.representation == "default");
+    CHECK_FALSE(s.view.cylinderCaps);
+    CHECK_FALSE(s.view.ambientOcclusion);
+    CHECK_FALSE(s.view.outlines);
+    CHECK(s.view.trajectoryFps == 10.0f);
+}
+
+TEST_CASE("a partial view section overrides only the keys it names") {
+    TempDir dir;
+    const std::string path = dir.file("view.json");
+    std::ofstream(path) << R"({ "view": { "color_mode": "cpk", "outlines": true } })";
+    const SceneSettings s = SceneConfigLoader::loadFromFile(path);
+    CHECK(s.view.colorMode == "cpk");
+    CHECK(s.view.outlines);
+    CHECK(s.view.representation == "default");
+    CHECK_FALSE(s.view.ambientOcclusion);
+}
+
+TEST_CASE("an unknown view.color_mode or view.representation is an error") {
+    TempDir dir;
+    const std::string badColor = dir.file("bad_color.json");
+    std::ofstream(badColor) << R"({ "view": { "color_mode": "rainbow" } })";
+    CHECK_THROWS_AS(SceneConfigLoader::loadFromFile(badColor), std::runtime_error);
+
+    const std::string badRepr = dir.file("bad_repr.json");
+    std::ofstream(badRepr) << R"({ "view": { "representation": "cartoon" } })";
+    CHECK_THROWS_AS(SceneConfigLoader::loadFromFile(badRepr), std::runtime_error);
 }

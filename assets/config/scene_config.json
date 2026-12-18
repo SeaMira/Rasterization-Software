@@ -34,6 +34,9 @@
     "work_group_size_per_sphere": 256,
     "work_group_size_per_cylinder": 256
   },
+  "view": {
+    "color_mode": "cpk"
+  },
   "profiler": {
     "timer_duration": 48.0,
     "benchmarking_enabled": false

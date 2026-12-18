@@ -57,9 +57,11 @@ uniform vec3 right;
 uniform vec3 cameraPos;
 
 uniform ivec2 screenResolution;
+uniform bool caps;
 uniform float fov;
 
 uniform int cylinderCount;
+uniform uint entityOffset;  // entity id of cylinder 0 (the sphere count)
 
 // frustum culling
 struct BBox3D
@@ -175,12 +177,46 @@ void storeCylinderBBox(vec3 pa, vec3 pb, float ra, uint cylinderIndex)
         projectedPoints[i].y = int((projectedPoints[i].y * 0.5f + 0.5f) * screenResolution.y);
     }
 
+    if (caps)
+    {
+        // Open ends are closed with discs: the box of each disc is its center +- r*sqrt(1 - axis^2)
+        // per axis, so the billboard becomes the screen box of both boxes plus the body quad.
+        const vec3 axis = normalize(camImpPosB - camImpPosA);
+        const vec3 e = ra * sqrt(max(1.0f - axis * axis, vec3(0.0f)));
+        vec2 lo = min(min(projectedPoints[0], projectedPoints[1]), min(projectedPoints[2], projectedPoints[3]));
+        vec2 hi = max(max(projectedPoints[0], projectedPoints[1]), max(projectedPoints[2], projectedPoints[3]));
+        for (int i = 0; i < 8; i++)
+        {
+            const vec3 corner = ((i & 1) != 0 ? camImpPosA : camImpPosB) +
+                vec3((i & 2) != 0 ? e.x : -e.x, (i & 4) != 0 ? e.y : -e.y, 0.0f);
+            // the z extent is covered by the two end boxes below
+            for (int k = 0; k < 2; k++)
+            {
+                const vec4 clip = proj * vec4(corner.xy, corner.z + (k == 0 ? -e.z : e.z), 1.0f);
+                if (clip.w <= 1e-4f)
+                {
+                    // an end reaches the camera plane: no useful projection, cover the screen
+                    lo = vec2(0.0f);
+                    hi = vec2(screenResolution);
+                    break;
+                }
+                const vec2 screen = (clip.xy / clip.w * 0.5f + 0.5f) * vec2(screenResolution);
+                lo = min(lo, floor(screen));
+                hi = max(hi, ceil(screen));
+            }
+        }
+        projectedPoints[0] = vec2(lo.x, lo.y);
+        projectedPoints[1] = vec2(hi.x, lo.y);
+        projectedPoints[2] = vec2(hi.x, hi.y);
+        projectedPoints[3] = vec2(lo.x, hi.y);
+    }
+
     uint currentCounter = atomicAdd(counter, 1);
     cylinderBillboardData[int(currentCounter)] =
         CylinderBillboard(vec4(pa, ra), vec4(pb, ra), 
             projectedPoints[0], projectedPoints[1], 
             projectedPoints[2], projectedPoints[3], 
-            currentCounter, 0, 0, 0);
+            entityOffset + cylinderIndex, 0, 0, 0);
 }
 
 

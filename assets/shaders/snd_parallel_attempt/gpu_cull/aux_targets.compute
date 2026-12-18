@@ -1,0 +1,41 @@
+#version 430
+
+// Fills the viewer's targets from what the intersection passes left: the distance along the
+// pixel ray becomes the distance to the camera plane and the owner becomes the entity id.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 1, r32f) readonly uniform image2D depthData;
+layout(binding = 3, r32f) writeonly uniform image2D viewDepth;
+layout(binding = 4, r32ui) writeonly uniform uimage2D entityId;
+
+layout(std430, binding = 4) buffer PixelOwnershipBuffer
+{
+    uint pixelOwnershipBuffer[];
+};
+
+uniform vec3 front;
+uniform vec3 up;
+uniform vec3 right;
+uniform float fov;
+uniform float far;
+uniform ivec2 screenResolution;
+
+void main()
+{
+    const ivec2 coords = ivec2(gl_GlobalInvocationID.xy);
+    if (coords.x >= screenResolution.x || coords.y >= screenResolution.y) return;
+
+    const uint owner = pixelOwnershipBuffer[coords.x + screenResolution.x * coords.y];
+    float depth = far;
+    if (owner != 0xFFFFFFFFu)
+    {
+        // same pixel ray as the intersection passes
+        const float fovTan = tan(radians(fov) * 0.5f);
+        const float halfFovTan = fovTan * float(screenResolution.x) / float(screenResolution.y);
+        const vec2 p = (-vec2(screenResolution) + 2.0f * vec2(coords)) / vec2(screenResolution);
+        const vec3 rd = normalize(p.x * right * halfFovTan + p.y * up * fovTan + front);
+        depth = imageLoad(depthData, coords).x * dot(rd, front);
+    }
+    imageStore(viewDepth, coords, vec4(depth));
+    imageStore(entityId, coords, uvec4(owner));
+}
