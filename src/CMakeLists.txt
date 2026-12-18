@@ -35,6 +35,9 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/ui/component.h
     ${CMAKE_SOURCE_DIR}/include/ui/element.h
     
+    # Scene
+    ${CMAKE_SOURCE_DIR}/include/scene/scene_data.h
+
     # Utils
     ${CMAKE_SOURCE_DIR}/include/utils/math_defines.h
     ${CMAKE_SOURCE_DIR}/include/utils/benchmark_resources.h
@@ -113,6 +116,11 @@ set(CORE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/ui/app_ui.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/component.cpp
     
+    # Scene
+    ${CMAKE_SOURCE_DIR}/src/scene/scene_data.cpp
+    ${CMAKE_SOURCE_DIR}/src/scene/generators.cpp
+    ${CMAKE_SOURCE_DIR}/src/scene/checkpoints.cpp
+
     # Utils
     ${CMAKE_SOURCE_DIR}/src/utils/math_defines.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/benchmark_resources.cpp

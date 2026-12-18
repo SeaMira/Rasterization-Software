@@ -1,5 +1,7 @@
 #include "utils/scene_config_loader.h"
 #include "utils/benchmark_resources.h"
+#include "molecule_loader/basic_loader.h"
+#include "../scene/scene_internal.h"
 #include <sstream>
 #include <algorithm>
 #include <cctype>
@@ -141,6 +143,19 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.sceneFile = parseString(sceneSection, "file", settings.sceneFile);
         settings.sphereCount = parseInt(sceneSection, "sphere_count", settings.sphereCount);
         settings.cylinderCount = parseInt(sceneSection, "cylinder_count", settings.cylinderCount);
+        settings.frameMode = parseString(sceneSection, "frame_mode", settings.frameMode);
+    }
+
+    // Fail here, with the offending file named, rather than render a different scene.
+    try
+    {
+        scene::detail::parseKind(settings.sceneType);
+        parseFrameMode(settings.frameMode);
+    }
+    catch (const std::runtime_error& e)
+    {
+        std::cerr << "Error in " << configPath << ": " << e.what() << std::endl;
+        throw;
     }
 
     // Parse grid section
@@ -227,42 +242,7 @@ SceneSettings SceneConfigLoader::loadDefault()
 
 void SceneConfigLoader::applyToGlobals(const SceneSettings& settings) 
 {
-    // Apply scene type
-    if (settings.sceneType == "LOADED_SCENE") 
-    {
-        currentScene = SceneType::LOADED_SCENE;
-    } 
-    else if (settings.sceneType == "GRID_SCENE") 
-    {
-        currentScene = SceneType::GRID_SCENE;
-    } 
-    else if (settings.sceneType == "PACKAGE_SCENE") 
-    {
-        currentScene = SceneType::PACKAGE_SCENE;
-    }
-
-    // Apply scene file
-    scene_file = settings.sceneFile;
-    scene_path = settings.getScenePath();
-
-    // Apply grid settings
-    gridWidth = settings.gridWidth;
-    gridHeight = settings.gridHeight;
-    gridDepth = settings.gridDepth;
-
-    // Apply benchmark settings
-    interleaveW = settings.interleaveWidth;
-    interleaveH = settings.interleaveHeight;
-    interleaveAngle = settings.interleaveAngle;
-    interleaveZ = settings.interleaveZ;
-    interleaveY = settings.interleaveY;
-    radFactor = settings.radiusFactor;
-
-    // Apply geometry settings
-    separation = settings.separation;
-    sphereRadius = settings.sphereRadius;
-    cylinderRadius = settings.cylinderRadius;
-
+    setLegacySceneSettings(settings);
     std::cout << "Global variables updated from configuration." << std::endl;
 }
 
@@ -281,7 +261,8 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"type\": \"" << settings.sceneType << "\",\n";
     file << "        \"file\": \"" << settings.sceneFile << "\",\n";
     file << "        \"sphere_count\": " << settings.sphereCount << ",\n";
-    file << "        \"cylinder_count\": " << settings.cylinderCount << "\n";
+    file << "        \"cylinder_count\": " << settings.cylinderCount << ",\n";
+    file << "        \"frame_mode\": \"" << settings.frameMode << "\"\n";
     file << "    },\n";
 
     // Grid section
