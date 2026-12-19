@@ -9,6 +9,7 @@ def load(d):
 root, ref = sys.argv[1], load(f"{sys.argv[1]}/{sys.argv[2]}")
 empty = lambda a: np.abs(a - 30).max(2) <= 3
 poses = sorted(ref, key=lambda p: (p != "first", int(p[1:]) if p != "first" else 0))
+poses = [p for p in poses if all(p in load(f"{root}/{d}") for d in sys.argv[3:])]
 print("| imagen | " + " | ".join(poses) + " | suma |\n|---" * 1 + "|---" * (len(poses) + 1) + "|")
 for d in sys.argv[3:]:
     a, cells, total, thole = load(f"{root}/{d}"), [], 0, 0
