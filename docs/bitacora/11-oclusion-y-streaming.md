@@ -166,7 +166,7 @@ tiene que recuperar muchos bloques.
 ## Límites
 
 * La **media** de la rejilla no baja (unos 42 ms). Son los cuadros con la cámara dentro de la molécula, de unos 200 ms,
-  donde pocas esferas ocupan toda la pantalla. Se arregla rasterizándolas por tiles como HTB, propuesta que sigue en pie.
+  donde pocas esferas ocupan toda la pantalla. Se arregló después, en la [entrada 17](17-esferas-cercanas-por-tiles.md).
 * La precarga supone que la cámara sigue recta. En un giro brusco habrá huecos por un momento.
 * Los proxies son más grandes que los átomos. `hiz_two_phase` no corrige su aspecto, solo lo que tapan.
 

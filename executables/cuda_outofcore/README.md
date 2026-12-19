@@ -51,6 +51,8 @@ La implementación combina ideas de dos papers:
 │       bloque de la lista y lee su slot                   │
 │     → Visibility buffer de 64 bits                       │
 │       (profundidad << 32 | posición) con atomicMin       │
+│     → Las esferas de muchos píxeles van a una lista y se │
+│       dibujan después por tiles de 16×16                 │
 │     → Resolve: sombrea cada píxel y escribe las texturas │
 │       del Renderer (color, y profundidad/entidad si se   │
 │       piden)                                             │
@@ -348,8 +350,8 @@ con cámara en movimiento son dos lanzamientos de grafo (`ooc_graph.*`):
    slot map, igual que antes.
 3. **Grafo de dibujo**: pone a cero los contadores y, según el número de bloques filtrados,
    un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo y lee
-   su conteo en el device. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
-   otro *switch* con el raster de los bloques recuperados. Después del resolve, `markFrameEnd()`.
+   su conteo en el device. Después, las esferas cercanas por tiles. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
+   otro *switch* con el raster de los bloques recuperados (y sus esferas cercanas). Después del resolve, `markFrameEnd()`.
 
 El streaming no entra en el grafo: el host sigue decidiendo qué subir (`beginUploads`,
 LRU, hilo de E/S) y los eventos y su orden son los de "Seguridad de los slots". El
@@ -374,6 +376,15 @@ llega al plano de la cámara nunca se descarta por HiZ.
 
 La prueba mira **todas** las casillas del Hi-Z que toca el bloque, con un píxel de margen. La versión
 anterior miraba solo 5 (el centro y las esquinas) y borraba átomos visibles.
+
+### Esferas cercanas (`near_tiles`)
+
+El raster da cada esfera a un hilo, que recorre sus píxeles. Una esfera de más de 1024 píxeles
+(`kNearPixels`) se apunta en `GpuResources::nearSpheres` y la dibuja `launchNearRaster()`: un grupo
+de 256 hilos por tile de 16×16 lee la lista entera, se queda con las que tocan su tile y cada hilo
+prueba su píxel. Sin esto, los frames con la cámara dentro de la molécula tardan unos 200 ms. Está
+encendido por defecto (GUI o `--toggle near_tiles`); apagado, el paso no se lanza. Si la lista se
+llena (65536), las que sobran se dibujan como las demás.
 
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 
