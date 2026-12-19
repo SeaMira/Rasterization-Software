@@ -35,6 +35,15 @@ add_unit_test(test_preprocessor
     test_preprocessor.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_file_io.cpp
+)
+
+add_unit_test(test_bvh_builder
+    test_bvh_builder.cpp
+    ${SRC}/outofcore/preprocessor.cpp
+    ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/bvh_builder.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -88,3 +97,19 @@ endif()
 # raycast.cuh is compiled as host code: the functions the CUDA rasterizers share.
 add_unit_test(test_raycast test_raycast.cpp)
 target_include_directories(test_raycast PRIVATE ${CMAKE_SOURCE_DIR}/kernels)
+
+# Preprocessing benchmark (time, peak memory and block quality of both hierarchies). Not part of `all`:
+#   cmake --build <dir> --target ooc_preprocess_bench
+if(WIN32)
+    add_executable(ooc_preprocess_bench EXCLUDE_FROM_ALL
+        bench/ooc_preprocess_bench.cpp
+        ${SRC}/outofcore/preprocessor.cpp
+        ${SRC}/outofcore/octree_builder.cpp
+        ${SRC}/outofcore/bvh_builder.cpp
+        ${SRC}/outofcore/block_file_io.cpp
+    )
+    target_include_directories(ooc_preprocess_bench PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/extern/glm)
+    set_target_properties(ooc_preprocess_bench PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
+    target_link_libraries(ooc_preprocess_bench PRIVATE psapi)
+endif()
