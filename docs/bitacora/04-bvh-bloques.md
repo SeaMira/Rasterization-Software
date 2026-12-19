@@ -215,13 +215,64 @@ Lectura:
   concretas; el promedio de todo el recorrido es mucho menor. No se descompuso cuánto de la mejora de tiempo viene del culling y cuánto de otras causas
   (profundidad 4 en vez de 5, menos nodos, bloques contiguos en disco): no está medido.
 - **package_552k: no hay ganancia en culling, hay pérdida** tras oclusión (+14 % bloques, +22 % requests, +21 % subidas/evicciones, +66 % descartados con el pool de 256).
-  La rejilla es uniforme, los bloques Morton ya eran cubos y con el SAH se parten distinto (cajas más pequeñas pero más bloques sobreviven a la prueba HiZ). No se investigó la causa.
+  La rejilla es uniforme, los bloques Morton ya eran cubos y con el SAH se parten distinto (cajas más pequeñas pero más bloques sobreviven a la prueba HiZ). La causa está en 7.4.1.
   La mediana de tiempo baja 9 % de todos modos; el promedio y p95 los dominan las poses dentro de la rejilla y el streaming con pool pequeño.
 - **4V6X**: −6 % tras frustum, −4 % tras oclusión, pero +10 % de requests y subidas (pool de 128 de 465, mucha recarga). Tiempo: mediana −4 %, media −34 %, p95 −43 %.
 - Los tiempos de fotograma en poses cercanas los domina el rasterizador de esferas (conocido, fuera de alcance); por eso los conteos de culling van aparte.
 - El preprocesado del bvh es 1,7–2,3 veces más lento; se paga una vez por arranque.
 - Cargas de CPU (`result.json`): la carga antes de arrancar fue de 7 a 91 %; las repeticiones 2 y 3 de 3J3Q bvh arrancaron con 80 y 91 % (otros trabajos) y sus medianas
   (1,775 / 1,786 / 1,779 ms) no se movieron.
+
+### 7.4.1 Por qué la ganancia es menor que la simulada (2026-12-18)
+
+**Por qué se miró.** El simulador decía que los bloques nuevos dejarían pasar bastantes menos bloques, y en la rejilla el
+programa real dejaba pasar más. Antes de aceptar el BVH había que saber si el árbol estaba mal o si influía la prueba.
+
+**Qué se hizo.** Las pruebas de 7.4 mezclaban dos cosas: la oclusión `hiz_probabilistic` y un pool pequeño. Se corrieron
+las 8 combinaciones por escena: octree o bvh, `hiz` o `hiz_probabilistic`, y pool pequeño (256 en la rejilla, 2048 en 3J3Q)
+o pool donde cabe toda la escena (`max_block_pool_slots: 5000`). Son los `D_*.json` de 7.4 con esos dos valores cambiados,
+con `-Poses ''` (540 fotogramas; 7.4 usaba una pose extra, por eso los números no son idénticos a los de arriba).
+
+Bloques tras oclusión, media por fotograma (medido, una corrida por caso):
+
+| escena | oclusión | pool | octree | bvh | cambio |
+|---|---|---|---|---|---|
+| package_552k | `hiz` | completo | 264,6 | 235,7 | −11 % |
+| package_552k | `hiz` | pequeño | 229,2 | 217,5 | −5 % |
+| package_552k | `hiz_probabilistic` | completo | 181,9 | 188,6 | +4 % |
+| package_552k | `hiz_probabilistic` | pequeño | 179,9 | 201,4 | +12 % |
+| 3J3Q | `hiz` | completo | 1147,5 | 1082,9 | −6 % |
+| 3J3Q | `hiz` | pequeño | 1295,7 | 1234,6 | −5 % |
+| 3J3Q | `hiz_probabilistic` | completo | 1121,8 | 1058,8 | −6 % |
+| 3J3Q | `hiz_probabilistic` | pequeño | 1219,4 | 1197,8 | −2 % |
+
+Tras frustum, en todos los casos: 630,0 → 598,0 en la rejilla y 1548,3 → 1468,8 en 3J3Q (−5 % en ambas).
+
+Ruido: se repitieron cuatro casos. Con el pool completo en la rejilla salió lo mismo (181,9 y 188,6). En 3J3Q con pool pequeño
+salió 1239,1 y 1201,8 (−3 %), o sea que ahí las corridas varían hasta un 2 %.
+
+**Qué significa.**
+
+- **El árbol no es el problema.** Con Hi-Z solo, el bvh gana en las dos escenas y con los dos tamaños de pool.
+- **En la rejilla, la parte probabilística invierte el resultado.** Descarta 83 bloques más con el octree (264,6 → 181,9) y
+  solo 47 más con el bvh (235,7 → 188,6).
+- **El pool pequeño reduce la ventaja del bvh, o agranda su desventaja, en los cuatro pares.** En 3J3Q además deja pasar más
+  bloques con los dos árboles. Es coherente con que los bloques que faltan dejen huecos en la profundidad que usa Hi-Z, pero
+  eso no se comprobó por separado.
+- **En 3J3Q la oclusión deja pasar la misma proporción con los dos árboles** (74 % con `hiz` y pool completo). Toda la ganancia
+  viene del frustum. El −23 % del simulador era para vistas cerca de la superficie y con un Hi-Z ideal; el real mira solo 5
+  puntos por caja y aquí se promedia todo el recorrido. No se midió cuánto pesa cada una de esas diferencias.
+
+**Explicación probable de la inversión (interpretación, no medida).** La parte probabilística recorre los bloques de cerca a
+lejos y supone que cada uno tapa según su área en pantalla, limitada por el área de su caja. Una caja ajustada es más pequeña,
+así que "tapa" menos y los de atrás pasan. Es decir, esta prueba premia las cajas grandes. Para comprobarlo habría que dar a
+los dos árboles la misma área por bloque y repetir.
+
+**Lo que no se puede decir.** No está demostrado que el octree descarte bloques visibles: en las poses fijas revisadas (7.1)
+las imágenes no pierden píxeles. Con la cámara en movimiento no se comprobó.
+
+**Consecuencia.** Para comparar estructuras de bloques conviene usar `hiz` y un pool donde quepa la escena, y dar aparte el
+resultado con pool pequeño. Cambiar la parte probabilística queda como propuesta para la etapa de mejoras de oclusión.
 
 ### 7.5 Vistas lejanas de 3J3Q: silhouette frente al dibujo completo
 
@@ -242,7 +293,7 @@ predicción fue optimista ahí. Las esferas de proxy tienen un solo color (el co
 
 ## 8. Límites y preguntas abiertas
 
-- La prueba de oclusión tiene los mismos kernels; la peor respuesta en `package_552k` queda sin explicar (7.4).
+- La prueba de oclusión tiene los mismos kernels; la peor respuesta en `package_552k` aparece solo con la parte probabilística (7.4.1); falta comprobar el mecanismo exacto.
 - El factor 0,8 y la posición (centroide) se calibraron en una sola molécula (3J3Q) y una geometría de cápside; otros tipos de escena pueden pedir otro valor.
 - Las vistas lejanas se midieron con la escena reducida por el plano lejano fijo de 1000; no se probó con una cámara de plano lejano mayor.
 - No se midió 1e9 átomos (la extrapolación de 7.2 asume escala lineal).
