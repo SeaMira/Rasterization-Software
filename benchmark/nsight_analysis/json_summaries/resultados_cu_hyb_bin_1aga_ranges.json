@@ -4,14 +4,14 @@
             "Range": "Hybrid Binning Frame",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.9980778174459479,
-            "Real_Duration_ms_Avg": 1.0146959271961393,
+            "Real_Duration_ms_Avg": 3.1048838704852737,
             "Rules": []
         },
         {
             "Range": "Screen Clear",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.00815450591596727,
-            "Real_Duration_ms_Avg": 0.00811992442348017,
+            "Real_Duration_ms_Avg": 0.02465120347324564,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -1104,7 +1104,7 @@
             "Range": "Sphere Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.20181447339947636,
-            "Real_Duration_ms_Avg": 0.2016334312964735,
+            "Real_Duration_ms_Avg": 0.6355623393234219,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -2356,7 +2356,7 @@
             "Range": "Sphere: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.08534053928529249,
-            "Real_Duration_ms_Avg": 0.08727259827019591,
+            "Real_Duration_ms_Avg": 0.26768246738622803,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -3519,7 +3519,7 @@
             "Range": "Sphere: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.0676121058761757,
-            "Real_Duration_ms_Avg": 0.07004755202249038,
+            "Real_Duration_ms_Avg": 0.21749089633278712,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -4687,7 +4687,7 @@
             "Range": "Sphere: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.010652324058374227,
-            "Real_Duration_ms_Avg": 0.011548724073554619,
+            "Real_Duration_ms_Avg": 0.03218643569648837,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -5881,7 +5881,7 @@
             "Range": "Sphere: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.010977411938615265,
-            "Real_Duration_ms_Avg": 0.010869142034646926,
+            "Real_Duration_ms_Avg": 0.033473136383602595,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -7089,7 +7089,7 @@
             "Range": "Sphere: Small Raster",
             "Total_Muestras": 15,
             "RelativeFrameDuration_Avg": 0.004118787443118092,
-            "Real_Duration_ms_Avg": 0.0038845992312422427,
+            "Real_Duration_ms_Avg": 0.013684919120327283,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -8046,14 +8046,14 @@
             "Range": "Cylinder Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.7861337685437509,
-            "Real_Duration_ms_Avg": 0.7879395945055268,
+            "Real_Duration_ms_Avg": 2.438101142735727,
             "Rules": []
         },
         {
             "Range": "Cylinder: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.18397613142475683,
-            "Real_Duration_ms_Avg": 0.17740181081850392,
+            "Real_Duration_ms_Avg": 0.568736296795807,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -9249,7 +9249,7 @@
             "Range": "Cylinder: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.12401111080631104,
-            "Real_Duration_ms_Avg": 0.12376167236851178,
+            "Real_Duration_ms_Avg": 0.38135166707794393,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -10506,7 +10506,7 @@
             "Range": "Cylinder: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.008716831745479095,
-            "Real_Duration_ms_Avg": 0.0070969468445883374,
+            "Real_Duration_ms_Avg": 0.02668815128482452,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -11651,14 +11651,14 @@
             "Range": "Cylinder: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.4543773084501438,
-            "Real_Duration_ms_Avg": 0.3765172811094681,
+            "Real_Duration_ms_Avg": 1.4155537305962578,
             "Rules": []
         },
         {
             "Range": "cub::DeviceRadixSort",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.05116951786534674,
-            "Real_Duration_ms_Avg": 0.043671663731722085,
+            "Real_Duration_ms_Avg": 0.16089814790037474,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -12910,7 +12910,7 @@
             "Range": "cub::DeviceRunLengthEncode::Encode",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.016100634293086794,
-            "Real_Duration_ms_Avg": 0.01221582543086761,
+            "Real_Duration_ms_Avg": 0.04894084488835912,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -14265,7 +14265,7 @@
             "Range": "cub::DeviceScan::ExclusiveSum",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.014820411796726886,
-            "Real_Duration_ms_Avg": 0.014245109578438934,
+            "Real_Duration_ms_Avg": 0.04703664626394059,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -15746,7 +15746,7 @@
             "Range": "Blit Framebuffer",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.061126310622251497,
-            "Real_Duration_ms_Avg": 0.06639553560255632,
+            "Real_Duration_ms_Avg": 0.2084157809869712,
             "Rules": [
                 {
                     "Name": "No ZCULL, High EarlyZ",
@@ -16860,7 +16860,7 @@
             "Range": "Swap Window",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.19549113557559641,
-            "Real_Duration_ms_Avg": 0.15979997342712732,
+            "Real_Duration_ms_Avg": 0.604147972204222,
             "Rules": []
         }
     ],
@@ -16869,14 +16869,14 @@
             "Range": "Hybrid Binning Frame",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.9988750187200771,
-            "Real_Duration_ms_Avg": 1.012277244448183,
+            "Real_Duration_ms_Avg": 2.9908658653952203,
             "Rules": []
         },
         {
             "Range": "Screen Clear",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.008600948145139226,
-            "Real_Duration_ms_Avg": 0.008947904989949677,
+            "Real_Duration_ms_Avg": 0.02505797991510129,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -18065,7 +18065,7 @@
             "Range": "Sphere Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.17238169919237314,
-            "Real_Duration_ms_Avg": 0.16122812425166091,
+            "Real_Duration_ms_Avg": 0.522590226765706,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -19338,7 +19338,7 @@
             "Range": "Sphere: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.044470937998463446,
-            "Real_Duration_ms_Avg": 0.04274484957108534,
+            "Real_Duration_ms_Avg": 0.13162977022349018,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -20660,7 +20660,7 @@
             "Range": "Sphere: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.06868458170048838,
-            "Real_Duration_ms_Avg": 0.0642406083515982,
+            "Real_Duration_ms_Avg": 0.2101964258202065,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -21910,7 +21910,7 @@
             "Range": "Sphere: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.01252050053901665,
-            "Real_Duration_ms_Avg": 0.011734397698557913,
+            "Real_Duration_ms_Avg": 0.03776094510762965,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -23155,7 +23155,7 @@
             "Range": "Sphere: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.010768622165199006,
-            "Real_Duration_ms_Avg": 0.010709193000780381,
+            "Real_Duration_ms_Avg": 0.03162704355125853,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -24379,14 +24379,14 @@
             "Range": "Cylinder Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.8149510868776113,
-            "Real_Duration_ms_Avg": 0.8247754464328212,
+            "Real_Duration_ms_Avg": 2.4341799516865397,
             "Rules": []
         },
         {
             "Range": "Cylinder: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.07882263041804556,
-            "Real_Duration_ms_Avg": 0.07582182793118648,
+            "Real_Duration_ms_Avg": 0.2351183437610369,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -25664,7 +25664,7 @@
             "Range": "Cylinder: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.1502015289913591,
-            "Real_Duration_ms_Avg": 0.162687505090436,
+            "Real_Duration_ms_Avg": 0.46097772873719195,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -26982,7 +26982,7 @@
             "Range": "Cylinder: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.011259747782074505,
-            "Real_Duration_ms_Avg": 0.009260322295997533,
+            "Real_Duration_ms_Avg": 0.03377666480757656,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -28122,14 +28122,14 @@
             "Range": "Cylinder: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.5537276365778445,
-            "Real_Duration_ms_Avg": 0.4443453619558976,
+            "Real_Duration_ms_Avg": 1.637234665549007,
             "Rules": []
         },
         {
             "Range": "cub::DeviceRadixSort",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.06104004944517602,
-            "Real_Duration_ms_Avg": 0.048508319189952756,
+            "Real_Duration_ms_Avg": 0.1883272794586203,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -29519,7 +29519,7 @@
             "Range": "cub::DeviceRunLengthEncode::Encode",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.01755908703147631,
-            "Real_Duration_ms_Avg": 0.013073021623273895,
+            "Real_Duration_ms_Avg": 0.052489908338012474,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -30830,7 +30830,7 @@
             "Range": "cub::DeviceScan::ExclusiveSum",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.01407543792136569,
-            "Real_Duration_ms_Avg": 0.009282666664935555,
+            "Real_Duration_ms_Avg": 0.04227304848459359,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -32197,7 +32197,7 @@
             "Range": "Blit Framebuffer",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.1253625029080557,
-            "Real_Duration_ms_Avg": 0.10874445203657594,
+            "Real_Duration_ms_Avg": 0.37155926583455107,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -33311,7 +33311,7 @@
             "Range": "Swap Window",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.22026936088722626,
-            "Real_Duration_ms_Avg": 0.16540759591021859,
+            "Real_Duration_ms_Avg": 0.6544389012497587,
             "Rules": []
         }
     ],
@@ -33320,14 +33320,14 @@
             "Range": "Hybrid Binning Frame",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.9985927797255939,
-            "Real_Duration_ms_Avg": 0.920370659293499,
+            "Real_Duration_ms_Avg": 2.8052476369452584,
             "Rules": []
         },
         {
             "Range": "Screen Clear",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.008873959250828067,
-            "Real_Duration_ms_Avg": 0.00846844137652133,
+            "Real_Duration_ms_Avg": 0.024439019643870373,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -34532,7 +34532,7 @@
             "Range": "Sphere Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.1677046167960935,
-            "Real_Duration_ms_Avg": 0.15237630523670231,
+            "Real_Duration_ms_Avg": 0.46580497560835216,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -35789,7 +35789,7 @@
             "Range": "Sphere: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.035219432727211585,
-            "Real_Duration_ms_Avg": 0.029364572471645735,
+            "Real_Duration_ms_Avg": 0.09608891694755752,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -37186,7 +37186,7 @@
             "Range": "Sphere: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.0697130898954844,
-            "Real_Duration_ms_Avg": 0.06546416002743671,
+            "Real_Duration_ms_Avg": 0.19005265720352021,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -38359,7 +38359,7 @@
             "Range": "Sphere: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.014343432545309575,
-            "Real_Duration_ms_Avg": 0.013167470836572853,
+            "Real_Duration_ms_Avg": 0.04014598087821493,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -39588,7 +39588,7 @@
             "Range": "Sphere: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.0109002452395943,
-            "Real_Duration_ms_Avg": 0.010034437700218366,
+            "Real_Duration_ms_Avg": 0.029878249108520254,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -40749,14 +40749,14 @@
             "Range": "Cylinder Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.819721538971968,
-            "Real_Duration_ms_Avg": 0.7294770019209754,
+            "Real_Duration_ms_Avg": 2.3082902166551116,
             "Rules": []
         },
         {
             "Range": "Cylinder: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.04706591484539829,
-            "Real_Duration_ms_Avg": 0.04069608602344559,
+            "Real_Duration_ms_Avg": 0.1303849836463413,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -41964,7 +41964,7 @@
             "Range": "Cylinder: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.13862850931044735,
-            "Real_Duration_ms_Avg": 0.11265553092163673,
+            "Real_Duration_ms_Avg": 0.39445637781787096,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -43186,7 +43186,7 @@
             "Range": "Cylinder: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.010464369513218098,
-            "Real_Duration_ms_Avg": 0.007328911292603958,
+            "Real_Duration_ms_Avg": 0.028948244977485986,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -44333,14 +44333,14 @@
             "Range": "Cylinder: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.602172148279282,
-            "Real_Duration_ms_Avg": 0.4803478264521912,
+            "Real_Duration_ms_Avg": 1.6940464789800067,
             "Rules": []
         },
         {
             "Range": "cub::DeviceRadixSort",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.05672918172836952,
-            "Real_Duration_ms_Avg": 0.037725875376001215,
+            "Real_Duration_ms_Avg": 0.15729491974831053,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -45686,7 +45686,7 @@
             "Range": "cub::DeviceRunLengthEncode::Encode",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.01978321832466022,
-            "Real_Duration_ms_Avg": 0.013924278449993647,
+            "Real_Duration_ms_Avg": 0.05528622343322964,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -46922,7 +46922,7 @@
             "Range": "cub::DeviceScan::ExclusiveSum",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.013705592713898837,
-            "Real_Duration_ms_Avg": 0.008913265314637561,
+            "Real_Duration_ms_Avg": 0.03879098198659588,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -48139,7 +48139,7 @@
             "Range": "Blit Framebuffer",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.15558419268084062,
-            "Real_Duration_ms_Avg": 0.13716228015211504,
+            "Real_Duration_ms_Avg": 0.4450616104914431,
             "Rules": [
                 {
                     "Name": "No ZCULL, High EarlyZ",
@@ -49295,14 +49295,14 @@
             "Range": "Swap Window",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.23050565535265705,
-            "Real_Duration_ms_Avg": 0.18438105433774368,
+            "Real_Duration_ms_Avg": 0.6443874063200712,
             "Rules": []
         },
         {
             "Range": "Sphere: Small Raster",
             "Total_Muestras": 15,
             "RelativeFrameDuration_Avg": 0.02706307822639398,
-            "Real_Duration_ms_Avg": 0.022682512755151506,
+            "Real_Duration_ms_Avg": 0.07696960520881468,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -50425,14 +50425,14 @@
             "Range": "Hybrid Binning Frame",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.9983227840959953,
-            "Real_Duration_ms_Avg": 0.8225486609578326,
+            "Real_Duration_ms_Avg": 2.4174662373507814,
             "Rules": []
         },
         {
             "Range": "Screen Clear",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.00993710821218653,
-            "Real_Duration_ms_Avg": 0.007989055113867376,
+            "Real_Duration_ms_Avg": 0.023882213569936115,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -51644,7 +51644,7 @@
             "Range": "Sphere Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.15066323520806998,
-            "Real_Duration_ms_Avg": 0.13202330206830248,
+            "Real_Duration_ms_Avg": 0.36591897532665096,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -52854,7 +52854,7 @@
             "Range": "Sphere: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.027652384827080444,
-            "Real_Duration_ms_Avg": 0.02209496616047958,
+            "Real_Duration_ms_Avg": 0.06674448159664399,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -54059,7 +54059,7 @@
             "Range": "Sphere: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.049487793588441666,
-            "Real_Duration_ms_Avg": 0.04126737610700215,
+            "Real_Duration_ms_Avg": 0.11921524544714986,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -55407,7 +55407,7 @@
             "Range": "Sphere: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.012868540230084378,
-            "Real_Duration_ms_Avg": 0.011922370936346162,
+            "Real_Duration_ms_Avg": 0.030954412537189203,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -56559,7 +56559,7 @@
             "Range": "Sphere: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.009295706936869394,
-            "Real_Duration_ms_Avg": 0.005910296083526192,
+            "Real_Duration_ms_Avg": 0.02231918355087961,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -57650,7 +57650,7 @@
             "Range": "Sphere: Small Raster",
             "Total_Muestras": 30,
             "RelativeFrameDuration_Avg": 0.031627131732764366,
-            "Real_Duration_ms_Avg": 0.021372972118668284,
+            "Real_Duration_ms_Avg": 0.07826629695197083,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -58795,14 +58795,14 @@
             "Range": "Cylinder Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.8349523960482046,
-            "Real_Duration_ms_Avg": 0.5334475581835401,
+            "Real_Duration_ms_Avg": 2.020810604121058,
             "Rules": []
         },
         {
             "Range": "Cylinder: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.043365549107359715,
-            "Real_Duration_ms_Avg": 0.026219769412592513,
+            "Real_Duration_ms_Avg": 0.10676920706489777,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -60073,7 +60073,7 @@
             "Range": "Cylinder: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.12802204744228465,
-            "Real_Duration_ms_Avg": 0.07622112504868318,
+            "Real_Duration_ms_Avg": 0.3118124913242206,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -61232,7 +61232,7 @@
             "Range": "Cylinder: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.010981720405228679,
-            "Real_Duration_ms_Avg": 0.005551845234626504,
+            "Real_Duration_ms_Avg": 0.026675974258481908,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -62349,7 +62349,7 @@
             "Range": "Cylinder: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.4156683626620623,
-            "Real_Duration_ms_Avg": 0.2695932629451618,
+            "Real_Duration_ms_Avg": 1.0195107846713214,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -63260,7 +63260,7 @@
             "Range": "cub::DeviceRadixSort",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.045686385406418874,
-            "Real_Duration_ms_Avg": 0.028454019626450368,
+            "Real_Duration_ms_Avg": 0.11084969179332572,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -64552,7 +64552,7 @@
             "Range": "cub::DeviceRunLengthEncode::Encode",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.016629243445440194,
-            "Real_Duration_ms_Avg": 0.009967852846636347,
+            "Real_Duration_ms_Avg": 0.04040266682167467,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -65891,7 +65891,7 @@
             "Range": "cub::DeviceScan::ExclusiveSum",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.012691906268393503,
-            "Real_Duration_ms_Avg": 0.008165150068476639,
+            "Real_Duration_ms_Avg": 0.030452691767519177,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -67141,7 +67141,7 @@
             "Range": "Blit Framebuffer",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.13045109440666944,
-            "Real_Duration_ms_Avg": 0.09394090462058165,
+            "Real_Duration_ms_Avg": 0.31806373042713476,
             "Rules": [
                 {
                     "Name": "No ZCULL, High EarlyZ",
@@ -68290,14 +68290,14 @@
             "Range": "Swap Window",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.2745371582645825,
-            "Real_Duration_ms_Avg": 0.17845687459681508,
+            "Real_Duration_ms_Avg": 0.6608055851005499,
             "Rules": []
         },
         {
             "Range": "Cylinder: Small Raster",
             "Total_Muestras": 15,
             "RelativeFrameDuration_Avg": 0.6619650627492474,
-            "Real_Duration_ms_Avg": 0.39456936586584057,
+            "Real_Duration_ms_Avg": 1.5497366203233167,
             "Rules": []
         }
     ],
@@ -68306,14 +68306,14 @@
             "Range": "Hybrid Binning Frame",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.9989131747405274,
-            "Real_Duration_ms_Avg": 0.9343104093905209,
+            "Real_Duration_ms_Avg": 2.8308899947388677,
             "Rules": []
         },
         {
             "Range": "Screen Clear",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.009895419780012004,
-            "Real_Duration_ms_Avg": 0.009187938145610919,
+            "Real_Duration_ms_Avg": 0.028038572382436008,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -69553,7 +69553,7 @@
             "Range": "Sphere Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.15216733009024255,
-            "Real_Duration_ms_Avg": 0.14149929906561273,
+            "Real_Duration_ms_Avg": 0.42446454077259177,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -70798,7 +70798,7 @@
             "Range": "Sphere: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.028935251073918682,
-            "Real_Duration_ms_Avg": 0.02593812392518609,
+            "Real_Duration_ms_Avg": 0.08213037238544707,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -72064,7 +72064,7 @@
             "Range": "Sphere: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.05394799378976753,
-            "Real_Duration_ms_Avg": 0.053401730187711265,
+            "Real_Duration_ms_Avg": 0.15517918544426446,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -73204,7 +73204,7 @@
             "Range": "Sphere: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.012975243729260103,
-            "Real_Duration_ms_Avg": 0.011578529418719924,
+            "Real_Duration_ms_Avg": 0.03679094690166641,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -74316,7 +74316,7 @@
             "Range": "Sphere: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.007437611250501837,
-            "Real_Duration_ms_Avg": 0.006851823509847792,
+            "Real_Duration_ms_Avg": 0.021170467517230347,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -75367,14 +75367,14 @@
             "Range": "Cylinder Pipeline Binning",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.8337122272844734,
-            "Real_Duration_ms_Avg": 0.7662322023742215,
+            "Real_Duration_ms_Avg": 2.369130190444217,
             "Rules": []
         },
         {
             "Range": "Cylinder: Classify",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.03088403078568272,
-            "Real_Duration_ms_Avg": 0.026089184491980996,
+            "Real_Duration_ms_Avg": 0.08750958523685261,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -76472,7 +76472,7 @@
             "Range": "Cylinder: Sort+RLE+TileOffsets",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.08472371174133157,
-            "Real_Duration_ms_Avg": 0.07602146702767215,
+            "Real_Duration_ms_Avg": 0.24534598971600555,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -77722,7 +77722,7 @@
             "Range": "Cylinder: Expand WorkGroups",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.009939511988578998,
-            "Real_Duration_ms_Avg": 0.008060943624693995,
+            "Real_Duration_ms_Avg": 0.028302900214182757,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -78764,7 +78764,7 @@
             "Range": "Cylinder: Tiled Raster WG",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.4738809179846908,
-            "Real_Duration_ms_Avg": 0.3765986412133966,
+            "Real_Duration_ms_Avg": 1.3306518413782715,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -79562,7 +79562,7 @@
             "Range": "cub::DeviceRadixSort",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.027130884709017276,
-            "Real_Duration_ms_Avg": 0.02079652432851141,
+            "Real_Duration_ms_Avg": 0.07861437061422942,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -80590,7 +80590,7 @@
             "Range": "cub::DeviceRunLengthEncode::Encode",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.016208550554728245,
-            "Real_Duration_ms_Avg": 0.012007319805195042,
+            "Real_Duration_ms_Avg": 0.04665977430506904,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -81992,7 +81992,7 @@
             "Range": "cub::DeviceScan::ExclusiveSum",
             "Total_Muestras": 90,
             "RelativeFrameDuration_Avg": 0.014359885175731548,
-            "Real_Duration_ms_Avg": 0.012152758669294949,
+            "Real_Duration_ms_Avg": 0.041557044172502236,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
@@ -83118,7 +83118,7 @@
             "Range": "Blit Framebuffer",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.14546706921797709,
-            "Real_Duration_ms_Avg": 0.13407005972081312,
+            "Real_Duration_ms_Avg": 0.41390638340250613,
             "Rules": [
                 {
                     "Name": "No ZCULL, High EarlyZ",
@@ -84274,21 +84274,21 @@
             "Range": "Swap Window",
             "Total_Muestras": 45,
             "RelativeFrameDuration_Avg": 0.27582804209211165,
-            "Real_Duration_ms_Avg": 0.19897031754983288,
+            "Real_Duration_ms_Avg": 0.7866546968459374,
             "Rules": []
         },
         {
             "Range": "Cylinder: Small Raster",
             "Total_Muestras": 15,
             "RelativeFrameDuration_Avg": 0.6262803118049006,
-            "Real_Duration_ms_Avg": 0.4605004639397106,
+            "Real_Duration_ms_Avg": 1.8138151465087882,
             "Rules": []
         },
         {
             "Range": "Sphere: Small Raster",
             "Total_Muestras": 15,
             "RelativeFrameDuration_Avg": 0.043155177190157684,
-            "Real_Duration_ms_Avg": 0.027167921978760418,
+            "Real_Duration_ms_Avg": 0.10073056275118931,
             "Rules": [
                 {
                     "Name": "GPU Engines Active [%]",
