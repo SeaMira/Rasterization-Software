@@ -31,6 +31,10 @@ python verification/compare.py out/verify
 baseline: `compare.py` ignores it, and its pictures are compared with the binning ones, see below. The native
 primitives are chosen with `-ExtraArgs '--builtin-spheres','--builtin-cylinders'` (or `RS_BUILTIN_SPHERES=1`, `RS_BUILTIN_CYLINDERS=1`).
 
+`build.ps1 -Profiler` builds with the profiler connected (`docs/profiler.md`). After a build without it,
+`python verification/check_profiler_off.py` proves that the marks left no trace in the object files. It needs no GPU and
+takes about half a minute.
+
 Subsets: `run_all.ps1 -OutDir out/v -Targets fst_gpu_cylinders,std_gpu_cull -Configs package_552k`.
 One case: `run_one.ps1 -Target std_gpu_cull -Config package_552k -OutDir out/v`.
 `compare.py` only judges the cases present in the run directory.

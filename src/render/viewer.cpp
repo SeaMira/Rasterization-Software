@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
@@ -13,6 +14,7 @@
 #include "appSDLGL.h"
 #include "molecule_loader/trajectory.h"
 #include "render/post_effects.h"
+#include "render/profiling.h"
 #include "scene/scene_data.h"
 #include "scene/style.h"
 #include "utils/math_defines.h"
@@ -274,9 +276,11 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
     window.addGuiSection("Pipeline", [&] { renderer->drawGui(); });
 
+    PF_SESSION(std::getenv("RS_PROFILE"));
     bool running = true;
     while (running)
     {
+        PF_FRAME();
         // The window is minimized while its size is 0.
         const int windowWidth = (std::max)(1, static_cast<int>(window.getWidth()));
         const int windowHeight = (std::max)(1, static_cast<int>(window.getHeight()));
@@ -369,7 +373,10 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
         // Depth and entity ids cost the pipeline writes: ask for them only when used.
         const bool effectsOn = effects.ambientOcclusion || effects.outlines;
         options.auxiliaryTargets = effectsOn || pickPending;
-        renderer->render(camera, options);
+        {
+            PF_CPU("Render");
+            renderer->render(camera, options);
+        }
         const RenderTargets targets = renderer->targets();
 
         if (pickPending)

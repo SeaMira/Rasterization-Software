@@ -1,5 +1,7 @@
 #include "utils/parallel/aux_functions.h"
 
+#include "render/profiling.h"
+
 void cullSpheres(std::vector<Sphere>& spheres, std::vector<SphereContainer>& visibleSpheres, Frustum& frustum, int& visibleSpheresCount, int indexOffset)
 {
     visibleSpheresCount = 0;
@@ -99,18 +101,20 @@ void setFrustumUniforms(ComputeShader& shader, Frustum& frustum)
     shader.setVec4("frustumNearFace", glm::vec4(frustum.nearFace.normal, frustum.nearFace.distance));
 }
 
-void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const std::string& label, GLbitfield barrier)
+void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const char* label, GLbitfield barrier)
 {
-    glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, label.c_str());
+    PF_GL(label);
+    glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, label);
     glDispatchCompute(numGroupsX, numGroupsY, 1);
     if (barrier != 0)
         glMemoryBarrier(barrier);
     glPopDebugGroup();
 }
 
-void drawArraysWithLabel(GLenum mode, GLint first, GLsizei count, const std::string& label)
+void drawArraysWithLabel(GLenum mode, GLint first, GLsizei count, const char* label)
 {
-    glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, label.c_str());
+    PF_GL(label);
+    glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, label);
     glDrawArrays(mode, first, count);
     glPopDebugGroup();
 }

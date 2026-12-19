@@ -160,7 +160,7 @@ void setFrustumUniforms(ComputeShader& shader, Frustum& frustum);
  * @param label The label to be used for debugging.
  * 
  */
-void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const std::string& label, GLbitfield barrier = 0);
+void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const char* label, GLbitfield barrier = 0);
 
 /**
  * @brief Launches a shaders pipeline with label.
@@ -173,5 +173,5 @@ void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const 
  * @param label The label to be used for debugging.
  * 
  */
-void drawArraysWithLabel(GLenum mode, GLint first, GLsizei count, const std::string& label);
+void drawArraysWithLabel(GLenum mode, GLint first, GLsizei count, const char* label);
 #endif // _AUX_PARALLEL_H_

@@ -8,6 +8,7 @@
 
 #include "algorithms/frustum_cull.h"
 #include "ooc_kernels.h"
+#include "render/profiling.h"
 
 namespace ooc
 {
@@ -15,11 +16,19 @@ namespace ooc
 namespace
 {
 
-/** Opens an NVTX range for the duration of a scope. */
+/** A pass for the profiler and for the NVIDIA tools (NVTX), for the duration of a scope. */
 struct Range
 {
-    explicit Range(const char* name) { nvtxRangePushA(name); }
-    ~Range() { nvtxRangePop(); }
+    explicit Range(const char* name)
+    {
+        nvtxRangePushA(name);
+        PF_PUSH_CUDA(name);
+    }
+    ~Range()
+    {
+        PF_POP();
+        nvtxRangePop();
+    }
 };
 
 } // namespace

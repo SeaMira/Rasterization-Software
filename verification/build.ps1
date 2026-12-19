@@ -10,6 +10,8 @@ param(
     [int]$Jobs = 0,
     # Also builds the optional ray tracing baseline (downloads the OptiX headers).
     [switch]$Optix,
+    # Connects the profiler (downloads it, see docs/profiler.md).
+    [switch]$Profiler,
     [switch]$Clean
 )
 
@@ -42,6 +44,7 @@ $configureArgs = @('--preset', $Preset)
 # Explicit both ways: the option stays in the CMake cache between calls.
 if ($Optix) { $configureArgs += '-DBUILD_OPTIX_VERSION=ON'; $Targets += 'cuda_optix_pipeline' }
 else { $configureArgs += '-DBUILD_OPTIX_VERSION=OFF' }
+$configureArgs += "-DRASTER_PROFILER=$(if ($Profiler) { 'ON' } else { 'OFF' })"
 if ($Preset -like 'ninja*') {
     $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
     if (-not $ninja) { $ninja = Join-Path $vs 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe' }

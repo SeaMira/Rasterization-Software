@@ -98,6 +98,9 @@ if(BUILD_CUDA_VERSION)
 include(${CMAKE_SOURCE_DIR}/cmake/CUDASettings.cmake)
 endif()
 
+# Perfilador propio (opcional)
+include(${CMAKE_SOURCE_DIR}/cmake/Profiler.cmake)
+
 add_subdirectory(src)
 
 # Configuración de directorios de salida

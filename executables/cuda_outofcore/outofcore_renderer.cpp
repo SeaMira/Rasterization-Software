@@ -10,6 +10,7 @@
 
 #include "ooc_kernels.h"
 #include "outofcore/preprocessor.h"
+#include "render/profiling.h"
 
 namespace ooc
 {
@@ -301,6 +302,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     }
 
     nvtxRangePushA("OOC Frame");
+    PF_PUSH_CUDA("OOC Frame");
     const cudaStream_t stream = m_stream.get();
 
     // Make room for this frame; a frame that finished earlier feeds the LRU and the statistics.
@@ -324,7 +326,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     unsigned int lodCount = 0;
 
     nvtxRangePushA("Upload Constants");
+    PF_PUSH_CUDA("Upload Constants");
     uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height), stream);
+    PF_POP();
     nvtxRangePop();
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
 
@@ -355,7 +359,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             // The host work below overlaps with the culling on the GPU.
             consumeFinishedFrames(false);
             nvtxRangePushA("Stream Uploads");
+            PF_PUSH_CUDA("Stream Uploads");
             m_streaming.beginUploads();
+            PF_POP();
             nvtxRangePop();
             m_streaming.publishUploads(stream);
             m_graphs.launchDraw(stream);
@@ -372,7 +378,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             record.numVisible = m_lastNumVisible;
             consumeFinishedFrames(false);
             nvtxRangePushA("Stream Uploads");
+            PF_PUSH_CUDA("Stream Uploads");
             m_streaming.beginUploads();
+            PF_POP();
             nvtxRangePop();
         } else {
             traverseOctree(m_gpu, m_treeDepth, m_one.get(), stream);
@@ -392,7 +400,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
             // The upload overlaps with the culling below.
             nvtxRangePushA("Stream Uploads");
+            PF_PUSH_CUDA("Stream Uploads");
             m_streaming.beginUploads();
+            PF_POP();
             nvtxRangePop();
 
             const HizView hiz = hizView();
@@ -434,12 +444,14 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     // stream makes the GL work that follows wait for it without a host synchronization.
     {
         nvtxRangePushA("Resolve");
+        PF_PUSH_CUDA("Resolve");
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
         launchResolveOoc(m_visibility.get(), m_gpu.drawAtoms.get(), m_gpu.drawInfo.get(), m_colors.get(),
                          m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
         m_targets.unmap(stream);
         record.surfaces = surfaces;  // the kernel may still be running: destroyed in retire()
+        PF_POP();
         nvtxRangePop();
     }
 
@@ -473,6 +485,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
                   << " uploaded=" << ss.blocksUploaded << " evicted=" << ss.blocksEvicted
                   << " dropped=" << ss.blocksDropped << (record.cameraStatic ? " [CACHED]" : "") << std::endl;
     }
+    PF_POP();
     nvtxRangePop();  // OOC Frame
 }
 

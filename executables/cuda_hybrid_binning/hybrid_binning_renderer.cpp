@@ -11,6 +11,7 @@
 #include <nvtx3/nvToolsExt.h>
 
 #include "algorithms/frustum_cull.h"
+#include "render/profiling.h"
 #include "ux/camera.h"
 
 #include "../../kernels/hybrid_binning/hybrid_binning_types.h"
@@ -24,11 +25,19 @@ static_assert(render::NO_ENTITY == 0xFFFFFFFFu, "resolve.cu writes this value di
 namespace
 {
 
-/** Scoped NVTX range. */
+/** A pass for the profiler and for the NVIDIA tools (NVTX). */
 struct NvtxRange
 {
-    explicit NvtxRange(const char* name) { nvtxRangePushA(name); }
-    ~NvtxRange() { nvtxRangePop(); }
+    explicit NvtxRange(const char* name)
+    {
+        nvtxRangePushA(name);
+        PF_PUSH_CUDA(name);
+    }
+    ~NvtxRange()
+    {
+        PF_POP();
+        nvtxRangePop();
+    }
 };
 
 void fillRayCamera(rc::RayCamera& ray, Camera& camera, const glm::mat4& view, int width, int height)

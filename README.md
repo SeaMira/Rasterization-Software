@@ -125,6 +125,9 @@ Each version can be switched off with `BUILD_SEQUENTIAL_VERSION`, `BUILD_FST_PAR
 `BUILD_SND_PARALLEL_VERSION`, `BUILD_STANDARD_VERSION` and `BUILD_CUDA_VERSION` (both CUDA targets). The CUDA
 architectures are set with `CUDA_ARCH`.
 
+`RASTER_PROFILER=ON` connects the profiler, which is off by default and then leaves no trace in the programs: see
+[docs/profiler.md](docs/profiler.md).
+
 ## Run
 
 Assets are copied into the build directory and loaded with relative paths, so run the executables from there:
