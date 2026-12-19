@@ -11,6 +11,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | 04 (`04-bvh-bloques.md`) | Out-of-core: bloques llenos y BVH con SAH | en su propia rama |
 | [05](05-estudio-de-bloques.md) | Estudio con simulador: cómo repartir los átomos en bloques | hecho |
 | [06](06-ideas-de-oclusion.md) | Ideas para mejorar las pruebas de oclusión | propuesta, sin implementar |
+| [07](07-htb-bordes-de-enlaces.md) | HTB: los enlaces pequeños perdían el borde | hecho, en su propia rama |
 
 ## Cómo leer las entradas
 
