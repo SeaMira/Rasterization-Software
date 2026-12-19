@@ -13,6 +13,8 @@
  *   --config <path>      scene configuration file
  *   --frames <N>         time N frames sampled uniformly along the benchmark path
  *   --seconds <S>        play the benchmark path in real time and time S seconds
+ *   --hold <C>           with --frames: stay at checkpoint C (decimals allowed) instead of moving
+ *   --hold-step <D>      with --hold: alternate between C and C + D (the camera never stays still)
  *   --warmup <W>         untimed frames before each screenshot and before timing (60)
  *   --screenshot <path>  BMP of the back buffer, without the UI
  *   --poses <a,b,..>     checkpoints to capture (0); negative counts from the end

@@ -25,6 +25,8 @@ struct State {
     std::vector<long> poses{0};
     long frames = 0;
     double seconds = 0.0;
+    double hold = -1.0;            // >= 0: the timed frames stay at this checkpoint...
+    double holdStep = 0.0;         // ...moving this much (in checkpoints) back and forth every frame
     long warmup = 60;
     bool vsyncOff = true;
     bool profiler = false;
@@ -78,6 +80,9 @@ State parse()
     s.toggles = option(args, "toggle");
     s.frames = std::atol(option(args, "frames").c_str());
     s.seconds = std::atof(option(args, "seconds").c_str());
+    const std::string hold = option(args, "hold");
+    if (!hold.empty()) s.hold = std::atof(hold.c_str());
+    s.holdStep = std::atof(option(args, "hold-step").c_str());
     const std::string warmup = option(args, "warmup");
     if (!warmup.empty()) s.warmup = std::max(1L, std::atol(warmup.c_str()));
     s.vsyncOff = option(args, "vsync") != "keep";
@@ -150,13 +155,16 @@ bool cameraPose(std::size_t checkpointCount, std::size_t& index, float& progress
         long pose = s.poses[s.shot];
         if (pose < 0) pose += static_cast<long>(checkpointCount);
         position = static_cast<double>(std::clamp(pose, 0L, segments));
+    } else if (s.stage == Stage::Warmup && s.hold >= 0.0) {
+        position = s.hold;
     } else if (s.stage == Stage::Timed) {
         if (s.frames <= 0) {
             // Real-time mode: rewind once, then let the application move the camera.
             if (s.realtimeReset) return false;
             s.realtimeReset = true;
         } else {
-            position = static_cast<double>(s.frame) * segments / s.frames;
+            position = s.hold >= 0.0 ? s.hold + (s.frame % 2) * s.holdStep
+                                     : static_cast<double>(s.frame) * segments / s.frames;
         }
     }
 

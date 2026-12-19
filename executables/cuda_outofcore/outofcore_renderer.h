@@ -2,7 +2,7 @@
  * @file outofcore_renderer.h
  * @brief Out-of-core octree streaming pipeline as a render::Renderer.
  *
- * Preprocessing (Morton sort, block file, octree, LOD) runs in setScene(). Per frame:
+ * Preprocessing (atom order, block file, hierarchy, LOD) runs in setScene(). Per frame:
  *   1. GPU: octree frustum culling (BFS by levels), LOD proxies for distant nodes.
  *   2. Host sync: the visible block and LOD counts size the following launches.
  *   3. GPU: depth sort (CUB), depth + area, occlusion culling.
@@ -53,7 +53,10 @@ public:
     explicit OutOfCoreRenderer(const SceneSettings& settings, bool useGraph = false);
     ~OutOfCoreRenderer() override;
 
-    /** Replaces the scene: runs the whole preprocessing again, which blocks until done. */
+    /**
+     * Replaces the scene: runs the whole preprocessing again, which blocks until done. The scene
+     * must outlive the renderer (or the next setScene): the "Hierarchy" combo of the GUI reruns it.
+     */
     void setScene(const scene::SceneData& scene) override;
     /** The octree is built from the positions, so a moving scene would need a rebuild every frame. */
     bool updateSpheres(const std::vector<glm::vec4>&) override { return false; }
@@ -84,6 +87,8 @@ private:
         bool streamed = false;                   ///< Counters and lists above were read back
         bool graph = false;                      ///< numVisible and lodCount are only known once it is done
         bool cameraStatic = false;
+        bool culledInView = false;               ///< Its list was culled against the depth of this same view
+        unsigned int viewId = 0;
         uint64_t frameId = 0;
         double frameMs = 0.0;
     };
@@ -95,10 +100,19 @@ private:
     void consumeFinishedFrames(bool waitForOldest);
     void retire(FrameRecord& record);
     void allocateFrameRecords();
+    /** The camera moved (or the history is gone): the block list has to settle again. */
+    void startView()
+    {
+        ++m_viewId;
+        m_listSettled = false;
+        m_hasViewCount = false;
+    }
+    /** Decides from a finished frame whether the list of a still camera stopped changing. */
+    void updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests);
     void resetTemporalState()
     {
         m_hasHistory = false;
-        m_listSettled = false;
+        startView();
         m_lastBlockBound = 0;
         m_lastLodCount = 0;
     }
@@ -124,6 +138,9 @@ private:
     bool m_ready = false;
     int  m_atomCount = 0;
     int  m_totalBlocks = 0;
+    int  m_treeDepth = 0;                    ///< Levels the traversal needs minus one (real depth of the hierarchy)
+    const scene::SceneData* m_scene = nullptr; ///< Last scene given to setScene(); the viewer keeps it alive
+    bool m_rebuildScene = false;             ///< Set by the GUI when the hierarchy changes
     int  m_poolSlots = 0;
     GpuResources     m_gpu;
     StreamingManager m_streaming;
@@ -149,7 +166,10 @@ private:
 
     // Temporal coherence: with a still camera the culling result of the last frame is reused.
     bool m_hasHistory = false;
-    bool m_listSettled = false;  ///< The last list does not depend on the depth of another view.
+    bool m_listSettled = false;         ///< The list of this view is final and can be drawn again as it is
+    unsigned int m_viewId = 0;          ///< Changes whenever the camera moves
+    bool m_hasViewCount = false;        ///< m_viewCount holds the list size of a frame with nothing missing
+    unsigned int m_viewCount = 0;
     glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
     unsigned int m_lastNumVisible = 0;

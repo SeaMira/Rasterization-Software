@@ -35,6 +35,7 @@ set(CUDA_OOC_HOST_SOURCES
 set(CUDA_OOC_SOURCES
     "${CMAKE_SOURCE_DIR}/src/outofcore/async_block_loader.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/block_file_io.cpp"
+    "${CMAKE_SOURCE_DIR}/src/outofcore/bvh_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/octree_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/preprocessor.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/streaming_manager.cpp"

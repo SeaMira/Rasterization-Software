@@ -26,6 +26,11 @@ const char* methodName(OocOcclusionMethod method)
     return names[static_cast<int>(method)];
 }
 
+const char* hierarchyName(OocHierarchy hierarchy)
+{
+    return hierarchy == OocHierarchy::OCTREE ? "octree" : "bvh";
+}
+
 } // namespace
 
 OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGraph)
@@ -44,6 +49,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_config.maxRequestsPerFrame = std::max(1, settings.oocMaxRequestsPerFrame);
     m_config.visibilityThreshold = settings.oocVisibilityThreshold;
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
+    m_config.hierarchy           = parseHierarchy(settings.oocHierarchy);
     m_visibilityThreshold        = m_config.visibilityThreshold;
     m_useHiz = m_config.occlusionMethod == OocOcclusionMethod::HIZ ||
                m_config.occlusionMethod == OocOcclusionMethod::HIZ_PROBABILISTIC;
@@ -55,7 +61,8 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
               << " poolSlots=" << m_config.maxBlockPoolSlots
               << " maxReq=" << m_config.maxRequestsPerFrame
               << " visThreshold=" << m_config.visibilityThreshold
-              << " occlusion=" << methodName(m_config.occlusionMethod) << std::endl;
+              << " occlusion=" << methodName(m_config.occlusionMethod)
+              << " hierarchy=" << hierarchyName(m_config.hierarchy) << std::endl;
 
     m_one.allocate(1);
     m_one[0] = 1;
@@ -120,8 +127,9 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
 
     const std::size_t atomCount = scene.spheres.size();
     m_atomCount = static_cast<int>(atomCount);
-    std::cout << "[OOC] setScene: preprocessing " << atomCount
-              << " atoms (octree, block file, LOD); rendering resumes when it finishes." << std::endl;
+    m_scene = &scene;
+    std::cout << "[OOC] setScene: preprocessing " << atomCount << " atoms (" << hierarchyName(m_config.hierarchy)
+              << ", block file, LOD); rendering resumes when it finishes." << std::endl;
     if (atomCount == 0) return;
     if (atomCount > 0x7FFFFFFFu)
         throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
@@ -137,6 +145,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
         throw std::runtime_error("[OOC] preprocessing produced no blocks");
 
     m_totalBlocks = static_cast<int>(prep.blocks.size());
+    m_treeDepth   = prep.treeDepth;
     m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
     const int maxActiveAtoms = m_poolSlots * m_config.atomsPerBlock;
 
@@ -250,6 +259,7 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
         numRequests = std::min(record.counters[1], static_cast<unsigned int>(m_config.maxRequestsPerFrame));
         // Hands the visible list and the misses to the LRU and the I/O thread.
         m_streaming.endFrame(record.filteredIds.get(), numFiltered, record.requests.get(), numRequests);
+        updateSettled(record, numFiltered, numRequests);
     }
     if (record.streamed || record.lodCount > 0)
         drawn = record.counters[3];
@@ -262,6 +272,20 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
     m_statsLog.addFrame(record.numVisible, numFiltered, numRequests, drawn, record.frameMs, record.frameId);
 }
 
+void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests)
+{
+    if (m_listSettled || !record.culledInView || record.viewId != m_viewId) return;
+    // While blocks are missing the depth has holes and the culling lets hidden blocks pass.
+    // Freezing that list would draw them for as long as the camera stays still.
+    if (numRequests > 0) {
+        m_hasViewCount = false;
+        return;
+    }
+    m_listSettled = m_hasViewCount && numFiltered == m_viewCount;
+    m_hasViewCount = true;
+    m_viewCount = numFiltered;
+}
+
 void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& options)
 {
     const auto start = std::chrono::steady_clock::now();
@@ -269,6 +293,12 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     m_lastStart = start;
     m_hasLastStart = true;
     if (!m_targets.valid()) return;
+
+    // The hierarchy was changed in the GUI: preprocess the scene again (blocks until done).
+    if (m_rebuildScene && m_scene) {
+        m_rebuildScene = false;
+        setScene(*m_scene);
+    }
 
     nvtxRangePushA("OOC Frame");
     const cudaStream_t stream = m_stream.get();
@@ -279,6 +309,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     record.streamed = false;
     record.graph = false;
     record.cameraStatic = false;
+    record.culledInView = false;
     record.numVisible = record.blockBound = record.lodCount = 0;
     record.frameId = m_frameId++;
     record.frameMs = periodMs;
@@ -306,16 +337,20 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         const glm::mat4 viewProj = camera.getProjection() * camera.getView();
         const bool sameView = m_hasHistory && viewProj == m_prevViewProj &&
                               m_prevThreshold == m_visibilityThreshold;
+        if (!sameView) startView();
         // (A graph frame does not know the counts on the host; an empty list is drawn as nothing.)
         const bool reuseList = sameView && m_listSettled &&
                                (graphFrame || m_lastBlockBound > 0 || m_lastLodCount > 0);
         record.cameraStatic = reuseList;
+        // The HiZ holds the previous frame. If that frame had another view it may have culled
+        // blocks this view needs, so only lists culled against this same view can settle.
+        record.culledInView = sameView && !reuseList;
+        record.viewId = m_viewId;
 
         if (graphFrame) {
             if (!reuseList) {
                 m_graphs.launchCull(stream);
-                // The HiZ holds the previous frame: see the stream version below.
-                m_listSettled = hizView().texture == 0 || sameView;
+                if (hizView().texture == 0) m_listSettled = true;  // it does not depend on any depth
             }
             // The host work below overlaps with the culling on the GPU.
             consumeFinishedFrames(false);
@@ -340,7 +375,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             m_streaming.beginUploads();
             nvtxRangePop();
         } else {
-            traverseOctree(m_gpu, m_config.maxOctreeDepth, m_one.get(), stream);
+            traverseOctree(m_gpu, m_treeDepth, m_one.get(), stream);
 
             cudaMemcpyAsync(&m_syncCounts[0], m_gpu.visibleBlockCount.get(), sizeof(unsigned int),
                             cudaMemcpyDeviceToHost, stream);
@@ -362,10 +397,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
             const HizView hiz = hizView();
             cullByOcclusion(m_gpu, m_config.occlusionMethod, hiz, record.numVisible, stream);
-            // The HiZ holds the previous frame. If that frame had another view it may have
-            // culled blocks this view needs, so the list is only final once it was culled
-            // against the depth of this same view.
-            m_listSettled = hiz.texture == 0 || sameView;
+            if (hiz.texture == 0) m_listSettled = true;  // it does not depend on any depth
         }
 
         if (!graphFrame) {
@@ -453,7 +485,7 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
         in.streaming = &m_streaming;
         in.method = m_config.occlusionMethod;
         in.hiz = hizView();
-        in.maxOctreeDepth = m_config.maxOctreeDepth;
+        in.treeDepth = m_treeDepth;
         in.atomsPerBlock = m_config.atomsPerBlock;
         in.maxRequestsPerFrame = m_config.maxRequestsPerFrame;
         in.poolSlots = m_poolSlots;
@@ -466,8 +498,14 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
 
 bool OutOfCoreRenderer::toggleOption(const std::string& name)
 {
-    if (name != "cuda_graph") return false;
-    m_useGraph = !m_useGraph;
+    if (name == "cuda_graph") {
+        m_useGraph = !m_useGraph;
+    } else if (name == "hierarchy") {
+        m_config.hierarchy = m_config.hierarchy == OocHierarchy::BVH ? OocHierarchy::OCTREE : OocHierarchy::BVH;
+        m_rebuildScene = true;  // done at the start of the next frame
+    } else {
+        return false;
+    }
     return true;
 }
 
@@ -486,6 +524,11 @@ void OutOfCoreRenderer::drawGui()
     else if (m_graphs.valid())
         ImGui::Text("Graphs built in %.1f ms (%s)", m_graphs.buildMs(), methodName(m_config.occlusionMethod));
     ImGui::Text("Occlusion: %s", methodName(m_config.occlusionMethod));
+    int hierarchy = static_cast<int>(m_config.hierarchy);
+    if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
+        m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);
+        m_rebuildScene = true;  // done at the start of the next frame
+    }
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();

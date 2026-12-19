@@ -36,7 +36,7 @@ struct GraphInputs
     const StreamingManager* streaming = nullptr;
     OocOcclusionMethod method = OocOcclusionMethod::NONE;
     HizView hiz;
-    int maxOctreeDepth = 0;
+    int treeDepth = 0;  ///< Real depth of the hierarchy (deepest leaf; the root is 0)
     int atomsPerBlock = 0;
     int maxRequestsPerFrame = 0;
     int poolSlots = 0;

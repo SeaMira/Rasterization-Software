@@ -40,7 +40,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height);
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount
  * and the LOD part of the draw list. @p oneOnHost is pinned memory holding the value 1.
  */
-void traverseOctree(const GpuResources& gpu, int maxOctreeDepth, const unsigned int* oneOnHost,
+void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* oneOnHost,
                     cudaStream_t stream);
 
 /**

@@ -26,7 +26,7 @@ cudaGraphExec_t buildCull(const GraphInputs& in, cudaStream_t stream)
     check(cudaGraphCreate(&graph, 0), "graph");
     try {
         const Nodes traversed = capture(stream, graph, {}, [&] {
-            traverseOctree(gpu, in.maxOctreeDepth, in.oneOnHost, stream);
+            traverseOctree(gpu, in.treeDepth, in.oneOnHost, stream);
         });
         addBucketSwitch(stream, graph, traversed, gpu.visibleBlockCount.get(), kSmallestCullBucket,
                         static_cast<unsigned int>(gpu.maxBlocks), [&](unsigned int size) {
