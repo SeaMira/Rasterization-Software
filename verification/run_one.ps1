@@ -27,6 +27,12 @@ $exeName = if ($exeNames.ContainsKey($Target)) { $exeNames[$Target] } else { $Ta
 $exe = Get-ChildItem (Join-Path $buildDir 'bin') -Recurse -Filter "$exeName.exe" -ErrorAction SilentlyContinue |
     Select-Object -First 1
 
+# Targets that only exist when asked for (build.ps1 -Optix): not being built is not a failure.
+if (-not $exe -and $Target -in @('cuda_optix_pipeline')) {
+    Write-Host "SKIP ${Target}: not built (optional, see build.ps1 -Optix)"
+    exit 0
+}
+
 $configPath = $Config
 if (-not (Test-Path $configPath)) { $configPath = Join-Path $PSScriptRoot "configs/$Config.json" }
 $configPath = (Resolve-Path $configPath).Path
@@ -56,7 +62,7 @@ if ($Poses) { $argList += @('--screenshot', "`"$dir\shot.bmp`"", '--poses', $Pos
 $argList += $ExtraArgs
 
 # The application's own profiler silently drops its CSV if the folder is missing.
-foreach ($d in 'media/csv/scnd_parallel_w_cyl/gpu_cull', 'media/csv/cuda_hybrid_binning', 'media/csv/seq_w_cyl') {
+foreach ($d in 'media/csv/scnd_parallel_w_cyl/gpu_cull', 'media/csv/cuda_hybrid_binning', 'media/csv/cuda_optix', 'media/csv/seq_w_cyl') {
     New-Item -ItemType Directory -Force (Join-Path $buildDir $d) | Out-Null
 }
 

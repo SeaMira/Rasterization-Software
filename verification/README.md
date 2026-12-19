@@ -1,6 +1,6 @@
 # Verification harness
 
-Proves that a change did not break the six kept pipelines: they must still build,
+Proves that a change did not break the six kept pipelines (and the optional OptiX one): they must still build,
 render the same pictures and not get slower. Everything runs unattended on
 Windows (PowerShell 5.1, Python 3 with `numpy` and `Pillow`).
 
@@ -12,6 +12,7 @@ Windows (PowerShell 5.1, Python 3 with `numpy` and `Pillow`).
 | `std_gpu_cull` | standard OpenGL pipeline | `package_552k`, `loaded_1aga`, `package_552k_occ` |
 | `cuda_hybrid_binning_pipeline` | CUDA, tile binning by sort | `package_552k`, `loaded_1aga` |
 | `cuda_outofcore_pipeline` | CUDA, out-of-core octree | `package_552k`, `loaded_1aga`, `package_552k_ooc_{none,hiz,evict}` |
+| `cuda_optix_pipeline` | CUDA, ray tracing on the RT cores (OptiX). **Optional**: only built with `build.ps1 -Optix`; `run_one.ps1` prints `SKIP` and succeeds when it is not built | `package_552k`, `loaded_1aga` |
 
 ## The workflow (3 commands)
 
@@ -25,6 +26,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File verification/run_all.ps1 -Ou
 # 3. Compare with verification/baseline. Exit code 1 = regression; report in out/verify/report.md
 python verification/compare.py out/verify
 ```
+
+`build.ps1 -Optix` also builds `cuda_optix_pipeline` (the first time it downloads the OptiX headers). It has no
+baseline: `compare.py` ignores it, and its pictures are compared with the binning ones, see below. The native
+primitives are chosen with `-ExtraArgs '--builtin-spheres','--builtin-cylinders'` (or `RS_BUILTIN_SPHERES=1`, `RS_BUILTIN_CYLINDERS=1`).
 
 Subsets: `run_all.ps1 -OutDir out/v -Targets fst_gpu_cylinders,std_gpu_cull -Configs package_552k`.
 One case: `run_one.ps1 -Target std_gpu_cull -Config package_552k -OutDir out/v`.
