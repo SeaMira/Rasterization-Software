@@ -1,0 +1,52 @@
+# Bitácora de investigación
+
+Registro de lo que se hizo en este proyecto, por qué se hizo y qué se midió, escrito con palabras simples para
+poder reutilizarlo en la tesis y en publicaciones.
+
+| Entrada | Tema | Estado |
+|---|---|---|
+| [01](01-ooc-imagenes-correctas.md) | Out-of-core: huecos y esferas cortadas, y una comparación justa entre versiones | hecho, PR #20 |
+| 02 (`02-cuda-graphs.md`) | CUDA Graphs en las versiones con CUDA | en su propia rama |
+| 03 (`03-optix.md`) | Versión de trazado de rayos con OptiX | en su propia rama |
+| 04 (`04-bvh-bloques.md`) | Out-of-core: bloques llenos y BVH con SAH | en su propia rama |
+| [05](05-estudio-de-bloques.md) | Estudio con simulador: cómo repartir los átomos en bloques | hecho |
+| [06](06-ideas-de-oclusion.md) | Ideas para mejorar las pruebas de oclusión | propuesta, sin implementar |
+
+## Cómo leer las entradas
+
+Cada entrada sigue el mismo orden: el problema, la idea, lo que se probó y se descartó, cómo funciona, cómo se midió,
+los números, lo que significan y sus límites. Hay tres tipos de números y siempre se dice cuál es cuál:
+
+* **Medido**: sale de ejecutar el programa real en la máquina de pruebas.
+* **Simulado**: sale de `tools/block_quality`, que calcula en CPU qué bloques pasarían cada prueba. Sirve para
+  comparar estructuras de datos; no predice milisegundos.
+* **Esperado**: es una hipótesis que todavía nadie comprobó.
+
+## Máquina de pruebas
+
+| Parte | Modelo |
+|---|---|
+| GPU | NVIDIA GeForce RTX 5070 Ti (arquitectura Blackwell), driver 610.88 |
+| CPU | AMD Ryzen 5 5600X, 6 núcleos |
+| Sistema | Windows 10 Pro, Visual Studio 2022, CUDA 13.3 |
+
+## Glosario
+
+* **Átomo, esfera**: aquí son lo mismo; cada átomo se dibuja como una esfera.
+* **Bloque**: grupo de hasta 512 átomos. Es la unidad que se lee del disco y se copia a la GPU.
+* **Pool, ranura**: memoria de la GPU reservada para bloques. Cada ranura guarda un bloque.
+* **LRU**: regla para elegir qué bloque sacar del pool cuando está lleno: el que lleva más tiempo sin usarse.
+* **AABB**: caja con lados paralelos a los ejes que encierra un objeto. Es barata de probar.
+* **Frustum**: la parte del espacio que ve la cámara. *Frustum culling* es descartar lo que queda fuera.
+* **Oclusión**: algo está dentro de la vista pero tapado por otra cosa. *Occlusion culling* es descartarlo.
+* **Hi-Z**: versión reducida de la imagen de profundidad. Cada casilla guarda la profundidad más lejana de su zona.
+  Si un bloque entero está detrás de ese valor en todas las casillas que toca, está tapado.
+* **Conservador**: una prueba es conservadora si nunca descarta algo visible, aunque deje pasar cosas tapadas.
+* **Octree**: árbol que parte el espacio en 8 cubos iguales, y cada cubo otra vez en 8.
+* **BVH**: árbol de cajas en el que cada caja encierra a sus hijas. Se adapta a los objetos y no a una grilla.
+* **SAH**: regla para construir un BVH. Prefiere los cortes que dejan cajas con poca superficie, porque la
+  probabilidad de que un rayo toque una caja es proporcional a su superficie.
+* **Orden Morton**: forma de recorrer el espacio en una sola línea, de modo que puntos cercanos suelan quedar cerca.
+* **Proxy o representante**: esfera que se dibuja en lugar de un bloque entero cuando está muy lejos.
+* **Mediana, media, p95**: la mediana es el cuadro típico; la media incluye los cuadros lentos; el 95 % de los cuadros
+  tarda menos que el p95.
