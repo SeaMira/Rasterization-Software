@@ -89,6 +89,8 @@ config used here (760 checkpoints in the package scenes, 240 in the molecule).
 * `package_552k_ooc_evict` – a pool of 256 blocks, far fewer than the scene has, so blocks are evicted all the time.
   Every other config fits in memory and never evicts. Blocks are dropped when the visible set does not fit, so the
   picture may have holes: it is here to exercise the streaming, not as a reference of the scene.
+* `free_ends` – `loaded_1aga` with cylinders of radius 0.8, thicker than the atoms, so that the ends and the sides of the bonds
+  are visible (caps, and the round ends of the OptiX curves). Not part of the matrix.
 * Every config has `timer_duration` 20 s (used only with `--profiler`). `cuda_outofcore` uses `hiz_probabilistic`.
 
 ## Reading the report / tolerances
