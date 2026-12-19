@@ -9,6 +9,7 @@
 #include <backends/imgui_impl_opengl3.h>
 #include "vis/window.h"
 #include "ux/harness/harness.h"
+#include "render/profiling.h"
 
 /**
  * @class AppOpenGL
@@ -249,6 +250,7 @@ protected:
      */
     void renderFrame() override 
     {
+        PF_GL("Blit Framebuffer");
         // glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Bind Draw Framebuffer");
         // glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         // glPopDebugGroup();
@@ -272,6 +274,7 @@ protected:
      */
     void renderFrame(int width, int height) 
     {
+        PF_GL("Blit Framebuffer");
         glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Bind Draw Framebuffer");
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glPopDebugGroup();
@@ -292,6 +295,7 @@ protected:
      */
     void presentFrame() override 
     {
+        PF_CPU("Swap Window");
         glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Swap Window");
         SDL_GL_SwapWindow(m_window);
         glPopDebugGroup();
