@@ -48,5 +48,9 @@
     "stats_accumulate_frames": 0,
     "stats_csv_path": "media/csv/cuda_outofcore/ooc_stats_batch.csv",
     "preprocess_stats_csv_path": "media/csv/cuda_outofcore/ooc_preprocess_metrics.csv"
+  },
+  "view": {
+    "color_mode": "cpk",
+    "representation": "space_filling"
   }
 }

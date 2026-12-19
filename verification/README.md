@@ -81,6 +81,12 @@ config used here (760 checkpoints in the package scenes, 240 in the molecule).
 * `loaded_1aga` – `LOADED_SCENE` with `assets/molecules/1AGA.mmtf` (a 3 KB structure: tiny).
 * `package_552k_ooc_none`, `_ooc_hiz` – the same scene without occlusion culling and with plain `hiz`
   (`package_552k` uses `hiz_probabilistic`).
+* `*_octree` – the same configs with `outofcore.hierarchy: "octree"` (the original builder). Without the key the
+  hierarchy is `bvh`.
+* `loaded_3j3q`, `loaded_4v6x` – the HIV capsid (2.44 M atoms) and a ribosome (238 k) in `space_filling`. They need
+  `3J3Q.cif.gz` / `4V6X.cif.gz` (mmCIF from the PDB) in `assets/molecules` of the build directory; the files are not in the
+  repository. `loaded_3j3q_far` has 12 orbits (`interleave_z`, `radius_factor` 12): poses 195, 339, 531 are at about 5, 8 and
+  12 scene radii.
 * `package_552k_ooc_evict` – a pool of 256 blocks, far fewer than the scene has, so blocks are evicted all the time.
   Every other config fits in memory and never evicts. Blocks are dropped when the visible set does not fit, so the
   picture may have holes: it is here to exercise the streaming, not as a reference of the scene.

@@ -22,8 +22,9 @@ La implementación combina ideas de dos papers:
 ┌──────────────────────────────────────────────────────────┐
 │  PREPROCESAMIENTO (una vez, escena estática)             │
 │                                                          │
-│  Átomos ──→ Morton codes ──→ Sort ──→ Bloques (~512)    │
-│         ──→ Block file (.bin) ──→ Octree reducido       │
+│  Átomos ──→ BVH con SAH ──→ Bloques (512, llenos)       │
+│         ──→ Block file (.bin) ──→ Jerarquía de 8 hijos  │
+│  (o, con outofcore.hierarchy = "octree": Morton + octree)│
 └──────────────────────────────────────────────────────────┘
                          │
                          ▼
@@ -66,7 +67,9 @@ include/outofcore/
   outofcore_types.h      – Tipos compartidos (nodos, bloques, constantes)
   morton.h               – Codificación Morton 3D (CPU + device)
   block_file_io.h        – Lectura/escritura del archivo de bloques
-  octree_builder.h       – Construcción del octree reducido
+  octree_builder.h       – Construcción del octree reducido (jerarquía "octree")
+  bvh_builder.h          – BVH con SAH sobre átomos que define los bloques (jerarquía "bvh")
+  parallel_for.h         – Pool de hilos pequeño para el preprocesado
   preprocessor.h         – Pipeline de preprocesamiento completo
   async_block_loader.h   – Hilo de E/S + anillo de staging pinned
   streaming_manager.h    – LRU, copy stream y eventos
@@ -74,7 +77,8 @@ include/outofcore/
 src/outofcore/
   block_file_io.cpp      – Implementación de I/O binario
   octree_builder.cpp     – Construcción recursiva del octree
-  preprocessor.cpp       – Morton sort → bloques → octree
+  bvh_builder.cpp        – SAH por bins sobre átomos y colapso a nodos de 8 hijos
+  preprocessor.cpp       – Orden de átomos (BVH o Morton) → bloques → jerarquía → LOD
   async_block_loader.cpp – Lectura de disco en un hilo dedicado
   streaming_manager.cpp  – Gestión del pool con LRU
 
@@ -106,8 +110,12 @@ el benchmark y el profiler son del viewer.
 - **Solo esferas.** Los enlaces (cilindros) no forman parte del octree: no se
   dibujan, las estadísticas de cilindros son 0 y `drawGui` lo indica. Los
   interruptores de cilindros y tapas no tienen efecto.
-- **`setScene`** vuelve a ejecutar todo el preprocesado (Morton, archivo de
-  bloques, octree, LOD) y **bloquea** hasta terminar; imprime un mensaje al empezar.
+- **`setScene`** vuelve a ejecutar todo el preprocesado (orden de átomos, archivo de
+  bloques, jerarquía, LOD) y **bloquea** hasta terminar; imprime un mensaje al empezar.
+  El combo "Hierarchy" de la GUI cambia `outofcore.hierarchy` y vuelve a llamar a
+  `setScene` con la última escena (el viewer la mantiene viva). Al alternar la
+  oclusión con la tecla el viewer crea otro renderer con la configuración del
+  archivo, así que esa elección del combo se pierde.
 - **`updateSpheres`** devuelve `false`: el octree depende de las posiciones, así
   que no hay reproducción de trayectorias.
 - **Colores.** Si `scene.colors` no está vacío se sube un arreglo `uint32` por
@@ -119,6 +127,65 @@ el benchmark y el profiler son del viewer.
   el viewer los pide.
 - **Variable de entorno `OOC_VERBOSE=1`** sustituye al antiguo `-v`: imprime el
   octree durante el preprocesado y el estado cada 60 frames.
+
+## Jerarquía y bloques (`outofcore.hierarchy`)
+
+Hay dos constructores; `"bvh"` es el predeterminado y `"octree"` se conserva para
+la comparación de la tesis.
+
+**`octree`** (el original). Ordena los átomos por código Morton y corta bloques de
+512 átomos consecutivos; luego reparte los bloques en octantes por su centroide.
+Un bloque puede cruzar varios octantes: en la cápside del VIH (3J3Q, 2,4 M átomos) la caja
+del peor bloque mide 950 Å de diagonal, casi toda la molécula. Como los nodos son la
+unión de las cajas de sus bloques, mejorar solo el árbol no ayuda: hay que cambiar los bloques.
+
+**`bvh`**. Divide los **átomos** de arriba hacia abajo con SAH (*surface area heuristic*:
+elige el corte que minimiza `área(izq)·bloques(izq) + área(der)·bloques(der)`), con 64
+bins en los 3 ejes, y cuenta el costo en bloques enteros. La posición del corte se
+ajusta a un múltiplo de `atoms_per_block`, de modo que **todos los bloques están llenos
+salvo el último**, y la recursión llega hasta un solo bloque. Después colapsa el árbol
+binario a nodos de hasta 8 hijos abriendo primero el hijo de mayor área; un subárbol de
+`blocks_per_leaf` bloques o menos es una hoja. Se emite en el mismo `OocOctreeNode` (hijos
+contiguos desde `childBaseIndex`, `childMask` con los n bits bajos), así que los kernels no cambian.
+
+- Los bloques se numeran y escriben en el orden del árbol, así que el `blockIndexBuffer`
+  es la identidad y los vecinos en el espacio son vecinos en disco.
+- Dentro de un bloque los átomos se ordenan por Morton local (coherencia espacial).
+- Los niveles del BFS de la GPU salen de la profundidad real del árbol
+  (`PreprocessResult::treeDepth`), no de `max_octree_depth` (que solo vale para `octree`).
+- Escala como el preprocesado anterior: 4 B por átomo para el orden más 4 B de
+  borrador (el octree usaba 16 B por átomo en el pico), sin copia ordenada de los
+  átomos y con escritura del archivo en streaming. Los nodos grandes se parten
+  con todos los hilos (selección exacta del k-ésimo por histogramas); los
+  subárboles de hasta 131072 átomos se copian a un arreglo local y los construye un hilo.
+  `OOC_THREADS=n` fija el número de hilos. Las cifras están en `docs/bitacora/04-bvh-bloques.md`.
+
+### Proxies LOD
+
+Un nodo interno lejano se dibuja con hasta 64 proxies (una esfera por bloque, submuestreadas
+por igual en orden de árbol). El radio de un proxy cubre el área proyectada de su bloque:
+`r = sqrt(0,8 · superficie_caja / 6 / π)`, y al submuestrear el área de los descartados
+pasa a los que quedan (`r` crece con `sqrt(n/kept)`). Antes era el radio medio del átomo,
+y las moléculas lejanas desaparecían. Solo los nodos internos guardan proxies (el recorrido
+nunca dibuja los de una hoja).
+
+## Pasos siguientes (no implementados)
+
+El diseño deja listo lo que necesitan dos pasos futuros:
+
+1. **Culling con RT cores.** Unos pocos rayos OptiX contra las cajas de los bloques
+   decidirían qué pedir al disco (en lugar de, o además de, el BFS). Las cajas ya están en la
+   GPU en `GpuResources::blockMeta`: `aabbMin` y `aabbMax` son 6 floats contiguos
+   (hay un `static_assert`), así que con `strideInBytes = sizeof(OocBlockMetadata)` el arreglo
+   sirve como `OptixAabb` sin copiar, o se convierte con un kernel trivial. El id del bloque
+   es el índice del arreglo y es estable (no cambia entre frames ni con la escena): sería el
+   `primitiveIndex`/`instanceId` del acierto.
+2. **Ray tracing out-of-core.** Un GAS por bloque residente y un IAS por frame. Todos los
+   bloques tienen exactamente `atoms_per_block` átomos salvo el último, así que cada GAS cabe
+   en una ranura de tamaño fijo del pool (reusar la ranura es reconstruir ese GAS); la
+   instancia usa el id del bloque como `instanceId`, y las cajas ajustadas del paso 1 son
+   las del IAS/GAS. La lista de bloques visibles que ya produce el BFS se convierte en las
+   instancias del frame.
 
 ## Formato del archivo de bloques
 
@@ -142,7 +209,8 @@ el benchmark y el profiler son del viewer.
 ```
 
 `version` es `OOC_BLOCK_FILE_VERSION` (hoy 2; la 1 no tenía los índices
-originales). `BlockFileReader::open` rechaza otras versiones, así que un archivo
+originales). El formato no cambia con la jerarquía: solo cambia qué átomos hay en cada
+bloque y en qué orden están los bloques. `BlockFileReader::open` rechaza otras versiones, así que un archivo
 viejo nunca se lee mal. El preprocesado reescribe el archivo en cada arranque o
 `setScene`.
 
@@ -297,8 +365,9 @@ Los siguientes parámetros están en `outofcore_types.h`:
 | Parámetro                    | Valor por defecto | Descripción                           |
 |------------------------------|-------------------|---------------------------------------|
 | `OOC_ATOMS_PER_BLOCK`       | 512               | Átomos por bloque (granularidad)      |
-| `OOC_MAX_OCTREE_DEPTH`      | 10                | Profundidad máxima del octree         |
+| `OOC_MAX_OCTREE_DEPTH`      | 10                | Profundidad máxima del octree (solo `hierarchy: "octree"`) |
 | `OOC_BLOCKS_PER_LEAF`       | 4                 | Bloques máx. por hoja antes de dividir|
+| `outofcore.hierarchy`       | `"bvh"`           | `"bvh"` o `"octree"` (constructor de bloques y jerarquía) |
 | `OOC_MAX_BLOCK_POOL_SLOTS`  | 2048              | Slots en el pool de GPU               |
 | `OOC_MAX_REQUESTS_PER_FRAME`| 256               | Bloques a cargar por frame máximo     |
 | `OOC_VISIBILITY_THRESHOLD`  | 0.01              | Umbral de visibilidad probabilística  |
