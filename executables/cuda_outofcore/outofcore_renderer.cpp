@@ -25,7 +25,8 @@ constexpr const char* kBlockDirectory = "ooc_data";
 
 const char* methodName(OocOcclusionMethod method)
 {
-    static const char* names[] = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic"};
+    static const char* names[] = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic",
+                                  "hiz_two_phase"};
     return names[static_cast<int>(method)];
 }
 
@@ -110,8 +111,7 @@ void OutOfCoreRenderer::allocateFrameRecords()
 {
     for (FrameRecord& frame : m_frames) {
         frame.counters.allocate(6);
-        frame.filteredIds.allocate(static_cast<std::size_t>(m_poolSlots));
-        frame.requests.allocate(static_cast<std::size_t>(m_config.maxRequestsPerFrame));
+        frame.filteredIds.allocate(static_cast<std::size_t>(m_totalBlocks));
     }
 }
 
@@ -149,9 +149,11 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_totalBlocks = static_cast<int>(prep.blocks.size());
     m_treeDepth   = prep.treeDepth;
     m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
-    const int maxActiveAtoms = m_poolSlots * m_config.atomsPerBlock;
+    // The visibility buffer has 30 bits for the position in the pool and the LOD proxies after it.
+    if (static_cast<std::size_t>(m_poolSlots) * m_config.atomsPerBlock + prep.lodAtoms.size() >= (std::size_t(1) << 30))
+        throw std::runtime_error("[OOC] the block pool is too large (max_block_pool_slots): 2^30 atoms at most");
 
-    m_gpu.create(prep, maxActiveAtoms, m_config.maxRequestsPerFrame);
+    m_gpu.create(prep);
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
                            m_config.atomsPerBlock, m_config.maxRequestsPerFrame);
     if (hasColors) {
@@ -221,10 +223,24 @@ HizView OutOfCoreRenderer::hizView() const
     HizView view;
     if (m_useHiz && m_hiz && m_hiz->isValid()) {
         view.texture = m_hiz->getTexture();
+        view.surface = m_hiz->getSurface();
         view.width = m_hizWidth;
         view.height = m_hizHeight;
+        view.screenWidth = m_width;
+        view.screenHeight = m_height;
     }
     return view;
+}
+
+DrawSource OutOfCoreRenderer::drawSource() const
+{
+    DrawSource source;
+    source.pool = m_streaming.getAtomPool();
+    source.poolIds = m_streaming.getIdPool();
+    source.slotMap = m_streaming.getSlotMap();
+    source.atomsPerBlock = m_config.atomsPerBlock;
+    source.firstLod = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
+    return source;
 }
 
 void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
@@ -235,9 +251,7 @@ void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
     m_config.occlusionMethod = method;
     m_useHiz = needsHiz(method);
     // No frame kept the HiZ up to date with the other methods: rebuild it from the last picture.
-    if (m_useHiz && m_hiz && m_hiz->isValid())
-        launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
-                            m_hizWidth, m_hizHeight, m_stream.get());
+    updateHiz(hizView(), m_visibility.get(), m_stream.get());
     resetTemporalState();
 }
 
@@ -247,9 +261,9 @@ void OutOfCoreRenderer::preloadPool()
     std::vector<uint32_t> blocks(static_cast<std::size_t>(wanted));
     std::iota(blocks.begin(), blocks.end(), 0u);
     const auto start = std::chrono::steady_clock::now();
-    m_streaming.endFrame(nullptr, 0, blocks.data(), static_cast<uint32_t>(wanted));
     while (m_streaming.stats().blocksUploaded < static_cast<uint64_t>(wanted) &&
            std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
+        m_streaming.endFrame(blocks.data(), static_cast<uint32_t>(wanted), glm::vec3(0.0f));
         m_streaming.beginUploads();
         m_streaming.publishUploads(m_stream.get());
         m_streaming.markFrameEnd(m_stream.get());
@@ -289,14 +303,15 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
         record.lodCount = std::min(record.counters[5], static_cast<unsigned int>(m_gpu.maxLodActiveAtoms));
     }
     unsigned int numFiltered = 0;
-    unsigned int numRequests = 0;
+    unsigned int numMissing = 0;
     unsigned int drawn = 0;
     if (record.streamed) {
-        numFiltered = std::min(record.counters[0], record.blockBound);
-        numRequests = std::min(record.counters[1], static_cast<unsigned int>(m_config.maxRequestsPerFrame));
-        // Hands the visible list and the misses to the LRU and the I/O thread.
-        m_streaming.endFrame(record.filteredIds.get(), numFiltered, record.requests.get(), numRequests);
-        updateSettled(record, numFiltered, numRequests);
+        numFiltered = record.counters[0];
+        numMissing = record.counters[1];
+        // Hands the list to the LRU and what is missing from the pool to the I/O thread.
+        m_streaming.endFrame(record.filteredIds.get(), std::min(numFiltered, record.listCopied), record.eye);
+        updateSettled(record, numFiltered, numMissing);
+        m_lastFiltered = numFiltered;
     }
     if (record.streamed || record.lodCount > 0)
         drawn = record.counters[3];
@@ -306,15 +321,15 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
     m_stats.visibleCylinders = 0;
     m_stats.drawnCylinders = 0;
 
-    m_statsLog.addFrame(record.numVisible, numFiltered, numRequests, drawn, record.frameMs, record.frameId);
+    m_statsLog.addFrame(record.numVisible, numFiltered, numMissing, drawn, record.frameMs, record.frameId);
 }
 
-void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests)
+void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numMissing)
 {
     if (m_listSettled || !record.culledInView || record.viewId != m_viewId) return;
     // While blocks are missing the depth has holes and the culling lets hidden blocks pass.
     // Freezing that list would draw them for as long as the camera stays still.
-    if (numRequests > 0) {
+    if (numMissing > 0) {
         m_hasViewCount = false;
         return;
     }
@@ -347,7 +362,8 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     record.graph = false;
     record.cameraStatic = false;
     record.culledInView = false;
-    record.numVisible = record.blockBound = record.lodCount = 0;
+    record.numVisible = record.lodCount = 0;
+    record.eye = camera.getPosition();
     record.frameId = m_frameId++;
     record.frameMs = periodMs;
 
@@ -357,8 +373,11 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     if (graphFrame != m_lastFrameGraph) resetTemporalState();
     m_lastFrameGraph = graphFrame;
     record.graph = graphFrame;
-    unsigned int blockBound = 0;
+    unsigned int listBound = 0;  ///< Upper bound of the length of the filtered list
     unsigned int lodCount = 0;
+    const HizView hiz = hizView();
+    const bool twoPhase = m_config.occlusionMethod == OocOcclusionMethod::HIZ_TWO_PHASE && hiz.texture != 0;
+    bool hizUpdated = false;  ///< The second phase leaves the HiZ of this frame
 
     nvtxRangePushA("Upload Constants");
     uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height), stream);
@@ -377,7 +396,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         if (!sameView) startView();
         // (A graph frame does not know the counts on the host; an empty list is drawn as nothing.)
         const bool reuseList = sameView && m_listSettled &&
-                               (graphFrame || m_lastBlockBound > 0 || m_lastLodCount > 0);
+                               (graphFrame || m_lastNumVisible > 0 || m_lastLodCount > 0);
         record.cameraStatic = reuseList;
         // The HiZ holds the previous frame. If that frame had another view it may have culled
         // blocks this view needs, so only lists culled against this same view can settle.
@@ -387,7 +406,10 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         if (graphFrame) {
             if (!reuseList) {
                 m_graphs.launchCull(stream);
-                if (hizView().texture == 0) m_listSettled = true;  // it does not depend on any depth
+                if (hiz.texture == 0) m_listSettled = true;  // it does not depend on any depth
+            } else {
+                // The list already holds both phases: the second one has nothing to add.
+                cudaMemsetAsync(m_gpu.rejectedCount.get(), 0, sizeof(unsigned int), stream);
             }
             // The host work below overlaps with the culling on the GPU.
             consumeFinishedFrames(false);
@@ -396,15 +418,14 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             nvtxRangePop();
             m_streaming.publishUploads(stream);
             m_graphs.launchDraw(stream);
-            m_streaming.markFrameEnd(stream);
+            hizUpdated = twoPhase;
             // Upper bounds: the real counts are read back with the frame.
-            blockBound = static_cast<unsigned int>(m_poolSlots);
+            listBound = static_cast<unsigned int>(m_gpu.maxBlocks);
             lodCount = static_cast<unsigned int>(m_gpu.maxLodActiveAtoms);
-            m_lastNumVisible = 0;
         } else if (reuseList) {
             // The previous frame's block list and LOD proxies are still on the device (a
             // still camera runs none of the passes that overwrite them): draw them again.
-            blockBound = m_lastBlockBound;
+            listBound = m_lastNumVisible;
             lodCount = m_lastLodCount;
             record.numVisible = m_lastNumVisible;
             consumeFinishedFrames(false);
@@ -422,7 +443,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
             record.numVisible = std::min(m_syncCounts[0], static_cast<unsigned int>(m_gpu.maxBlocks));
             lodCount = std::min(m_syncCounts[1], static_cast<unsigned int>(m_gpu.maxLodActiveAtoms));
-            blockBound = std::min(record.numVisible, static_cast<unsigned int>(m_poolSlots));
+            listBound = record.numVisible;
 
             // Everything before the sync has finished, so the frame before this one is readable.
             consumeFinishedFrames(false);
@@ -432,7 +453,6 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             m_streaming.beginUploads();
             nvtxRangePop();
 
-            const HizView hiz = hizView();
             cullByOcclusion(m_gpu, m_config.occlusionMethod, hiz, record.numVisible, stream);
             if (hiz.texture == 0) m_listSettled = true;  // it does not depend on any depth
         }
@@ -441,18 +461,21 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             // Make the uploaded blocks resident: the stream waits for the copy, not the host.
             m_streaming.publishUploads(stream);
             resetDrawCounters(m_gpu, stream);
-            buildDrawList(m_gpu, m_streaming, blockBound, m_config.maxRequestsPerFrame, stream);
-            // The pool and the slot map are not read again this frame, so the next scatter may start.
-            m_streaming.markFrameEnd(stream);
-            rasterizeStreamed(m_gpu, blockBound, m_config.atomsPerBlock, m_visibility.get(), stream);
-            rasterizeLod(m_gpu, lodCount, false, m_visibility.get(), stream);
-            m_lastNumVisible = record.numVisible;
+            const DrawSource source = drawSource();
+            rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
+            rasterizeLod(m_gpu, source, lodCount, m_visibility.get(), stream);
+            if (twoPhase && !reuseList && listBound > 0) {
+                beginSecondPhase(m_gpu, hiz, m_visibility.get(), stream);
+                testRejected(m_gpu, hiz, listBound, stream);
+                rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
+                hizUpdated = true;
+            }
         }
 
         m_prevViewProj = viewProj;
         m_prevThreshold = m_visibilityThreshold;
         m_hasHistory = true;
-        m_lastBlockBound = blockBound;
+        m_lastNumVisible = listBound;
         m_lastLodCount = lodCount;
     } else {
         // Nothing is culled, so there is no list to reuse next frame.
@@ -460,41 +483,38 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     }
 
     // HiZ of this frame, used by the culling of the next one.
-    if (m_useHiz && m_hiz && m_hiz->isValid()) {
-        nvtxRangePushA("HiZ Downsample");
-        launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
-                            m_hizWidth, m_hizHeight, stream);
-        nvtxRangePop();
-    }
+    if (!hizUpdated) updateHiz(hiz, m_visibility.get(), stream);
 
     // Resolve into the GL textures. They are mapped for this pass only; unmapping on the
     // stream makes the GL work that follows wait for it without a host synchronization.
     {
         nvtxRangePushA("Resolve");
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
-        launchResolveOoc(m_visibility.get(), m_gpu.drawAtoms.get(), m_gpu.drawInfo.get(), m_colors.get(),
-                         m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+        const DrawSource source = drawSource();
+        launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, m_gpu.lodActiveAtoms.get(),
+                         m_gpu.lodActiveInfo.get(), source.firstLod, m_colors.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
+        // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
+        m_streaming.markFrameEnd(stream);
         m_targets.unmap(stream);
         record.surfaces = surfaces;  // the kernel may still be running: destroyed in retire()
         nvtxRangePop();
     }
 
     // Results the host needs a frame or two later.
-    record.blockBound = blockBound;
     record.lodCount = lodCount;
-    record.streamed = drawSpheres && (graphFrame || blockBound > 0);
+    record.streamed = drawSpheres && (graphFrame || listBound > 0);
+    // A graph frame does not know the length: copy some more than the last one had. An entry left
+    // out only reaches the LRU and the I/O thread a frame later.
+    record.listCopied = graphFrame ? std::min(listBound, 2 * m_lastFiltered + 4096) : listBound;
     if (record.streamed) {
         cudaMemcpyAsync(&record.counters[0], m_gpu.filteredCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
-        cudaMemcpyAsync(&record.counters[1], m_gpu.requestCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(&record.counters[1], m_gpu.missingCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
         cudaMemcpyAsync(&record.counters[2], m_gpu.activeCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
-        cudaMemcpyAsync(record.filteredIds.get(), m_gpu.filteredBlockIds.get(), blockBound * sizeof(unsigned int),
-                        cudaMemcpyDeviceToHost, stream);
-        cudaMemcpyAsync(record.requests.get(), m_gpu.requestBuffer.get(),
-                        static_cast<std::size_t>(m_config.maxRequestsPerFrame) * sizeof(unsigned int),
-                        cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(record.filteredIds.get(), m_gpu.filteredBlockIds.get(),
+                        record.listCopied * sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
     }
-    if (drawSpheres && (graphFrame || blockBound > 0 || lodCount > 0))
+    if (drawSpheres && (graphFrame || listBound > 0 || lodCount > 0))
         cudaMemcpyAsync(&record.counters[3], m_gpu.rasterAtomCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
     if (graphFrame) {
         cudaMemcpyAsync(&record.counters[4], m_gpu.visibleBlockCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
@@ -506,7 +526,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     if (m_verbose && record.frameId % 60 == 0 && !graphFrame) {
         const StreamingStats& ss = m_streaming.stats();
         std::cout << "[OOC] Frame " << record.frameId << " visible=" << record.numVisible
-                  << " bound=" << blockBound << " lod=" << lodCount
+                  << " lod=" << lodCount
                   << " uploaded=" << ss.blocksUploaded << " evicted=" << ss.blocksEvicted
                   << " dropped=" << ss.blocksDropped << (record.cameraStatic ? " [CACHED]" : "") << std::endl;
     }
@@ -519,13 +539,10 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
     if (!m_graphs.valid()) {
         GraphInputs in;
         in.gpu = &m_gpu;
-        in.streaming = &m_streaming;
+        in.source = drawSource();
         in.method = m_config.occlusionMethod;
         in.hiz = hizView();
         in.treeDepth = m_treeDepth;
-        in.atomsPerBlock = m_config.atomsPerBlock;
-        in.maxRequestsPerFrame = m_config.maxRequestsPerFrame;
-        in.poolSlots = m_poolSlots;
         in.visibility = m_visibility.get();
         in.oneOnHost = m_one.get();
         m_graphFailed = !m_graphs.build(in);
@@ -542,6 +559,8 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         m_rebuildScene = true;  // done at the start of the next frame
     } else if (name.rfind("occlusion=", 0) == 0) {
         setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
+    } else if (name == "stream_priorities") {
+        m_streaming.setPriorities(!m_streaming.priorities());
     } else {
         return false;
     }
@@ -563,7 +582,7 @@ void OutOfCoreRenderer::drawGui()
     else if (m_graphs.valid())
         ImGui::Text("Graphs built in %.1f ms (%s)", m_graphs.buildMs(), methodName(m_config.occlusionMethod));
     int method = static_cast<int>(m_config.occlusionMethod);
-    if (ImGui::Combo("Occlusion", &method, "none\0probabilistic\0probabilistic_overlap\0hiz\0hiz_probabilistic\0"))
+    if (ImGui::Combo("Occlusion", &method, "none\0probabilistic\0probabilistic_overlap\0hiz\0hiz_probabilistic\0hiz_two_phase\0"))
         setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
     int hierarchy = static_cast<int>(m_config.hierarchy);
     if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
@@ -571,6 +590,8 @@ void OutOfCoreRenderer::drawGui()
         m_rebuildScene = true;  // done at the start of the next frame
     }
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
+    bool priorities = m_streaming.priorities();
+    if (ImGui::Checkbox("Load the nearest blocks first", &priorities)) m_streaming.setPriorities(priorities);
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();
         ImGui::Text("Uploaded %llu, evicted %llu, dropped %llu",

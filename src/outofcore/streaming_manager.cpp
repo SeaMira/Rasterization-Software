@@ -351,24 +351,55 @@ void StreamingManager::markFrameEnd(cudaStream_t renderStream)
     m_frameEndRecorded = true;
 }
 
-void StreamingManager::endFrame(const uint32_t* usedBlockIds, uint32_t usedCount,
-                                const uint32_t* requestIds, uint32_t requestCount)
+float StreamingManager::priorityKey(uint32_t blockId, const glm::vec3& eye) const
+{
+    const OocBlockMetadata& b = m_blockMeta[blockId];
+    const glm::vec3 toBox = glm::max(glm::max(b.aabbMin - eye, eye - b.aabbMax), glm::vec3(0.0f));
+    const glm::vec3 size = b.aabbMax - b.aabbMin;
+    return glm::dot(toBox, toBox) / std::max(glm::dot(size, size), 1e-12f);
+}
+
+void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const glm::vec3& eye)
 {
     m_frame++;
-    // Back to front, so that the nearest blocks end up as the most recent ones.
-    for (uint32_t i = usedCount; i-- > 0;) {
-        const int slot = m_blockSlot[usedBlockIds[i]];
-        if (slot < 0) continue;
+    const auto nearer = [](const Ranked& a, const Ranked& b) { return a.key < b.key; };
+
+    // More blocks than slots: keep and ask for the best ones only. Otherwise the pool would hold
+    // whichever arrived first and read the others again every frame just to drop them.
+    const uint32_t slots = static_cast<uint32_t>(m_numSlots);
+    const bool ranked = m_priorities && count > slots;
+    if (ranked) {
+        m_ranked.clear();
+        for (uint32_t i = 0; i < count; i++) m_ranked.push_back({priorityKey(blockIds[i], eye), blockIds[i]});
+        std::nth_element(m_ranked.begin(), m_ranked.begin() + slots, m_ranked.end(), nearer);
+        count = slots;
+    }
+
+    m_wanted.clear();
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t id = ranked ? m_ranked[i].blockId : blockIds[i];
+        const int slot = m_blockSlot[id];
+        if (slot < 0) {
+            m_wanted.push_back(id);
+            continue;
+        }
         m_lastUsed[slot] = m_frame;
         moveToMostRecent(slot);
     }
 
-    m_wanted.clear();
-    for (uint32_t i = 0; i < requestCount; i++) {
-        if (m_blockSlot[requestIds[i]] < 0)
-            m_wanted.push_back(requestIds[i]);
+    // The queue is replaced every frame, so it only needs what one frame can upload.
+    const size_t limit = static_cast<size_t>(m_maxRequestsPerFrame);
+    if (m_priorities) {
+        m_ranked.clear();
+        for (uint32_t id : m_wanted) m_ranked.push_back({priorityKey(id, eye), id});
+        const size_t n = std::min(limit, m_ranked.size());
+        std::partial_sort(m_ranked.begin(), m_ranked.begin() + n, m_ranked.end(), nearer);
+        m_wanted.clear();
+        for (size_t i = 0; i < n; i++) m_wanted.push_back(m_ranked[i].blockId);
+    } else {
+        if (m_wanted.size() > limit) m_wanted.resize(limit);
+        std::sort(m_wanted.begin(), m_wanted.end()); // ascending file offsets
     }
-    std::sort(m_wanted.begin(), m_wanted.end()); // ascending file offsets
     m_loader.request(m_wanted.data(), m_wanted.size());
 }
 

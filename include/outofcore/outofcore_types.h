@@ -61,7 +61,8 @@ enum class OocOcclusionMethod : int {
     PROBABILISTIC         = 1,
     PROBABILISTIC_OVERLAP = 2,
     HIZ                   = 3,
-    HIZ_PROBABILISTIC     = 4
+    HIZ_PROBABILISTIC     = 4,
+    HIZ_TWO_PHASE         = 5
 };
 
 inline OocOcclusionMethod parseOcclusionMethod(const std::string& s) {
@@ -69,6 +70,7 @@ inline OocOcclusionMethod parseOcclusionMethod(const std::string& s) {
     if (s == "probabilistic_overlap") return OocOcclusionMethod::PROBABILISTIC_OVERLAP;
     if (s == "hiz")                   return OocOcclusionMethod::HIZ;
     if (s == "hiz_probabilistic")     return OocOcclusionMethod::HIZ_PROBABILISTIC;
+    if (s == "hiz_two_phase")         return OocOcclusionMethod::HIZ_TWO_PHASE;
     return OocOcclusionMethod::NONE;
 }
 

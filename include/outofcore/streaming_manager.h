@@ -13,19 +13,23 @@
  *                        on the copy stream.
  *   2. publishUploads()  the render stream waits for that copy, then applies the
  *                        slot map changes.
- *   3. markFrameEnd()    after the last kernel of the frame: records the event
- *                        the next scatter waits for.
- *   4. endFrame()        whenever the frame's readbacks have arrived (they may
- *                        lag by a frame or two): refresh the LRU and hand the
- *                        new requests to the I/O thread.
+ *   3. markFrameEnd()    after the last kernel of the frame that reads the pool (the
+ *                        resolve): records the event the next scatter waits for.
+ *   4. endFrame()        whenever the frame's block list has arrived (it may lag
+ *                        by a frame or two): refresh the LRU and ask the I/O
+ *                        thread for the listed blocks that are not resident.
  *
  * Slot safety. The scatter that overwrites a slot waits, on the GPU, for the end
  * of the previous frame (markFrameEnd), so no kernel of an earlier frame can still
- * be reading the pool, the lists built from it or the slot map. Kernels of the
+ * be reading the pool or the slot map. Kernels of the
  * next frame run after publishUploads(), so they only see consistent slots. The
  * CPU never has to wait for any of it. endFrame() only steers which slot is
  * evicted: a slot whose block was in the visible list of the newest consumed
  * frame is kept, and when every slot is kept the newly read block is dropped.
+ *
+ * Priorities (setPriorities, on by default). The blocks that cover most of the screen are read
+ * first, and when the list is longer than the pool only the first numSlots of them are kept and
+ * asked for. Without them the order is the one in which the GPU threads wrote the list.
  *
  * The host staging memory of an upload (pinned) is only reused once the GPU work
  * that reads it has finished (an event per upload set, polled, never waited for).
@@ -94,11 +98,13 @@ public:
      * Close a frame whose results are on the host. May be called late; frames
      * must be closed in order.
      *
-     * @param usedBlockIds  Blocks of the frame's visible list, front to back.
-     * @param requestIds    Blocks of that list that were not resident.
+     * @param blockIds  Blocks the frame wanted to draw, without repetitions.
+     * @param eye       Camera position, for the priorities.
      */
-    void endFrame(const uint32_t* usedBlockIds, uint32_t usedCount,
-                  const uint32_t* requestIds, uint32_t requestCount);
+    void endFrame(const uint32_t* blockIds, uint32_t count, const glm::vec3& eye);
+
+    void setPriorities(bool on) { m_priorities = on; }
+    bool priorities() const { return m_priorities; }
 
     glm::vec4* getAtomPool() const { return m_d_atomPool; }
     /** Original scene index of each pooled atom, parallel to getAtomPool(). */
@@ -172,6 +178,12 @@ private:
     std::vector<int32_t>  m_blockSlot;    ///< CPU mirror of the slot map
     uint64_t              m_frame = 1;
 
+    /** Grows with the distance in block sizes: the lowest value covers most of the screen. */
+    float priorityKey(uint32_t blockId, const glm::vec3& eye) const;
+
+    struct Ranked { float key; uint32_t blockId; };
+    bool                  m_priorities = true;
+    std::vector<Ranked>   m_ranked;       ///< Scratch of endFrame()
     std::vector<uint32_t> m_wanted;
     StreamingStats        m_stats;
 };

@@ -1,15 +1,17 @@
 /**
  * @file outofcore_kernels.cu
  * @brief GPU kernels for out-of-core octree traversal, occlusion culling
- *        (multiple methods), request generation, and active atom list
- *        construction.
+ *        (multiple methods). Their result is the filtered block list that
+ *        visibility_ooc.cu rasterizes.
  *
  * Occlusion culling methods (selected at runtime via OocConstants.occlusionMethod):
  *   0 = NONE                  — all visible blocks pass through
  *   1 = PROBABILISTIC         — Atomsviewer with real density Dc
  *   2 = PROBABILISTIC_OVERLAP — same but only accumulates v when blocks overlap
- *   3 = HIZ                   — two-pass style HiZ test against previous frame
+ *   3 = HIZ                   — HiZ test against the depth of the previous frame
  *   4 = HIZ_PROBABILISTIC     — HiZ (parallel) then probabilistic (sequential)
+ *   5 = HIZ_TWO_PHASE         — HIZ, and what it rejects is tested again against the depth of
+ *                               this frame, so a moving camera misses nothing
  *
  * Depths here are view depths (distance along the camera axis, world units), the
  * same quantity the visibility buffer stores, so the HiZ built from it compares
@@ -652,17 +654,49 @@ __global__ void hizOcclusionCullKernel(
     int                                   hizWidth,
     int                                   hizHeight,
     unsigned int*            __restrict__ filteredBlockIds,
-    unsigned int*            __restrict__ filteredCount)
+    unsigned int*            __restrict__ filteredCount,
+    unsigned int*            __restrict__ rejected,
+    unsigned int*            __restrict__ rejectedCount)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= deviceCount(d_count, maxCount)) return;
 
     OocBlockDepthInfo blk = depthInfo[idx];
+    if (hiddenByHiz(blk, hizTexture, hizWidth, hizHeight)) {
+        if (rejected) rejected[atomicAdd(rejectedCount, 1u)] = idx;
+        return;
+    }
+    filteredBlockIds[atomicAdd(filteredCount, 1u)] = blk.blockId;
+}
 
-    if (hiddenByHiz(blk, hizTexture, hizWidth, hizHeight)) return;
+/** Second phase: the rejected blocks again, against the depth this frame has drawn so far. */
+__global__ void hizRetestKernel(
+    const OocBlockDepthInfo* __restrict__ depthInfo,
+    const unsigned int*      __restrict__ rejected,
+    const unsigned int*      __restrict__ rejectedCount,
+    cudaTextureObject_t                   hizTexture,
+    int                                   hizWidth,
+    int                                   hizHeight,
+    unsigned int*            __restrict__ filteredBlockIds,
+    unsigned int*            __restrict__ filteredCount)
+{
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= *rejectedCount) return;
 
-    unsigned int out = atomicAdd(filteredCount, 1u);
-    filteredBlockIds[out] = blk.blockId;
+    const OocBlockDepthInfo blk = depthInfo[rejected[idx]];
+    if (!hiddenByHiz(blk, hizTexture, hizWidth, hizHeight))
+        filteredBlockIds[atomicAdd(filteredCount, 1u)] = blk.blockId;
+}
+
+extern "C" void launchHizRetest(
+    const OocBlockDepthInfo* d_depthInfo, const unsigned int* d_rejected, const unsigned int* d_rejectedCount,
+    unsigned int bound, cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
+    unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream)
+{
+    if (bound == 0) return;
+    hizRetestKernel<<<(bound + 255) / 256, 256, 0, stream>>>(
+        d_depthInfo, d_rejected, d_rejectedCount, hizTexture, hizWidth, hizHeight,
+        d_filteredBlockIds, d_filteredCount);
 }
 
 extern "C" void launchHizOcclusionCull(
@@ -675,6 +709,8 @@ extern "C" void launchHizOcclusionCull(
     int                      hizHeight,
     unsigned int*            d_filteredBlockIds,
     unsigned int*            d_filteredCount,
+    unsigned int*            d_rejected,
+    unsigned int*            d_rejectedCount,
     cudaStream_t             stream)
 {
     if (bound == 0) return;
@@ -682,7 +718,7 @@ extern "C" void launchHizOcclusionCull(
     dim3 grid((bound + block.x - 1) / block.x);
     hizOcclusionCullKernel<<<grid, block, 0, stream>>>(
         d_depthInfo, d_count, maxCount, hizTexture, hizWidth, hizHeight,
-        d_filteredBlockIds, d_filteredCount);
+        d_filteredBlockIds, d_filteredCount, d_rejected, d_rejectedCount);
 }
 
 // ═════════════════════════════════════════════════════════
@@ -845,120 +881,4 @@ extern "C" void launchNoOcclusionPassthrough(
     dim3 grid((bound + block.x - 1) / block.x);
     noOcclusionPassthroughKernel<<<grid, block, 0, stream>>>(
         d_depthInfo, d_count, maxCount, d_filteredBlockIds, d_filteredCount);
-}
-
-// ═════════════════════════════════════════════════════════
-// Kernel 4: Compute block requests (missing from pool)
-// ═════════════════════════════════════════════════════════
-
-// The number of filtered blocks is read on the device, so the host does not
-// have to wait for it: the grid is sized with the upper bound `blockBound`.
-// Every block belongs to exactly one octree leaf, so the list holds no
-// duplicates and needs no sort/unique pass.
-__global__ void computeBlockRequestsKernel(
-    const unsigned int* __restrict__ filteredBlockIds,
-    const unsigned int* __restrict__ d_filteredCount,
-    unsigned int                     blockBound,
-    const int32_t*      __restrict__ blockSlotMap,
-    unsigned int*       __restrict__ requestBuffer,
-    unsigned int*       __restrict__ requestCount,
-    int                              maxRequests)
-{
-    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= blockBound || idx >= *d_filteredCount) return;
-
-    uint32_t bid = filteredBlockIds[idx];
-    if (blockSlotMap[bid] < 0)
-    {
-        unsigned int out = atomicAdd(requestCount, 1u);
-        if (out < static_cast<unsigned int>(maxRequests))
-            requestBuffer[out] = bid;
-    }
-}
-
-extern "C" void launchComputeBlockRequests(
-    const unsigned int* d_filteredBlockIds,
-    const unsigned int* d_filteredCount,
-    unsigned int        blockBound,
-    const int32_t*      d_blockSlotMap,
-    unsigned int*       d_requestBuffer,
-    unsigned int*       d_requestCount,
-    int                 maxRequests,
-    cudaStream_t        stream)
-{
-    if (blockBound == 0) return;
-    dim3 block(256);
-    dim3 grid((blockBound + block.x - 1) / block.x);
-    computeBlockRequestsKernel<<<grid, block, 0, stream>>>(
-        d_filteredBlockIds, d_filteredCount, blockBound, d_blockSlotMap,
-        d_requestBuffer, d_requestCount, maxRequests);
-}
-
-// ═════════════════════════════════════════════════════════
-// Kernel 5: Build active atom list from loaded pool slots
-// ═════════════════════════════════════════════════════════
-
-// Entry e of the filtered list owns activeAtoms[e * apb, (e + 1) * apb), so the
-// list length (blockBound * apb) is known on the host without reading a count
-// back. Unused entries (culled, not resident, short block) get a zero-radius
-// atom behind the camera, which the rasteriser rejects on its first test.
-// activeInfo carries the original scene index of each atom (OOC_INFO_* words).
-__global__ void buildActiveAtomListKernel(
-    const glm::vec4*    __restrict__ atomPool,
-    const uint32_t*     __restrict__ idPool,
-    const int32_t*      __restrict__ blockSlotMap,
-    const unsigned int* __restrict__ filteredBlockIds,
-    const unsigned int* __restrict__ d_filteredCount,
-    const unsigned int* __restrict__ blockAtomCounts,
-    glm::vec4*          __restrict__ activeAtoms,
-    uint32_t*           __restrict__ activeInfo,
-    unsigned int*       __restrict__ activeCount)
-{
-    const unsigned int entry = blockIdx.x;
-    const unsigned int apb   = static_cast<unsigned int>(oocCst.atomsPerBlock);
-
-    __shared__ int          s_slot;
-    __shared__ unsigned int s_count;
-    if (threadIdx.x == 0) {
-        s_slot  = -1;
-        s_count = 0;
-        if (entry < *d_filteredCount) {
-            const uint32_t bid = filteredBlockIds[entry];
-            s_slot = blockSlotMap[bid];
-            if (s_slot >= 0) {
-                s_count = min(blockAtomCounts[bid], apb);
-                atomicAdd(activeCount, s_count);
-            }
-        }
-    }
-    __syncthreads();
-
-    const glm::vec4 unused(oocCst.cameraPos - oocCst.front, 0.0f);
-    const size_t srcBase = static_cast<size_t>(max(s_slot, 0)) * apb;
-    const size_t dstBase = static_cast<size_t>(entry) * apb;
-
-    for (unsigned int i = threadIdx.x; i < apb; i += blockDim.x) {
-        const bool used = i < s_count;
-        activeAtoms[dstBase + i] = used ? atomPool[srcBase + i] : unused;
-        activeInfo[dstBase + i]  = used ? idPool[srcBase + i] : 0u;
-    }
-}
-
-extern "C" void launchBuildActiveAtomList(
-    const glm::vec4*    d_atomPool,
-    const uint32_t*     d_idPool,
-    const int32_t*      d_blockSlotMap,
-    const unsigned int* d_filteredBlockIds,
-    const unsigned int* d_filteredCount,
-    unsigned int        blockBound,
-    const unsigned int* d_blockAtomCounts,
-    glm::vec4*          d_activeAtoms,
-    uint32_t*           d_activeInfo,
-    unsigned int*       d_activeCount,
-    cudaStream_t        stream)
-{
-    if (blockBound == 0) return;
-    buildActiveAtomListKernel<<<blockBound, 256, 0, stream>>>(
-        d_atomPool, d_idPool, d_blockSlotMap, d_filteredBlockIds, d_filteredCount,
-        d_blockAtomCounts, d_activeAtoms, d_activeInfo, d_activeCount);
 }
