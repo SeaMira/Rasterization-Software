@@ -135,14 +135,16 @@ void traverseOctree(const GpuResources& gpu, int maxOctreeDepth, const unsigned 
 }
 
 void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const HizView& hiz,
-                     unsigned int numVisible, cudaStream_t stream)
+                     unsigned int bound, cudaStream_t stream)
 {
-    if (numVisible == 0) return;
+    if (bound == 0) return;
+    const unsigned int* count = gpu.visibleBlockCount.get();
+    const unsigned int maxCount = static_cast<unsigned int>(gpu.maxBlocks);
 
     {
         Range range("Depth Sort");
         const cudaError_t sortError = launchSortBlocksByDepth(
-            gpu.blockMeta.get(), gpu.visibleBlockIds.get(), numVisible,
+            gpu.blockMeta.get(), gpu.visibleBlockIds.get(), count, maxCount, bound,
             gpu.depthKeys.get(), gpu.sortedKeys.get(), gpu.sortedBlockIds.get(),
             gpu.sortTemp.get(), gpu.sortTemp.bytes(), stream);
         if (sortError != cudaSuccess)
@@ -150,7 +152,7 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
     }
     {
         Range range("Compute Block Depth+Area");
-        launchComputeBlockDepthArea(gpu.blockMeta.get(), gpu.sortedBlockIds.get(), numVisible,
+        launchComputeBlockDepthArea(gpu.blockMeta.get(), gpu.sortedBlockIds.get(), count, maxCount, bound,
                                     gpu.depthInfo.get(), stream);
     }
 
@@ -158,36 +160,43 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
     const bool hizReady = hiz.texture != 0;
     switch (method) {
         case OocOcclusionMethod::PROBABILISTIC:
-            launchProbabilisticOcclusion(gpu.depthInfo.get(), numVisible,
+            launchProbabilisticOcclusion(gpu.depthInfo.get(), count, maxCount, bound,
                                          gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             break;
         case OocOcclusionMethod::PROBABILISTIC_OVERLAP:
-            launchProbabilisticOcclusionOverlap(gpu.depthInfo.get(), numVisible,
+            launchProbabilisticOcclusionOverlap(gpu.depthInfo.get(), count, maxCount, bound,
                                                 gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             break;
         case OocOcclusionMethod::HIZ:
             if (hizReady)
-                launchHizOcclusionCull(gpu.depthInfo.get(), numVisible, hiz.texture, hiz.width, hiz.height,
+                launchHizOcclusionCull(gpu.depthInfo.get(), count, maxCount, bound, hiz.texture, hiz.width, hiz.height,
                                        gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             else
-                launchNoOcclusionPassthrough(gpu.depthInfo.get(), numVisible,
+                launchNoOcclusionPassthrough(gpu.depthInfo.get(), count, maxCount, bound,
                                              gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             break;
         case OocOcclusionMethod::HIZ_PROBABILISTIC:
             if (hizReady)
-                launchHizProbabilisticOcclusion(gpu.depthInfo.get(), numVisible, hiz.texture, hiz.width, hiz.height,
+                launchHizProbabilisticOcclusion(gpu.depthInfo.get(), count, maxCount, bound, hiz.texture, hiz.width, hiz.height,
                                                 gpu.hizPassFlags.get(), gpu.filteredBlockIds.get(),
                                                 gpu.filteredCount.get(), stream);
             else
-                launchProbabilisticOcclusion(gpu.depthInfo.get(), numVisible,
+                launchProbabilisticOcclusion(gpu.depthInfo.get(), count, maxCount, bound,
                                              gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             break;
         case OocOcclusionMethod::NONE:
         default:
-            launchNoOcclusionPassthrough(gpu.depthInfo.get(), numVisible,
+            launchNoOcclusionPassthrough(gpu.depthInfo.get(), count, maxCount, bound,
                                          gpu.filteredBlockIds.get(), gpu.filteredCount.get(), stream);
             break;
     }
+}
+
+void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream)
+{
+    cudaMemsetAsync(gpu.requestCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.activeCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.rasterAtomCount.get(), 0, sizeof(unsigned int), stream);
 }
 
 void buildDrawList(const GpuResources& gpu, const StreamingManager& streaming,
@@ -197,14 +206,12 @@ void buildDrawList(const GpuResources& gpu, const StreamingManager& streaming,
 
     {
         Range range("Request Generation");
-        cudaMemsetAsync(gpu.requestCount.get(), 0, sizeof(unsigned int), stream);
         launchComputeBlockRequests(gpu.filteredBlockIds.get(), gpu.filteredCount.get(), blockBound,
                                    streaming.getSlotMap(), gpu.requestBuffer.get(), gpu.requestCount.get(),
                                    maxRequestsPerFrame, stream);
     }
     {
         Range range("Build Draw List");
-        cudaMemsetAsync(gpu.activeCount.get(), 0, sizeof(unsigned int), stream);
         launchBuildActiveAtomList(streaming.getAtomPool(), streaming.getIdPool(), streaming.getSlotMap(),
                                   gpu.filteredBlockIds.get(), gpu.filteredCount.get(), blockBound,
                                   gpu.blockAtomCounts.get(), gpu.drawAtoms.get(), gpu.drawInfo.get(),
@@ -212,18 +219,22 @@ void buildDrawList(const GpuResources& gpu, const StreamingManager& streaming,
     }
 }
 
-void rasterize(const GpuResources& gpu, unsigned int blockBound, int atomsPerBlock,
-               unsigned int lodCount, unsigned long long* visibility, cudaStream_t stream)
+void rasterizeStreamed(const GpuResources& gpu, unsigned int blockBound, int atomsPerBlock,
+                       unsigned long long* visibility, cudaStream_t stream)
 {
     Range range("Sphere Raster OOC");
-    cudaMemsetAsync(gpu.rasterAtomCount.get(), 0, sizeof(unsigned int), stream);
-
     // The streamed part of the list has a fixed layout of blockBound * atomsPerBlock entries.
-    launchSphereRasterOoc(gpu.drawAtoms.get(), blockBound * static_cast<unsigned int>(atomsPerBlock), 0,
+    launchSphereRasterOoc(gpu.drawAtoms.get(), blockBound * static_cast<unsigned int>(atomsPerBlock), nullptr, 0,
                           visibility, gpu.rasterAtomCount.get(), stream);
-    // LOD proxies do not depend on streaming and are always drawn.
-    launchSphereRasterOoc(gpu.lodDrawAtoms(), lodCount, static_cast<unsigned int>(gpu.maxActiveAtoms),
-                          visibility, gpu.rasterAtomCount.get(), stream);
+}
+
+void rasterizeLod(const GpuResources& gpu, unsigned int lodBound, bool onDevice,
+                  unsigned long long* visibility, cudaStream_t stream)
+{
+    Range range("Sphere Raster OOC LOD");
+    launchSphereRasterOoc(gpu.lodDrawAtoms(), lodBound, onDevice ? gpu.lodActiveCount.get() : nullptr,
+                          static_cast<unsigned int>(gpu.maxActiveAtoms), visibility,
+                          gpu.rasterAtomCount.get(), stream);
 }
 
 } // namespace ooc

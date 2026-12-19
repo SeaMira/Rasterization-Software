@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -292,9 +293,18 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
             if (window.getInput().isKeyDown(toggle.key)) *toggle.value = !*toggle.value;
         std::string flipped;
         if (harness::consumeToggles(flipped))
+        {
             for (const Toggle& toggle : toggles)
                 if (("," + flipped + ",").find("," + std::string(toggle.name) + ",") != std::string::npos)
                     *toggle.value = !*toggle.value;
+            // Whatever is not a view toggle may be an option of the pipeline.
+            std::istringstream names(flipped);
+            for (std::string name; std::getline(names, name, ',');)
+            {
+                if (name == "trajectory") playback.playing = playback.reader && !playback.playing;
+                else renderer->toggleOption(name);
+            }
+        }
 
         if (occlusion != activeOcclusion)
         {
@@ -328,7 +338,8 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
             if (playback.playing && playback.fps > 0.0f)
             {
                 playback.accumulator += window.getInput().deltaTime;
-                const int steps = static_cast<int>(playback.accumulator * playback.fps);
+                // Unattended runs move one step per drawn frame, so two runs draw the same atoms.
+                const int steps = harness::active() ? 1 : static_cast<int>(playback.accumulator * playback.fps);
                 if (steps > 0)
                 {
                     playback.accumulator -= static_cast<float>(steps) / playback.fps;

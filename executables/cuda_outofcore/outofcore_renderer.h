@@ -12,7 +12,9 @@
  *   6. CPU, a frame or two later and without waiting: the frame's readbacks refresh
  *      the LRU and queue the disk reads.
  *
- * The only host synchronization per frame is the one of step 2. The interop textures
+ * The only host synchronization per frame is the one of step 2, and the CUDA graph option
+ * (ooc_graph.h, off by default) removes it: steps 1-3 and 5 run as two graph launches with
+ * the stream waiting for the copy stream in between. The interop textures
  * are mapped on the stream around the resolve and unmapped on it, so GL work that
  * follows waits on the GPU, not on the host. Occlusion method: none, probabilistic,
  * probabilistic_overlap, hiz, hiz_probabilistic (scene_config.json).
@@ -32,6 +34,7 @@
 #include "ooc_cuda.h"
 #include "ooc_frame_passes.h"
 #include "ooc_gpu_resources.h"
+#include "ooc_graph.h"
 #include "ooc_stats_log.h"
 #include "ooc_targets.h"
 #include "outofcore/outofcore_types.h"
@@ -46,7 +49,8 @@ namespace ooc
 class OutOfCoreRenderer final : public render::Renderer
 {
 public:
-    explicit OutOfCoreRenderer(const SceneSettings& settings);
+    /** @param useGraph Start with the CUDA graph option on (--cuda-graph, RS_CUDA_GRAPH=1). */
+    explicit OutOfCoreRenderer(const SceneSettings& settings, bool useGraph = false);
     ~OutOfCoreRenderer() override;
 
     /**
@@ -62,6 +66,7 @@ public:
     render::RenderTargets targets() const override { return m_targets.targets(); }
     render::RenderStats stats() const override { return m_stats; }
     void drawGui() override;
+    bool toggleOption(const std::string& name) override;
 
 private:
     /** Frames in flight: the GPU can be this many frames behind before render() waits for it. */
@@ -71,7 +76,8 @@ private:
     struct FrameRecord
     {
         CudaEvent done;
-        PinnedBuffer<unsigned int> counters;     ///< filtered, requests, active list, drawn atoms
+        PinnedBuffer<unsigned int> counters;     ///< filtered, requests, active list, drawn atoms,
+                                                 ///< and for a graph frame visible blocks, LOD atoms
         PinnedBuffer<unsigned int> filteredIds;  ///< Blocks of the draw list, front to back
         PinnedBuffer<unsigned int> requests;     ///< Blocks that were not resident
         Targets::Surfaces surfaces;              ///< Destroyed once the frame is done
@@ -79,6 +85,7 @@ private:
         unsigned int blockBound = 0;
         unsigned int lodCount = 0;
         bool streamed = false;                   ///< Counters and lists above were read back
+        bool graph = false;                      ///< numVisible and lodCount are only known once it is done
         bool cameraStatic = false;
         uint64_t frameId = 0;
         double frameMs = 0.0;
@@ -99,11 +106,18 @@ private:
         m_lastLodCount = 0;
     }
     HizView hizView() const;
+    /** True when this frame runs as graphs; builds them when needed. */
+    bool graphWanted(bool drawSpheres);
 
     SceneSettings m_settings;
     OocConfig     m_config;
     bool          m_verbose = false;
     bool          m_useHiz = false;
+
+    bool          m_useGraph = false;
+    bool          m_graphFailed = false;
+    bool          m_lastFrameGraph = false;
+    FrameGraphs   m_graphs;
 
     CudaStream m_stream;
     PinnedBuffer<unsigned int> m_one;        ///< The constant 1, for async host-to-device copies

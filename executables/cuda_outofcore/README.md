@@ -311,6 +311,9 @@ sirve para pruebas funcionales. `max_requests_per_frame` debe ser >= 1.
 |------|-------|---------------------|
 | 1 | Tras el BFS del octree | Los contadores de bloques visibles y de átomos LOD dimensionan el radix sort y los lanzamientos siguientes. Se leen juntos en una sola espera. |
 
+Con la opción **CUDA graph** (casilla "CUDA graph (no host sync)", `--cuda-graph` o
+`RS_CUDA_GRAPH=1`; apagada por defecto, ver más abajo) esa espera desaparece.
+
 Ya no hay sincronización al final del frame. Las texturas de GL se mapean en el
 stream justo antes del resolve y se desmapean en el mismo stream, de modo que el
 trabajo de GL posterior espera a la GPU, no al host. Los resultados del frame
@@ -329,6 +332,33 @@ de compactar, ordenar y leer el número de supervivientes. El ordenamiento por
 profundidad usa `cub::DeviceRadixSort` con memoria temporal preasignada, sin
 `cudaMalloc`/`cudaFree` por frame. El `cudaDeviceSynchronize` que queda está
 en `setScene` (solo para que `cudaMemGetInfo` vea todas las reservas).
+
+## CUDA graph (sin sincronización por frame)
+
+Opcional y apagado por defecto; se puede cambiar en ejecución. La parte de GPU de un frame
+con cámara en movimiento son dos lanzamientos de grafo (`ooc_graph.*`):
+
+1. **Grafo de culling**: el BFS del octree (todos los niveles) y, a continuación, un
+   nodo condicional *switch* que elige, según el número de bloques visibles que está en
+   el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxBlocks`):
+   ordenar por profundidad, profundidad + área y oclusión. Las claves de relleno del sort
+   valen +infinito, así que quedan al final y los kernels leen el conteo real del device.
+2. `publishUploads()` en el stream: el render stream espera al copy stream y aplica el
+   slot map, igual que antes.
+3. **Grafo de dibujo**: pone a cero los contadores y, según el número de bloques filtrados,
+   un *switch* con requests, lista de dibujo y raster de los bloques; el raster de los
+   proxies LOD va en paralelo y lee su conteo en el device. Después, `markFrameEnd()`.
+
+El streaming no entra en el grafo: el host sigue decidiendo qué subir (`beginUploads`,
+LRU, hilo de E/S) y los eventos y su orden son los de "Seguridad de los slots". El
+`beginUploads` ahora se hace mientras la GPU ejecuta el grafo de culling. Como el host ya no
+espera, los resultados de un frame (para el LRU y las estadísticas) llegan uno o dos
+frames más tarde que con la sincronización. Con cámara quieta solo se lanza el grafo de
+dibujo (la lista de bloques y los proxies siguen en el device, y sus conteos también).
+
+Los cinco métodos de oclusión caben en el grafo; si el grafo no se puede construir, la
+GUI lo dice y se usa el camino con stream. Los grafos guardan punteros: se reconstruyen tras
+`setScene` y `resize`.
 
 ## Visibility buffer y HiZ
 

@@ -32,6 +32,15 @@ extern "C" void uploadOocConstants(const OocConstants& constants, cudaStream_t s
                             cudaMemcpyHostToDevice, stream);
 }
 
+/**
+ * Number of valid entries of a list whose length lives on the device. The stages after the
+ * BFS read it here instead of taking it from the host, so a graph can run them without
+ * waiting for the BFS; their grids are upper bounds and the threads past the count return.
+ */
+__device__ inline unsigned int deviceCount(const unsigned int* d_count, unsigned int maxCount) {
+    return min(*d_count, maxCount);
+}
+
 // ─────────────────── AABB–frustum test ───────────────────
 
 __device__ inline bool aabbInsideFrustum(glm::vec3 bmin, glm::vec3 bmax) {
@@ -333,11 +342,12 @@ __device__ inline glm::vec3 aabbCorner(glm::vec3 bmin, glm::vec3 bmax, int i) {
 __global__ void computeBlockDepthAreaKernel(
     const OocBlockMetadata* __restrict__ blockMeta,
     const unsigned int*     __restrict__ visibleBlockIds,
-    unsigned int                         visibleCount,
+    const unsigned int*     __restrict__ d_visibleCount,
+    unsigned int                         maxCount,
     OocBlockDepthInfo*      __restrict__ depthInfo)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= visibleCount) return;
+    if (idx >= deviceCount(d_visibleCount, maxCount)) return;
 
     unsigned int bid = visibleBlockIds[idx];
     OocBlockMetadata bm = blockMeta[bid];
@@ -403,15 +413,17 @@ __global__ void computeBlockDepthAreaKernel(
 extern "C" void launchComputeBlockDepthArea(
     const OocBlockMetadata* d_blockMeta,
     const unsigned int*     d_visibleBlockIds,
-    unsigned int            visibleCount,
+    const unsigned int*     d_visibleCount,
+    unsigned int            maxCount,
+    unsigned int            bound,
     OocBlockDepthInfo*      d_depthInfo,
     cudaStream_t            stream)
 {
-    if (visibleCount == 0) return;
+    if (bound == 0) return;
     dim3 block(256);
-    dim3 grid((visibleCount + block.x - 1) / block.x);
+    dim3 grid((bound + block.x - 1) / block.x);
     computeBlockDepthAreaKernel<<<grid, block, 0, stream>>>(
-        d_blockMeta, d_visibleBlockIds, visibleCount, d_depthInfo);
+        d_blockMeta, d_visibleBlockIds, d_visibleCount, maxCount, d_depthInfo);
 }
 
 // ═════════════════════════════════════════════════════════
@@ -425,13 +437,18 @@ extern "C" void launchComputeBlockDepthArea(
 __global__ void computeBlockDepthKeysKernel(
     const OocBlockMetadata* __restrict__ blockMeta,
     const unsigned int*     __restrict__ visibleBlockIds,
-    unsigned int                         visibleCount,
+    const unsigned int*     __restrict__ d_visibleCount,
+    unsigned int                         maxCount,
+    unsigned int                         bound,
     float*                  __restrict__ depthKeys)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= visibleCount) return;
+    if (idx >= bound) return;
 
-    depthKeys[idx] = glm::length(blockMeta[visibleBlockIds[idx]].center - oocCst.cameraPos);
+    // Past the count (only when the sort is sized for more blocks than there are, as in a
+    // graph) the keys are infinite: they go to the end and nothing reads what they carry.
+    depthKeys[idx] = idx < deviceCount(d_visibleCount, maxCount)
+        ? glm::length(blockMeta[visibleBlockIds[idx]].center - oocCst.cameraPos) : INFINITY;
 }
 
 extern "C" size_t oocDepthSortTempBytes(unsigned int maxBlocks)
@@ -448,7 +465,9 @@ extern "C" size_t oocDepthSortTempBytes(unsigned int maxBlocks)
 extern "C" cudaError_t launchSortBlocksByDepth(
     const OocBlockMetadata* d_blockMeta,
     const unsigned int*     d_visibleBlockIds,
-    unsigned int            visibleCount,
+    const unsigned int*     d_visibleCount,
+    unsigned int            maxCount,
+    unsigned int            bound,
     float*                  d_depthKeys,
     float*                  d_sortedKeys,
     unsigned int*           d_sortedBlockIds,
@@ -456,17 +475,17 @@ extern "C" cudaError_t launchSortBlocksByDepth(
     size_t                  tempBytes,
     cudaStream_t            stream)
 {
-    if (visibleCount == 0) return cudaSuccess;
+    if (bound == 0) return cudaSuccess;
     dim3 block(256);
-    dim3 grid((visibleCount + block.x - 1) / block.x);
+    dim3 grid((bound + block.x - 1) / block.x);
     computeBlockDepthKeysKernel<<<grid, block, 0, stream>>>(
-        d_blockMeta, d_visibleBlockIds, visibleCount, d_depthKeys);
+        d_blockMeta, d_visibleBlockIds, d_visibleCount, maxCount, bound, d_depthKeys);
 
     return cub::DeviceRadixSort::SortPairs(
         d_temp, tempBytes,
         static_cast<const float*>(d_depthKeys), d_sortedKeys,
         d_visibleBlockIds, d_sortedBlockIds,
-        static_cast<int>(visibleCount), 0, static_cast<int>(sizeof(float) * 8), stream);
+        static_cast<int>(bound), 0, static_cast<int>(sizeof(float) * 8), stream);
 }
 
 // ═════════════════════════════════════════════════════════
@@ -490,10 +509,12 @@ extern "C" cudaError_t launchSortBlocksByDepth(
 
 __global__ void probabilisticOcclusionKernel(
     const OocBlockDepthInfo* __restrict__ sorted,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     unsigned int*            __restrict__ filteredBlockIds,
     unsigned int*            __restrict__ filteredCount)
 {
+    const unsigned int count = deviceCount(d_count, maxCount);
     float totalArea = static_cast<float>(oocCst.screenWidth) *
                       static_cast<float>(oocCst.screenHeight);
     float v = 1.0f;
@@ -513,14 +534,16 @@ __global__ void probabilisticOcclusionKernel(
 
 extern "C" void launchProbabilisticOcclusion(
     const OocBlockDepthInfo* d_sorted,
-    unsigned int             count,
+    const unsigned int*      d_count,
+    unsigned int             maxCount,
+    unsigned int             bound,
     unsigned int*            d_filteredBlockIds,
     unsigned int*            d_filteredCount,
     cudaStream_t             stream)
 {
-    if (count == 0) return;
+    if (bound == 0) return;
     probabilisticOcclusionKernel<<<1, 1, 0, stream>>>(
-        d_sorted, count, d_filteredBlockIds, d_filteredCount);
+        d_sorted, d_count, maxCount, d_filteredBlockIds, d_filteredCount);
 }
 
 // ═════════════════════════════════════════════════════════
@@ -534,10 +557,12 @@ __device__ inline bool rectsOverlap(float ax0, float ay0, float ax1, float ay1,
 
 __global__ void probabilisticOcclusionOverlapKernel(
     const OocBlockDepthInfo* __restrict__ sorted,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     unsigned int*            __restrict__ filteredBlockIds,
     unsigned int*            __restrict__ filteredCount)
 {
+    const unsigned int count = deviceCount(d_count, maxCount);
     float totalArea = static_cast<float>(oocCst.screenWidth) *
                       static_cast<float>(oocCst.screenHeight);
 
@@ -567,14 +592,16 @@ __global__ void probabilisticOcclusionOverlapKernel(
 
 extern "C" void launchProbabilisticOcclusionOverlap(
     const OocBlockDepthInfo* d_sorted,
-    unsigned int             count,
+    const unsigned int*      d_count,
+    unsigned int             maxCount,
+    unsigned int             bound,
     unsigned int*            d_filteredBlockIds,
     unsigned int*            d_filteredCount,
     cudaStream_t             stream)
 {
-    if (count == 0) return;
+    if (bound == 0) return;
     probabilisticOcclusionOverlapKernel<<<1, 1, 0, stream>>>(
-        d_sorted, count, d_filteredBlockIds, d_filteredCount);
+        d_sorted, d_count, maxCount, d_filteredBlockIds, d_filteredCount);
 }
 
 // ═════════════════════════════════════════════════════════
@@ -610,7 +637,8 @@ static constexpr float HIZ_DEPTH_SLACK = 1.001f;
 
 __global__ void hizOcclusionCullKernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     cudaTextureObject_t                   hizTexture,
     int                                   hizWidth,
     int                                   hizHeight,
@@ -618,7 +646,7 @@ __global__ void hizOcclusionCullKernel(
     unsigned int*            __restrict__ filteredCount)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= count) return;
+    if (idx >= deviceCount(d_count, maxCount)) return;
 
     OocBlockDepthInfo blk = depthInfo[idx];
 
@@ -684,7 +712,9 @@ __global__ void hizOcclusionCullKernel(
 
 extern "C" void launchHizOcclusionCull(
     const OocBlockDepthInfo* d_depthInfo,
-    unsigned int             count,
+    const unsigned int*      d_count,
+    unsigned int             maxCount,
+    unsigned int             bound,
     cudaTextureObject_t      hizTexture,
     int                      hizWidth,
     int                      hizHeight,
@@ -692,11 +722,11 @@ extern "C" void launchHizOcclusionCull(
     unsigned int*            d_filteredCount,
     cudaStream_t             stream)
 {
-    if (count == 0) return;
+    if (bound == 0) return;
     dim3 block(256);
-    dim3 grid((count + block.x - 1) / block.x);
+    dim3 grid((bound + block.x - 1) / block.x);
     hizOcclusionCullKernel<<<grid, block, 0, stream>>>(
-        d_depthInfo, count, hizTexture, hizWidth, hizHeight,
+        d_depthInfo, d_count, maxCount, hizTexture, hizWidth, hizHeight,
         d_filteredBlockIds, d_filteredCount);
 }
 
@@ -714,14 +744,15 @@ extern "C" void launchHizOcclusionCull(
 
 __global__ void hizProbabilisticPass1Kernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     cudaTextureObject_t                   hizTexture,
     int                                   hizWidth,
     int                                   hizHeight,
     unsigned int*            __restrict__ hizPassFlags)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= count) return;
+    if (idx >= deviceCount(d_count, maxCount)) return;
 
     OocBlockDepthInfo blk = depthInfo[idx];
 
@@ -771,10 +802,12 @@ static constexpr int PROB_NUM_TILES = PROB_TILE_GRID * PROB_TILE_GRID;
 __global__ void hizProbabilisticPass2TiledKernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
     const unsigned int*      __restrict__ hizPassFlags,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     unsigned int*            __restrict__ filteredBlockIds,
     unsigned int*            __restrict__ filteredCount)
 {
+    const unsigned int count = deviceCount(d_count, maxCount);
     int tid   = threadIdx.x;
     int tileX = tid % PROB_TILE_GRID;
     int tileY = tid / PROB_TILE_GRID;
@@ -837,7 +870,9 @@ __global__ void hizProbabilisticPass2TiledKernel(
 
 extern "C" void launchHizProbabilisticOcclusion(
     const OocBlockDepthInfo* d_depthInfo,
-    unsigned int             count,
+    const unsigned int*      d_count,
+    unsigned int             maxCount,
+    unsigned int             bound,
     cudaTextureObject_t      hizTexture,
     int                      hizWidth,
     int                      hizHeight,
@@ -846,15 +881,15 @@ extern "C" void launchHizProbabilisticOcclusion(
     unsigned int*            d_filteredCount,
     cudaStream_t             stream)
 {
-    if (count == 0) return;
+    if (bound == 0) return;
 
     dim3 block(256);
-    dim3 grid((count + block.x - 1) / block.x);
+    dim3 grid((bound + block.x - 1) / block.x);
     hizProbabilisticPass1Kernel<<<grid, block, 0, stream>>>(
-        d_depthInfo, count, hizTexture, hizWidth, hizHeight, d_hizPassFlags);
+        d_depthInfo, d_count, maxCount, hizTexture, hizWidth, hizHeight, d_hizPassFlags);
 
     hizProbabilisticPass2TiledKernel<<<1, PROB_NUM_TILES, 0, stream>>>(
-        d_depthInfo, d_hizPassFlags, count,
+        d_depthInfo, d_hizPassFlags, d_count, maxCount,
         d_filteredBlockIds, d_filteredCount);
 }
 
@@ -864,12 +899,13 @@ extern "C" void launchHizProbabilisticOcclusion(
 
 __global__ void noOcclusionPassthroughKernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
-    unsigned int                          count,
+    const unsigned int*      __restrict__ d_count,
+    unsigned int                          maxCount,
     unsigned int*            __restrict__ filteredBlockIds,
     unsigned int*            __restrict__ filteredCount)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= count) return;
+    if (idx >= deviceCount(d_count, maxCount)) return;
 
     unsigned int out = atomicAdd(filteredCount, 1u);
     filteredBlockIds[out] = depthInfo[idx].blockId;
@@ -877,16 +913,18 @@ __global__ void noOcclusionPassthroughKernel(
 
 extern "C" void launchNoOcclusionPassthrough(
     const OocBlockDepthInfo* d_depthInfo,
-    unsigned int             count,
+    const unsigned int*      d_count,
+    unsigned int             maxCount,
+    unsigned int             bound,
     unsigned int*            d_filteredBlockIds,
     unsigned int*            d_filteredCount,
     cudaStream_t             stream)
 {
-    if (count == 0) return;
+    if (bound == 0) return;
     dim3 block(256);
-    dim3 grid((count + block.x - 1) / block.x);
+    dim3 grid((bound + block.x - 1) / block.x);
     noOcclusionPassthroughKernel<<<grid, block, 0, stream>>>(
-        d_depthInfo, count, d_filteredBlockIds, d_filteredCount);
+        d_depthInfo, d_count, maxCount, d_filteredBlockIds, d_filteredCount);
 }
 
 // ═════════════════════════════════════════════════════════
