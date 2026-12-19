@@ -8,6 +8,8 @@ param(
         'std_gpu_cull', 'cuda_hybrid_binning_pipeline', 'cuda_outofcore_pipeline'),
     # Parallel compile jobs; 0 = all cores. Lower it when several worktrees build at once.
     [int]$Jobs = 0,
+    # Also builds the optional ray tracing baseline (downloads the OptiX headers).
+    [switch]$Optix,
     [switch]$Clean
 )
 
@@ -37,6 +39,9 @@ cmd /c "`"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
 # CMAKE_MAKE_PROGRAM to its sub-configure. CUDA is then silently disabled and the
 # CUDA targets do not exist, so the Ninja path must be passed explicitly.
 $configureArgs = @('--preset', $Preset)
+# Explicit both ways: the option stays in the CMake cache between calls.
+if ($Optix) { $configureArgs += '-DBUILD_OPTIX_VERSION=ON'; $Targets += 'cuda_optix_pipeline' }
+else { $configureArgs += '-DBUILD_OPTIX_VERSION=OFF' }
 if ($Preset -like 'ninja*') {
     $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
     if (-not $ninja) { $ninja = Join-Path $vs 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe' }

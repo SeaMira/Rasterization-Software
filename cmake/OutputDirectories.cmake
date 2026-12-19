@@ -60,7 +60,7 @@ function(setup_assets_copy)
 
     # También al compilar un solo ejecutable.
     foreach(app seq_cylinder_proj fst_gpu_cylinders snd_gpu_cylinders std_gpu_cull
-                cuda_hybrid_binning_pipeline cuda_outofcore_pipeline)
+                cuda_hybrid_binning_pipeline cuda_outofcore_pipeline cuda_optix_pipeline)
         if(TARGET ${app})
             add_dependencies(${app} copy_assets)
         endif()

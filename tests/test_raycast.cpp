@@ -229,3 +229,38 @@ TEST_CASE("resolve: an end-on bond shows its cap lit head-on only with caps")
     CHECK(capped.x == doctest::Approx(rc::bondColor().x * rc::kDiffuse).epsilon(0.01));
     CHECK(capped.z == doctest::Approx(rc::bondColor().z * rc::kDiffuse).epsilon(0.01));
 }
+
+TEST_CASE("capsule: the round end is hit where the open tube is not")
+{
+    // Axis along +y from -1 to 1, radius 0.5. The ray passes 0.2 above the end of the tube.
+    const glm::vec3 ro(0, 1.2f, 5);
+    CHECK_FALSE(rc::intersectCylinder(ro, kForward, {0, -1, 0}, {0, 1, 0}, 0.5f).valid);
+    const rc::Hit hit = rc::intersectCapsule(ro, kForward, {0, -1, 0}, {0, 1, 0}, 0.5f);
+    REQUIRE(hit.valid);
+    CHECK(hit.t == doctest::Approx(5.0f - std::sqrt(0.25f - 0.04f)));
+    CHECK_VEC3(glm::normalize(hit.normal), glm::normalize(glm::vec3(0, 0.2f, std::sqrt(0.25f - 0.04f))));
+}
+
+TEST_CASE("capsule: along the tube it is the cylinder")
+{
+    const rc::Hit tube = rc::intersectCylinder({0.1f, 0.3f, 5}, kForward, {0, -1, 0}, {0, 1, 0}, 0.5f);
+    const rc::Hit capsule = rc::intersectCapsule({0.1f, 0.3f, 5}, kForward, {0, -1, 0}, {0, 1, 0}, 0.5f);
+    REQUIRE(capsule.valid);
+    CHECK(capsule.t == doctest::Approx(tube.t));
+    CHECK_VEC3(capsule.normal, tube.normal);
+}
+
+TEST_CASE("resolve: native cylinders are shaded as capsules with the true radius")
+{
+    const rc::RayCamera cam = makeCamera(64, 64);
+    // A bond along x whose end at x = 2 is a free end: the pixel just beyond it sees the round part.
+    const glm::vec4 spheres[] = {{-2, 0, -5, 0.1f}, {2, 0, -5, 0.1f}};
+    const CylinderIndex bonds[] = {CylinderIndex(0, 1, 0.5f)};
+    const unsigned long long word = rc::packVisibility(5.0f, rc::makePrimitiveId(true, false, 0));
+    const int px = 32 + 14, py = 32 + 1;  // about x = 2.3, y = 0.2 in the z = -5 plane
+    const glm::vec3 rd = rc::primaryRay(cam, px, py);
+    const rc::Hit hit = rc::intersectCapsule(cam.position, rd, glm::vec3(spheres[0]), glm::vec3(spheres[1]), 0.5f);
+    REQUIRE(hit.valid);
+    const glm::vec3 native = rc::resolvePixel(cam, word, px, py, spheres, bonds, nullptr, false, {false, true});
+    CHECK_VEC3(native, rc::shadeLambert(rc::bondColor(), hit.normal, rd));
+}

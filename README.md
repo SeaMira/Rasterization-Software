@@ -69,6 +69,25 @@ in an octree. Each frame, blocks are culled against the frustum and by probabili
 ones are streamed from disk into an LRU block pool. See
 [executables/cuda_outofcore/README.md](executables/cuda_outofcore/README.md) for the design and file format.
 
+### OptiX ray tracing baseline (`cuda_optix_pipeline`, optional)
+
+The scene in OptiX acceleration structures and one primary ray per pixel, traversed by the RT cores. It writes the
+same visibility buffer as the tile binning and shades it with the same code, so both can be compared stage by stage
+(`RS_STAGE_TIMES=N` prints the GPU time of the visibility stage of this pipeline and of the binning one). Spheres and
+cylinders are switched independently between two modes, at run time (checkboxes) or at start (`--builtin-spheres`,
+`--builtin-cylinders`, or `RS_BUILTIN_SPHERES=1`, `RS_BUILTIN_CYLINDERS=1`); switching rebuilds the structures:
+
+* **custom** (default): boxes with an intersection program that calls the functions of the rasterizers
+  (`kernels/common/raycast.cuh`), so the picture is the one of the binning pipeline except for the thin-primitive
+  widening, which the boxes do not have.
+* **built-in**: OptiX's spheres, and its round linear curves for the cylinders, which RTX 50 GPUs intersect in
+  hardware. A curve is a capsule (round ends, and `cylinder_caps` has no effect); the pixels are shaded with the capsule
+  and the true radius, which is what was hit.
+
+The first build prints its time and memory to the log. Off by default: configure with `-DBUILD_OPTIX_VERSION=ON`
+(`verification/build.ps1 -Optix`), which downloads the [OptiX headers](https://github.com/NVIDIA/optix-dev) (NVIDIA
+license) and needs driver R590 or newer. See [executables/cuda_optix/README.md](executables/cuda_optix/README.md).
+
 ## Requirements
 
 * A C++20 compiler and CMake 3.20 or newer (developed on Windows 10 with Visual Studio 2022 / MSVC).
