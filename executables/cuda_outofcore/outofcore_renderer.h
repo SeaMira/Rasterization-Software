@@ -2,7 +2,7 @@
  * @file outofcore_renderer.h
  * @brief Out-of-core octree streaming pipeline as a render::Renderer.
  *
- * Preprocessing (Morton sort, block file, octree, LOD) runs in setScene(). Per frame:
+ * Preprocessing (atom order, block file, hierarchy, LOD) runs in setScene(). Per frame:
  *   1. GPU: octree frustum culling (BFS by levels), LOD proxies for distant nodes.
  *   2. Host sync: the visible block and LOD counts size the following launches.
  *   3. GPU: depth sort (CUB), depth + area, occlusion culling.
@@ -49,7 +49,10 @@ public:
     explicit OutOfCoreRenderer(const SceneSettings& settings);
     ~OutOfCoreRenderer() override;
 
-    /** Replaces the scene: runs the whole preprocessing again, which blocks until done. */
+    /**
+     * Replaces the scene: runs the whole preprocessing again, which blocks until done. The scene
+     * must outlive the renderer (or the next setScene): the "Hierarchy" combo of the GUI reruns it.
+     */
     void setScene(const scene::SceneData& scene) override;
     /** The octree is built from the positions, so a moving scene would need a rebuild every frame. */
     bool updateSpheres(const std::vector<glm::vec4>&) override { return false; }
@@ -110,6 +113,9 @@ private:
     bool m_ready = false;
     int  m_atomCount = 0;
     int  m_totalBlocks = 0;
+    int  m_treeDepth = 0;                    ///< Levels the traversal needs minus one (real depth of the hierarchy)
+    const scene::SceneData* m_scene = nullptr; ///< Last scene given to setScene(); the viewer keeps it alive
+    bool m_rebuildScene = false;             ///< Set by the GUI when the hierarchy changes
     int  m_poolSlots = 0;
     GpuResources     m_gpu;
     StreamingManager m_streaming;

@@ -26,6 +26,11 @@ const char* methodName(OocOcclusionMethod method)
     return names[static_cast<int>(method)];
 }
 
+const char* hierarchyName(OocHierarchy hierarchy)
+{
+    return hierarchy == OocHierarchy::OCTREE ? "octree" : "bvh";
+}
+
 } // namespace
 
 OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings)
@@ -44,6 +49,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings)
     m_config.maxRequestsPerFrame = std::max(1, settings.oocMaxRequestsPerFrame);
     m_config.visibilityThreshold = settings.oocVisibilityThreshold;
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
+    m_config.hierarchy           = parseHierarchy(settings.oocHierarchy);
     m_visibilityThreshold        = m_config.visibilityThreshold;
     m_useHiz = m_config.occlusionMethod == OocOcclusionMethod::HIZ ||
                m_config.occlusionMethod == OocOcclusionMethod::HIZ_PROBABILISTIC;
@@ -55,7 +61,8 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings)
               << " poolSlots=" << m_config.maxBlockPoolSlots
               << " maxReq=" << m_config.maxRequestsPerFrame
               << " visThreshold=" << m_config.visibilityThreshold
-              << " occlusion=" << methodName(m_config.occlusionMethod) << std::endl;
+              << " occlusion=" << methodName(m_config.occlusionMethod)
+              << " hierarchy=" << hierarchyName(m_config.hierarchy) << std::endl;
 
     m_one.allocate(1);
     m_one[0] = 1;
@@ -119,8 +126,9 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
 
     const std::size_t atomCount = scene.spheres.size();
     m_atomCount = static_cast<int>(atomCount);
-    std::cout << "[OOC] setScene: preprocessing " << atomCount
-              << " atoms (octree, block file, LOD); rendering resumes when it finishes." << std::endl;
+    m_scene = &scene;
+    std::cout << "[OOC] setScene: preprocessing " << atomCount << " atoms (" << hierarchyName(m_config.hierarchy)
+              << ", block file, LOD); rendering resumes when it finishes." << std::endl;
     if (atomCount == 0) return;
     if (atomCount > 0x7FFFFFFFu)
         throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
@@ -136,6 +144,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
         throw std::runtime_error("[OOC] preprocessing produced no blocks");
 
     m_totalBlocks = static_cast<int>(prep.blocks.size());
+    m_treeDepth   = prep.treeDepth;
     m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
     const int maxActiveAtoms = m_poolSlots * m_config.atomsPerBlock;
 
@@ -263,6 +272,12 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     m_hasLastStart = true;
     if (!m_targets.valid()) return;
 
+    // The hierarchy was changed in the GUI: preprocess the scene again (blocks until done).
+    if (m_rebuildScene && m_scene) {
+        m_rebuildScene = false;
+        setScene(*m_scene);
+    }
+
     nvtxRangePushA("OOC Frame");
     const cudaStream_t stream = m_stream.get();
 
@@ -307,7 +322,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             m_streaming.beginUploads();
             nvtxRangePop();
         } else {
-            traverseOctree(m_gpu, m_config.maxOctreeDepth, m_one.get(), stream);
+            traverseOctree(m_gpu, m_treeDepth, m_one.get(), stream);
 
             cudaMemcpyAsync(&m_syncCounts[0], m_gpu.visibleBlockCount.get(), sizeof(unsigned int),
                             cudaMemcpyDeviceToHost, stream);
@@ -411,6 +426,11 @@ void OutOfCoreRenderer::drawGui()
                        "toggles have no effect and their counters stay at 0. Trajectory playback is not supported.");
     ImGui::Separator();
     ImGui::Text("Occlusion: %s", methodName(m_config.occlusionMethod));
+    int hierarchy = static_cast<int>(m_config.hierarchy);
+    if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
+        m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);
+        m_rebuildScene = true;  // done at the start of the next frame
+    }
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();
