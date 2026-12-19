@@ -64,7 +64,6 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height)
     cst.proj = camera.getProjection();
     cst.screenWidth  = width;
     cst.screenHeight = height;
-    cst.nearPlane = camera.getNear();
     cst.farPlane  = camera.getFar();
 
     // ray(px, py) = rayStart + (px + 0.5) * dx + (py + 0.5) * dy, in camera space

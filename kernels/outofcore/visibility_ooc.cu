@@ -16,6 +16,7 @@
 
 #include "outofcore/outofcore_types.h"
 #include "outofcore/ooc_raster_constants.h"
+#include "common/sphere_slopes.cuh"
 
 static __constant__ OocRasterConstants oocRasterCst;
 
@@ -60,59 +61,25 @@ __global__ void sphereRasterOocKernel(
 
     const glm::vec3 c = glm::vec3(oocRasterCst.view * glm::vec4(pos, 1.0f));
 
-    // Silhouette circle: plane through the sphere center, perpendicular to the view
-    // ray from the eye. Its perspective projection, bounded by an axis-aligned NDC
-    // box, is much tighter than an impostor quad.
-    const float lenC2 = glm::dot(c, c);
-    if (lenC2 < 1e-12f) return;
-    const glm::vec3 viewDir = c * rsqrtf(lenC2);
-
-    glm::vec3 axisU = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), viewDir);
-    const float uLen2 = glm::dot(axisU, axisU);
-    axisU = (uLen2 < 1e-10f) ? glm::vec3(1.0f, 0.0f, 0.0f) : axisU * rsqrtf(uLen2);
-    const glm::vec3 axisV = glm::cross(viewDir, axisU);
-
-    // View space faces -Z: the visible half-space is beyond the near plane, z < -near.
-    // Skip the atom if any sample is behind the eye or between the eye and the near plane.
-    const float nearClipZ = -oocRasterCst.nearPlane;
-    if (c.z >= nearClipZ) return;
-
-    glm::vec2 minC(1e6f), maxC(-1e6f);
-    const int numSamples = 12;
-    for (int k = 0; k < numSamples; k++) {
-        const float ang = (2.0f * 3.14159265f / numSamples) * static_cast<float>(k);
-        const glm::vec3 p = c + rad * (cosf(ang) * axisU + sinf(ang) * axisV);
-        if (p.z >= nearClipZ) return;
-        const glm::vec4 clip = oocRasterCst.proj * glm::vec4(p, 1.0f);
-        if (clip.w <= 1e-6f) return;
-        const float iw = __fdividef(1.0f, clip.w);
-        minC.x = fminf(minC.x, clip.x * iw);
-        minC.y = fminf(minC.y, clip.y * iw);
-        maxC.x = fmaxf(maxC.x, clip.x * iw);
-        maxC.y = fmaxf(maxC.y, clip.y * iw);
-    }
-    {
-        const glm::vec4 clipC = oocRasterCst.proj * glm::vec4(c, 1.0f);
-        if (clipC.w <= 1e-6f) return;
-        const float iw = __fdividef(1.0f, clipC.w);
-        minC.x = fminf(minC.x, clipC.x * iw);
-        minC.y = fminf(minC.y, clipC.y * iw);
-        maxC.x = fmaxf(maxC.x, clipC.x * iw);
-        maxC.y = fmaxf(maxC.y, clipC.y * iw);
-    }
-
+    float sxMin, sxMax, syMin, syMax;
+    if (!rc::sphereSlopes(c, rad, sxMin, sxMax, syMin, syMax)) return;
+    // ndc = P00 * (x / zf) - P20, and the same for y.
+    const glm::mat4& proj = oocRasterCst.proj;
     // One pixel of padding keeps the box conservative.
     const float padX = 2.0f / fmaxf(1.0f, float(oocRasterCst.screenWidth));
     const float padY = 2.0f / fmaxf(1.0f, float(oocRasterCst.screenHeight));
-    minC.x -= padX; minC.y -= padY;
-    maxC.x += padX; maxC.y += padY;
+    const float minX = fmaxf(-1.0f, fmaf(proj[0][0], sxMin, -proj[2][0]) - padX);
+    const float maxX = fminf(1.0f, fmaf(proj[0][0], sxMax, -proj[2][0]) + padX);
+    const float minY = fmaxf(-1.0f, fmaf(proj[1][1], syMin, -proj[2][1]) - padY);
+    const float maxY = fminf(1.0f, fmaf(proj[1][1], syMax, -proj[2][1]) + padY);
+    if (!(maxX > minX && maxY > minY)) return;
 
     const int W = oocRasterCst.screenWidth;
     const int H = oocRasterCst.screenHeight;
-    const int screenMinX = max(0, __float2int_rd(fmaf(minC.x, 0.5f, 0.5f) * W));
-    const int screenMinY = max(0, __float2int_rd(fmaf(minC.y, 0.5f, 0.5f) * H));
-    const int screenMaxX = min(W, __float2int_ru(fmaf(maxC.x, 0.5f, 0.5f) * W));
-    const int screenMaxY = min(H, __float2int_ru(fmaf(maxC.y, 0.5f, 0.5f) * H));
+    const int screenMinX = max(0, __float2int_rd(fmaf(minX, 0.5f, 0.5f) * W));
+    const int screenMinY = max(0, __float2int_rd(fmaf(minY, 0.5f, 0.5f) * H));
+    const int screenMaxX = min(W, __float2int_ru(fmaf(maxX, 0.5f, 0.5f) * W));
+    const int screenMaxY = min(H, __float2int_ru(fmaf(maxY, 0.5f, 0.5f) * H));
 
     const unsigned int id = rc::makePrimitiveId(false, false, idBase + idx);
 

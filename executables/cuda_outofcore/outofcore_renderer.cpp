@@ -20,9 +20,6 @@ namespace
 /** Where the block file is written (relative to the working directory). */
 constexpr const char* kBlockDirectory = "ooc_data";
 
-constexpr float kCameraPositionEpsilon = 1e-4f;
-constexpr float kCameraDotThreshold = 0.99999f;
-
 const char* methodName(OocOcclusionMethod method)
 {
     static const char* names[] = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic"};
@@ -291,19 +288,15 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
                                              m_visibilityThreshold), stream);
 
-        const glm::vec3 position = camera.getPosition();
-        const glm::vec3 front = camera.getFront();
-        bool cameraStatic = false;
-        if (m_hasHistory) {
-            const float dist = glm::length(position - m_prevPosition);
-            const float dotFront = glm::dot(glm::normalize(front), glm::normalize(m_prevFront));
-            cameraStatic = dist < kCameraPositionEpsilon && dotFront > kCameraDotThreshold &&
-                           m_prevThreshold == m_visibilityThreshold &&
-                           (m_lastBlockBound > 0 || m_lastLodCount > 0);
-        }
-        record.cameraStatic = cameraStatic;
+        // Exact comparison: at hundreds of frames per second a tolerance per frame would take
+        // a slowly turning camera for a still one and never cull again.
+        const glm::mat4 viewProj = camera.getProjection() * camera.getView();
+        const bool sameView = m_hasHistory && viewProj == m_prevViewProj &&
+                              m_prevThreshold == m_visibilityThreshold;
+        const bool reuseList = sameView && m_listSettled && (m_lastBlockBound > 0 || m_lastLodCount > 0);
+        record.cameraStatic = reuseList;
 
-        if (cameraStatic) {
+        if (reuseList) {
             // The previous frame's block list and LOD proxies are still on the device (a
             // still camera runs none of the passes that overwrite them): draw them again.
             blockBound = m_lastBlockBound;
@@ -334,7 +327,12 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             m_streaming.beginUploads();
             nvtxRangePop();
 
-            cullByOcclusion(m_gpu, m_config.occlusionMethod, hizView(), record.numVisible, stream);
+            const HizView hiz = hizView();
+            cullByOcclusion(m_gpu, m_config.occlusionMethod, hiz, record.numVisible, stream);
+            // The HiZ holds the previous frame. If that frame had another view it may have
+            // culled blocks this view needs, so the list is only final once it was culled
+            // against the depth of this same view.
+            m_listSettled = hiz.texture == 0 || sameView;
         }
 
         // Make the uploaded blocks resident: the stream waits for the copy, not the host.
@@ -344,8 +342,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         m_streaming.markFrameEnd(stream);
         rasterize(m_gpu, blockBound, m_config.atomsPerBlock, lodCount, m_visibility.get(), stream);
 
-        m_prevPosition = position;
-        m_prevFront = front;
+        m_prevViewProj = viewProj;
         m_prevThreshold = m_visibilityThreshold;
         m_hasHistory = true;
         m_lastBlockBound = blockBound;

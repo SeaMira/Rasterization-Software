@@ -1,25 +1,25 @@
 # Baseline
 
-Built from 3 runs of the same binaries. Times are those of the fastest run of each case;
+Built from 2 runs of the same binaries. Times are those of the fastest run of each case;
 noise is (slowest - fastest) / fastest over the runs; image noise is the largest difference between runs.
 
 | case | ok | median ms | mean ms | p95 ms | noise median % | noise mean % | image noise % (PSNR dB) | cpu % before/after |
 |---|---|---|---|---|---|---|---|---|
-| loaded_1aga/cuda_hybrid_binning_pipeline | yes | 0.647 | 0.695 | 0.982 | 9.680 | 9.440 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-| loaded_1aga/cuda_outofcore_pipeline | yes | 3.376 | 6.680 | 21.462 | 2.020 | 12.250 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-| loaded_1aga/fst_gpu_cylinders | yes | 7.066 | 15.357 | 54.760 | 5.650 | 9.420 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 74/20 |
-| loaded_1aga/seq_cylinder_proj | yes | 3.614 | 4.004 | 6.207 | 37.550 | 33.330 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-| loaded_1aga/snd_gpu_cylinders | yes | 0.948 | 0.890 | 1.267 | 2.840 | 1.730 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-| loaded_1aga/std_gpu_cull | yes | 0.339 | 0.361 | 0.435 | 9.350 | 15.780 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 72/40 |
-| package_552k/cuda_hybrid_binning_pipeline | yes | 1.252 | 1.770 | 1.851 | 8.590 | 6.060 | 0.000 (inf), 0.399 (41.6), 0.197 (45.3) | - |
-| package_552k/cuda_outofcore_pipeline | yes | 3.064 | 34.618 | 180.950 | 18.890 | 2.590 | 0.000 (72.0), 0.106 (47.9), 0.185 (45.2) | - |
-| package_552k/fst_gpu_cylinders | yes | 3.020 | 86.843 | 354.311 | 6.840 | 0.340 | 0.032 (50.4), 0.503 (38.0), 0.296 (40.9) | - |
-| package_552k/snd_gpu_cylinders | yes | 1754.130 | 1883.203 | 3979.184 | 49.730 | 18.670 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-| package_552k/std_gpu_cull | yes | 1.564 | 1.552 | 1.986 | 3.100 | 3.120 | 0.000 (inf), 0.000 (69.9), 0.000 (inf) | - |
-| package_552k_occ/fst_gpu_cylinders | yes | 3.712 | 92.484 | 396.469 | 1.660 | 0.170 | 0.149 (47.9), 0.188 (42.9), 0.224 (43.3) | - |
-| package_552k_occ/snd_gpu_cylinders | yes | 1263.825 | 1781.301 | 4108.953 | 5.160 | 6.840 | 0.000 (inf), 0.000 (68.4), 0.000 (inf) | - |
-| package_552k_occ/std_gpu_cull | yes | 1.539 | 1.520 | 2.030 | 14.190 | 208.270 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 3/30 |
-| package_default/seq_cylinder_proj | yes | 46.162 | 47.251 | 81.130 | 36.760 | 95.910 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | - |
-
-Measured on commit a5de644, i.e. `backup/pre-refactor-2026-12-17` (becaf08) plus the behaviour-neutral harness hooks:
-this is the code **before** the December 2026 refactor.
+| loaded_1aga/cuda_hybrid_binning_pipeline | yes | 0.636 | 0.686 | 1.006 | 2.530 | 3.780 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 55/31 |
+| loaded_1aga/cuda_outofcore_pipeline | yes | 2.303 | 5.001 | 16.223 | 1.700 | 0.440 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 51/48 |
+| loaded_1aga/fst_gpu_cylinders | yes | 4.327 | 9.239 | 32.314 | 2.250 | 0.040 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 18/74 |
+| loaded_1aga/seq_cylinder_proj | yes | 4.832 | 5.258 | 8.093 | 2.480 | 0.590 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 29/34 |
+| loaded_1aga/snd_gpu_cylinders | yes | 0.291 | 0.307 | 0.433 | 4.070 | 3.150 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 8/100 |
+| loaded_1aga/std_gpu_cull | yes | 0.232 | 0.246 | 0.304 | 4.060 | 7.730 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 44/21 |
+| package_552k/cuda_hybrid_binning_pipeline | yes | 2.149 | 2.200 | 3.164 | 0.590 | 0.300 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 50/58 |
+| package_552k/cuda_outofcore_pipeline | yes | 1.894 | 33.314 | 184.727 | 0.060 | 0.590 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 31/46 |
+| package_552k/fst_gpu_cylinders | yes | 2.732 | 55.968 | 219.775 | 0.790 | 0.060 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 26/26 |
+| package_552k/snd_gpu_cylinders | yes | 43.504 | 45.373 | 95.151 | 0.780 | 0.130 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 57/87 |
+| package_552k/std_gpu_cull | yes | 1.939 | 1.954 | 2.686 | 1.530 | 0.390 | 0.000 (inf), 0.003 (53.4), 0.000 (inf) | 76/44 |
+| package_552k_occ/fst_gpu_cylinders | yes | 2.139 | 46.785 | 201.761 | 1.150 | 0.030 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 48/43 |
+| package_552k_occ/snd_gpu_cylinders | yes | 30.462 | 38.380 | 82.292 | 0.620 | 0.030 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 93/35 |
+| package_552k_occ/std_gpu_cull | yes | 1.668 | 1.678 | 2.535 | 1.570 | 0.080 | 0.000 (inf), 0.001 (56.6), 0.000 (inf) | 96/74 |
+| package_552k_ooc_evict/cuda_outofcore_pipeline | yes | 1.528 | 7.216 | 23.245 | 1.010 | 1.320 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 48/70 |
+| package_552k_ooc_hiz/cuda_outofcore_pipeline | yes | 2.003 | 33.328 | 177.601 | 6.210 | 0.170 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 48/31 |
+| package_552k_ooc_none/cuda_outofcore_pipeline | yes | 2.473 | 34.519 | 184.491 | 3.090 | 0.990 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 43/31 |
+| package_default/seq_cylinder_proj | yes | 50.697 | 50.698 | 80.438 | 34.540 | 35.560 | 0.000 (inf), 0.000 (inf), 0.000 (inf) | 32/73 |

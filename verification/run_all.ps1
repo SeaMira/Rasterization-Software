@@ -11,8 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
-# config, target, timed frames, warmup frames. snd needs ~1.4 s per frame on the
-# 552k scenes, hence its small counts. cuda_outofcore needs warmup to stream blocks in.
+# config, target, timed frames, warmup frames. cuda_outofcore needs warmup to stream blocks in.
 $matrix = @(
     @('package_default',  'seq_cylinder_proj',            150,   5),
     @('loaded_1aga',      'seq_cylinder_proj',            150,   5),
@@ -28,7 +27,10 @@ $matrix = @(
     @('loaded_1aga',      'cuda_outofcore_pipeline',      480, 150),
     @('package_552k_occ', 'fst_gpu_cylinders',            480,  60),
     @('package_552k_occ', 'snd_gpu_cylinders',            100,   4),
-    @('package_552k_occ', 'std_gpu_cull',                 480,  60)
+    @('package_552k_occ', 'std_gpu_cull',                 480,  60),
+    @('package_552k_ooc_none',  'cuda_outofcore_pipeline', 480, 150),
+    @('package_552k_ooc_hiz',   'cuda_outofcore_pipeline', 480, 150),
+    @('package_552k_ooc_evict', 'cuda_outofcore_pipeline', 480, 150)
 )
 # -File passes "a,b" as one string.
 $Targets = @($Targets | ForEach-Object { $_ -split ',' })

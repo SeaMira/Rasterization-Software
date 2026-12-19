@@ -88,7 +88,13 @@ private:
     void consumeFinishedFrames(bool waitForOldest);
     void retire(FrameRecord& record);
     void allocateFrameRecords();
-    void resetTemporalState() { m_hasHistory = false; m_lastBlockBound = 0; m_lastLodCount = 0; }
+    void resetTemporalState()
+    {
+        m_hasHistory = false;
+        m_listSettled = false;
+        m_lastBlockBound = 0;
+        m_lastLodCount = 0;
+    }
     HizView hizView() const;
 
     SceneSettings m_settings;
@@ -129,8 +135,8 @@ private:
 
     // Temporal coherence: with a still camera the culling result of the last frame is reused.
     bool m_hasHistory = false;
-    glm::vec3 m_prevPosition{0.0f};
-    glm::vec3 m_prevFront{0.0f, 0.0f, -1.0f};
+    bool m_listSettled = false;  ///< The last list does not depend on the depth of another view.
+    glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
     unsigned int m_lastNumVisible = 0;
     unsigned int m_lastBlockBound = 0;
