@@ -40,12 +40,10 @@ extern "C" void launchSmallCylinderRaster(
     const BinningCounters* d_counters, unsigned int count, unsigned long long* d_visibility, bool caps, cudaStream_t stream);
 
 // sort_and_rle.cu
-extern "C" void sortPairs64AndBuildTileOffsets(
+extern "C" void sortPairsAndEncodeRuns(
     unsigned long long* d_pairs_in, unsigned long long* d_pairs_out, unsigned int num_pairs,
-    unsigned int total_tiles, unsigned int tile_bits, unsigned int* d_tile_offsets, unsigned int* d_unique_out,
-    unsigned int* d_counts_out, unsigned int* d_run_offsets, unsigned int* d_num_runs,
-    void* d_temp_sort64, size_t temp_sort64_bytes, void* d_temp_rle, size_t temp_rle_bytes,
-    void* d_temp_scan, size_t temp_scan_bytes, cudaStream_t stream);
+    unsigned int tile_bits, unsigned int* d_run_tile_id, unsigned int* d_run_count, unsigned int* d_num_runs,
+    void* d_temp_sort, size_t temp_sort_bytes, void* d_temp_rle, size_t temp_rle_bytes, cudaStream_t stream);
 extern "C" void getRleTempStorageBytesForPairs64(size_t* out_bytes, int maxPairs);
 
 // tiled_raster_binning.cu
