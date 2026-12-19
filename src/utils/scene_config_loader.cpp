@@ -264,6 +264,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocVisibilityThreshold = parseFloat(oocSection, "visibility_threshold", settings.oocVisibilityThreshold);
         settings.oocOcclusionMethod     = parseString(oocSection, "occlusion_method", settings.oocOcclusionMethod);
         settings.oocHierarchy           = parseString(oocSection, "hierarchy", settings.oocHierarchy);
+        settings.oocPreload             = parseBool(oocSection, "preload", settings.oocPreload);
         settings.oocStatsAccumulateFrames = parseInt(oocSection, "stats_accumulate_frames", settings.oocStatsAccumulateFrames);
         settings.oocStatsCsvPath          = parseString(oocSection, "stats_csv_path", settings.oocStatsCsvPath);
         settings.oocPreprocessStatsCsvPath = parseString(oocSection, "preprocess_stats_csv_path", settings.oocPreprocessStatsCsvPath);
@@ -365,6 +366,7 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"visibility_threshold\": " << settings.oocVisibilityThreshold << ",\n";
     file << "        \"occlusion_method\": \"" << settings.oocOcclusionMethod << "\",\n";
     file << "        \"hierarchy\": \"" << settings.oocHierarchy << "\",\n";
+    file << "        \"preload\": " << (settings.oocPreload ? "true" : "false") << ",\n";
     file << "        \"stats_accumulate_frames\": " << settings.oocStatsAccumulateFrames << ",\n";
     file << "        \"stats_csv_path\": \"" << settings.oocStatsCsvPath << "\",\n";
     file << "        \"preprocess_stats_csv_path\": \"" << settings.oocPreprocessStatsCsvPath << "\"\n";

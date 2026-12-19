@@ -41,7 +41,7 @@ cudaGraphExec_t buildCull(const GraphInputs& in, cudaStream_t stream)
     return exec;
 }
 
-/** Counters, then the draw list and raster sized by the filtered count next to the LOD raster. */
+/** Counters, then the raster sized by the filtered count next to the LOD raster, then the second phase. */
 cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
 {
     using namespace cudagraph;
@@ -52,14 +52,25 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
     try {
         const Nodes reset = capture(stream, graph, {}, [&] { resetDrawCounters(gpu, stream); });
         // Parallel branch: the proxies do not wait for the sizes of the streamed blocks.
-        capture(stream, graph, reset, [&] {
-            rasterizeLod(gpu, static_cast<unsigned int>(gpu.maxLodActiveAtoms), true, in.visibility, stream);
+        Nodes drawn = capture(stream, graph, reset, [&] {
+            rasterizeLod(gpu, in.source, static_cast<unsigned int>(gpu.maxLodActiveAtoms), in.visibility, stream);
         });
-        addBucketSwitch(stream, graph, reset, gpu.filteredCount.get(), kSmallestDrawBucket,
-                        static_cast<unsigned int>(in.poolSlots), [&](unsigned int size) {
-            buildDrawList(gpu, *in.streaming, size, in.maxRequestsPerFrame, stream);
-            rasterizeStreamed(gpu, size, in.atomsPerBlock, in.visibility, stream);
+        const unsigned int maxBlocks = static_cast<unsigned int>(gpu.maxBlocks);
+        const Nodes blocks = addBucketSwitch(stream, graph, reset, gpu.filteredCount.get(), kSmallestDrawBucket,
+                                             maxBlocks, [&](unsigned int size) {
+            rasterizeBlocks(gpu, in.source, size, in.visibility, stream);
         });
+        if (in.method == OocOcclusionMethod::HIZ_TWO_PHASE && in.hiz.texture != 0) {
+            drawn.insert(drawn.end(), blocks.begin(), blocks.end());
+            const Nodes hizReady = capture(stream, graph, drawn, [&] {
+                beginSecondPhase(gpu, in.hiz, in.visibility, stream);
+            });
+            addBucketSwitch(stream, graph, hizReady, gpu.rejectedCount.get(), kSmallestDrawBucket,
+                            maxBlocks, [&](unsigned int size) {
+                testRejected(gpu, in.hiz, size, stream);
+                rasterizeBlocks(gpu, in.source, size, in.visibility, stream);
+            });
+        }
         check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
     } catch (...) {
         cudaGraphDestroy(graph);

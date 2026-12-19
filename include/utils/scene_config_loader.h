@@ -102,10 +102,12 @@ struct SceneSettings
     int oocMaxBlockPoolSlots   = 2048;
     int oocMaxRequestsPerFrame = 256;
     float oocVisibilityThreshold = 0.01f;
-    // "none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic"
+    // "none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"
     std::string oocOcclusionMethod = "none";
     // "bvh" (SAH BVH over the atoms, defines the blocks) or "octree" (Morton blocks grouped by octants)
     std::string oocHierarchy = "bvh";
+    // Fill the pool before the first frame instead of loading blocks as they are seen
+    bool oocPreload = false;
 
     /** If > 0, accumulate OOC metrics over this many frames, then append one CSV row. */
     int oocStatsAccumulateFrames = 0;
