@@ -21,6 +21,7 @@ struct State {
     std::string screenshot;
     std::string frameCsv;
     std::string toggles;
+    std::string checkpointsFile;
     long totalFrames = 0;
     std::vector<long> poses{0};
     long frames = 0;
@@ -81,6 +82,7 @@ State parse()
     s.screenshot = option(args, "screenshot");
     s.frameCsv = option(args, "frame-csv");
     s.toggles = option(args, "toggle");
+    s.checkpointsFile = option(args, "checkpoints");
     s.frames = std::atol(option(args, "frames").c_str());
     s.seconds = std::atof(option(args, "seconds").c_str());
     const std::string hold = option(args, "hold");
@@ -149,6 +151,10 @@ std::string configPath(const std::string& fallback)
 {
     return state().config.empty() ? fallback : state().config;
 }
+
+std::string checkpointsPath() { return state().checkpointsFile; }
+
+bool timing() { return !state().active || state().stage == Stage::Timed; }
 
 bool disableVsync() { return state().active && state().vsyncOff; }
 

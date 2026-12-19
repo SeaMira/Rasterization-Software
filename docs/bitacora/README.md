@@ -19,6 +19,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [12](12-htb-reserva-de-pares.md) | HTB: reservar los pares de un átomo de una sola vez | hecho |
 | [14](14-perfilador-propio.md) | Estudio para un perfilador propio, y tiempos del híbrido corregidos en los resúmenes de Nsight | hecho |
 | [15](15-marcas-del-perfilador.md) | Marcas del perfilador en los pipelines: apagado no deja rastro | hecho |
+| [16](16-tiempo-de-gpu-por-pasada.md) | Tiempo de GPU por pasada, poses guardadas, y por qué snd y std van a dos velocidades | hecho |
 
 ## Cómo leer las entradas
 

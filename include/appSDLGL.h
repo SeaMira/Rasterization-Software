@@ -342,6 +342,7 @@ protected:
      */
     virtual void presentRenderImGui() const override
     {
+        PF_GL("GUI");
         Window::presentRenderImGui();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
