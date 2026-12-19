@@ -40,6 +40,9 @@ struct DrawSource
     const uint32_t*  poolIds = nullptr;
     const int32_t*   slotMap = nullptr;
     int atomsPerBlock = 0;
+    int width = 0;   ///< Of the screen
+    int height = 0;
+    bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
     unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i has the index firstLod + i
 };
 
@@ -48,7 +51,7 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
                                const OocConfig& config, int poolSlots, float visibilityThreshold);
 
 /** Constants of the raster and resolve kernels, ray set-up included. */
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height);
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles);
 
 /**
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount
@@ -71,10 +74,15 @@ void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream);
 
 /**
  * Rasterizes the resident blocks of the filtered list from entry *gpu.firstPhaseCount to its end.
- * @p bound is an upper bound of how many entries that is.
+ * @p bound is an upper bound of how many entries that is. The spheres that cover many pixels are
+ * left for rasterizeNear().
  */
 void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
                      unsigned long long* visibility, cudaStream_t stream);
+
+/** Rasterizes by tiles the spheres rasterizeBlocks() left; does nothing without source.nearTiles. */
+void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned long long* visibility,
+                   cudaStream_t stream);
 
 /** Rasterizes the LOD proxies, which are always resident. @p bound sizes the launch. */
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,

@@ -99,8 +99,14 @@ extern "C" void launchBlockRaster(
     const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
     unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
-    unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
+    OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     cudaStream_t stream);
+
+/** Draws the spheres that launchBlockRaster() left in the list of near spheres. */
+extern "C" void launchNearRaster(
+    const glm::vec4* d_pool, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    unsigned int width, unsigned int height, unsigned long long* d_visibility,
+    unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
 /** @p count sizes the launch; the kernel stops at min(*d_count, count). */
 extern "C" void launchLodRaster(
