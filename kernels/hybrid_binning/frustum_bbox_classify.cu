@@ -62,6 +62,31 @@ __device__ inline bool isCylinderInsideFrustum(const glm::vec3 pa,
     isOnOrForwardPlaneAABB(hybridCst.frustumPlanes[5], bbox3d);
 }
 
+/**
+ * Writes one (tile, primitive) pair per tile of the rectangle, clamped to the screen. The
+ * places are reserved with a single atomicAdd per primitive: a near sphere covers thousands of
+ * tiles, and one atomic per pair made every thread queue for the same counter.
+ * The counter keeps the real demand past maxPairs, so the host can grow the buffer.
+ */
+__device__ inline void emitPairs(BinningCounters* counters, unsigned long long* pairs, unsigned int maxPairs,
+                                 unsigned int idx, int tileMinX, int tileMinY, int tileMaxX, int tileMaxY)
+{
+    tileMinX = max(tileMinX, 0);
+    tileMinY = max(tileMinY, 0);
+    tileMaxX = min(tileMaxX, hybridCst.tilesX - 1);
+    tileMaxY = min(tileMaxY, hybridCst.tilesY - 1);
+    if (tileMinX > tileMaxX || tileMinY > tileMaxY) return;
+
+    const unsigned int count = (unsigned int)(tileMaxX - tileMinX + 1) * (unsigned int)(tileMaxY - tileMinY + 1);
+    unsigned int out = atomicAdd(&counters->pairs, count);
+    for (int ty = tileMinY; ty <= tileMaxY; ++ty) {
+        for (int tx = tileMinX; tx <= tileMaxX; ++tx, ++out) {
+            if (out >= maxPairs) return;
+            pairs[out] = ((unsigned long long)(ty * hybridCst.tilesX + tx) << 32) | (unsigned long long)idx;
+        }
+    }
+}
+
 __global__ void sphereFrustumBBoxClassifyKernel(
     const glm::vec4* __restrict__ spheres,
     unsigned int* __restrict__ smallSphereIndices,
@@ -104,20 +129,7 @@ __global__ void sphereFrustumBBoxClassifyKernel(
         int tileMinY = (int)(screenMin.y / TILE_SIZE);
         int tileMaxX = (int)(screenMax.x / TILE_SIZE);
         int tileMaxY = (int)(screenMax.y / TILE_SIZE);
-        if (tileMinX < 0) tileMinX = 0;
-        if (tileMinY < 0) tileMinY = 0;
-        if (tileMaxX >= hybridCst.tilesX) tileMaxX = hybridCst.tilesX - 1;
-        if (tileMaxY >= hybridCst.tilesY) tileMaxY = hybridCst.tilesY - 1;
-        for (int ty = tileMinY; ty <= tileMaxY; ++ty) {
-            for (int tx = tileMinX; tx <= tileMaxX; ++tx) {
-                unsigned int tileId = (unsigned int)(ty * hybridCst.tilesX + tx);
-                unsigned long long pair = ((unsigned long long)tileId << 32) | (unsigned long long)idx;
-                // Counts every pair even past maxPairs, so the host sees the real demand.
-                unsigned int outIdx = atomicAdd(&counters->pairs, 1u);
-                if (outIdx < maxPairs)
-                    d_tile_entity_pairs[outIdx] = pair;
-            }
-        }
+        emitPairs(counters, d_tile_entity_pairs, maxPairs, idx, tileMinX, tileMinY, tileMaxX, tileMaxY);
     }
 }
 
@@ -189,20 +201,7 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
         int tileMinY = (int)(screenMinY / TILE_SIZE);
         int tileMaxX = (int)(screenMaxX / TILE_SIZE);
         int tileMaxY = (int)(screenMaxY / TILE_SIZE);
-        if (tileMinX < 0) tileMinX = 0;
-        if (tileMinY < 0) tileMinY = 0;
-        if (tileMaxX >= hybridCst.tilesX) tileMaxX = hybridCst.tilesX - 1;
-        if (tileMaxY >= hybridCst.tilesY) tileMaxY = hybridCst.tilesY - 1;
-        for (int ty = tileMinY; ty <= tileMaxY; ++ty) {
-            for (int tx = tileMinX; tx <= tileMaxX; ++tx) {
-                unsigned int tileId = (unsigned int)(ty * hybridCst.tilesX + tx);
-                unsigned long long pair = ((unsigned long long)tileId << 32) | (unsigned long long)idx;
-                // Counts every pair even past maxPairs, so the host sees the real demand.
-                unsigned int outIdx = atomicAdd(&counters->pairs, 1u);
-                if (outIdx < maxPairs)
-                    d_tile_entity_pairs[outIdx] = pair;
-            }
-        }
+        emitPairs(counters, d_tile_entity_pairs, maxPairs, idx, tileMinX, tileMinY, tileMaxX, tileMaxY);
     }
 }
 

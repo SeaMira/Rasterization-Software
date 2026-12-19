@@ -175,11 +175,10 @@ void launchTiledStages(BinningResources* r, unsigned int numPairs, bool padded,
     const bool spheres = r->type == PrimitiveType::Sphere;
 
     nvtxRangePushA(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
-    sortPairs64AndBuildTileOffsets(
-        r->d_pairs, r->d_pairsSorted, numPairs, r->totalTiles, r->tileBits + (padded ? 1 : 0),
-        nullptr, r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
-        r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes,
-        r->d_tempScan, r->tempScanBytes, stream);
+    sortPairsAndEncodeRuns(
+        r->d_pairs, r->d_pairsSorted, numPairs, r->tileBits + (padded ? 1 : 0),
+        r->d_runTileId, r->d_runCount, r->d_numRuns,
+        r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes, stream);
 
     // The run count stays on the device: scanning up to its upper bound gives the
     // same offsets for the valid runs, and the expand kernel reads the real count.
