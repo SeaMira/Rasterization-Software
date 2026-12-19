@@ -107,13 +107,13 @@ __global__ void smallCylinderRasterKernel(
 
     #pragma unroll 4
     for (int i = 0; i < 4; i++) {
-        projectedPoints[i].x = int(fmaf(projectedPoints[i].x, 0.5f, 0.5f) * hybridCst.screenWidth);
-        projectedPoints[i].y = int(fmaf(projectedPoints[i].y, 0.5f, 0.5f) * hybridCst.screenHeight);
+        projectedPoints[i].x = fmaf(projectedPoints[i].x, 0.5f, 0.5f) * hybridCst.screenWidth;
+        projectedPoints[i].y = fmaf(projectedPoints[i].y, 0.5f, 0.5f) * hybridCst.screenHeight;
 
-        minY = min(minY, __float2int_rd(projectedPoints[i].y));
-        maxY = max(maxY, __float2int_ru(projectedPoints[i].y));
-        minX = min(minX, __float2int_rd(projectedPoints[i].x));
-        maxX = max(maxX, __float2int_ru(projectedPoints[i].x));
+        minY = min(minY, int(projectedPoints[i].y));
+        maxY = max(maxY, int(projectedPoints[i].y));
+        minX = min(minX, int(projectedPoints[i].x));
+        maxX = max(maxX, int(projectedPoints[i].x));
     }
 
     // ---- Point fallback for sub-pixel cylinders -----------------------------
@@ -143,10 +143,11 @@ __global__ void smallCylinderRasterKernel(
     const float effRadius = rc::effectiveCylinderRadius(camera, pa, pb, radius);
     const unsigned int id = rc::makePrimitiveId(true, false, cylIdx);
 
-    for (int py = fminf(hybridCst.screenHeight - 1, maxY); py >= fmaxf(0, minY); --py) {
-        const float fpy = float(py) + rc::kPixelCenter;
-
-        // Span of the projected quad on this row
+    for (int py = min(hybridCst.screenHeight - 1, maxY + 1); py >= max(0, minY - 1); --py) {
+        // Span of the quad over a band one pixel above and below the row center. The ray test
+        // decides each pixel; a span of the center line alone cuts the edges of the tube.
+        const float bandLo = float(py) + rc::kPixelCenter - 1.0f;
+        const float bandHi = bandLo + 2.0f;
         float rowMinX = float(hybridCst.screenWidth);
         float rowMaxX = -1.0f;
 
@@ -154,14 +155,13 @@ __global__ void smallCylinderRasterKernel(
         for (int i = 0; i < 4; ++i) {
             const glm::vec2 a = projectedPoints[i];
             const glm::vec2 b = projectedPoints[(i + 1) % 4];
-            // >= / < avoids counting shared vertices twice
-            const bool crossing = (a.y <= fpy && b.y > fpy) || (b.y <= fpy && a.y > fpy);
-            if (crossing) {
-                const float s = (fpy - a.y) / (b.y - a.y);
-                const float crossX = a.x + s * (b.x - a.x);
-                rowMinX = min(rowMinX, crossX);
-                rowMaxX = max(rowMaxX, crossX);
-            }
+            if (fmaxf(a.y, b.y) < bandLo || fminf(a.y, b.y) > bandHi) continue;
+            const float dy = b.y - a.y;
+            const float slope = fabsf(dy) > 1e-6f ? (b.x - a.x) / dy : 0.0f;
+            const float xa = a.x + (fminf(fmaxf(a.y, bandLo), bandHi) - a.y) * slope;
+            const float xb = b.x + (fminf(fmaxf(b.y, bandLo), bandHi) - b.y) * slope;
+            rowMinX = fminf(rowMinX, fminf(xa, xb));
+            rowMaxX = fmaxf(rowMaxX, fmaxf(xa, xb));
         }
 
         const int startX = max(0, int(floor(rowMinX)));
