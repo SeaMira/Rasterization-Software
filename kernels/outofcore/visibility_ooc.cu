@@ -2,11 +2,11 @@
  * @file visibility_ooc.cu
  * @brief Visibility-buffer rasterization of the out-of-core pipeline.
  *
- * Spheres write (view depth << 32 | list index) into a 64-bit buffer with one
- * atomicMin; a resolve pass reads the winner, rebuilds the hit and shades it. The
- * list index points into the per-frame draw list (streamed atoms followed by LOD
- * proxies), so the resolve never touches the block pool: a slot may be reused by
- * the next frame's upload without affecting the frame that is being resolved.
+ * Spheres write (view depth << 32 | atom index) into a 64-bit buffer with one atomicMin; a
+ * resolve pass reads the winner, rebuilds the hit and shades it. The index is the position of
+ * the atom in the block pool, or firstLod + i for the LOD proxy i. No list of atoms is copied:
+ * the raster walks the filtered block list and reads the pool. Because the resolve reads the
+ * pool too, a slot may only be overwritten after the resolve (StreamingManager::markFrameEnd).
  * Ray and shading code is shared with the other CUDA pipelines (common/raycast.cuh).
  */
 
@@ -41,20 +41,10 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 
 // ─────────────────── Raster ───────────────────
 
-__global__ void sphereRasterOocKernel(
-    const glm::vec4*    __restrict__ atoms,
-    unsigned int                     count,
-    const unsigned int* __restrict__ d_count,
-    unsigned int                     idBase,
-    unsigned long long* __restrict__ visibility,
-    unsigned int*       __restrict__ rasterAtomCount)
+/** Writes one sphere into the visibility buffer. @return true if it owned a pixel when it was drawn. */
+__device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int index,
+                                             unsigned long long* visibility)
 {
-    const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= (d_count ? min(*d_count, count) : count)) return;
-
-    const glm::vec4 atom = atoms[idx];
-    if (atom.w <= 0.0f) return;  // Unused entry of the draw list
-
     const glm::vec3 pos = glm::vec3(atom);
     const rc::RayCamera cam = oocRasterCst.camera;
     // Raster and resolve must agree on the radius (thin spheres are widened to ~1 px).
@@ -63,7 +53,7 @@ __global__ void sphereRasterOocKernel(
     const glm::vec3 c = glm::vec3(oocRasterCst.view * glm::vec4(pos, 1.0f));
 
     float sxMin, sxMax, syMin, syMax;
-    if (!rc::sphereSlopes(c, rad, sxMin, sxMax, syMin, syMax)) return;
+    if (!rc::sphereSlopes(c, rad, sxMin, sxMax, syMin, syMax)) return false;
     // ndc = P00 * (x / zf) - P20, and the same for y.
     const glm::mat4& proj = oocRasterCst.proj;
     // One pixel of padding keeps the box conservative.
@@ -73,7 +63,7 @@ __global__ void sphereRasterOocKernel(
     const float maxX = fminf(1.0f, fmaf(proj[0][0], sxMax, -proj[2][0]) + padX);
     const float minY = fmaxf(-1.0f, fmaf(proj[1][1], syMin, -proj[2][1]) - padY);
     const float maxY = fminf(1.0f, fmaf(proj[1][1], syMax, -proj[2][1]) + padY);
-    if (!(maxX > minX && maxY > minY)) return;
+    if (!(maxX > minX && maxY > minY)) return false;
 
     const int W = oocRasterCst.screenWidth;
     const int H = oocRasterCst.screenHeight;
@@ -82,9 +72,8 @@ __global__ void sphereRasterOocKernel(
     const int screenMaxX = min(W, __float2int_ru(fmaf(maxX, 0.5f, 0.5f) * W));
     const int screenMaxY = min(H, __float2int_ru(fmaf(maxY, 0.5f, 0.5f) * H));
 
-    const unsigned int id = rc::makePrimitiveId(false, false, idBase + idx);
+    const unsigned int id = rc::makePrimitiveId(false, false, index);
 
-    // Count only atoms that actually own at least one pixel when they are drawn.
     bool wrote = false;
     for (int py = screenMinY; py < screenMaxY; py++) {
         for (int px = screenMinX; px < screenMaxX; px++) {
@@ -97,23 +86,81 @@ __global__ void sphereRasterOocKernel(
         }
     }
 
-    if (wrote) atomicAdd(rasterAtomCount, 1u);
+    return wrote;
 }
 
-extern "C" void launchSphereRasterOoc(
-    const glm::vec4*    d_atoms,
-    unsigned int        count,
-    const unsigned int* d_count,
-    unsigned int        idBase,
-    unsigned long long* d_visibility,
-    unsigned int*       d_rasterAtomCount,
-    cudaStream_t        stream)
+/**
+ * Entries [*d_first, *d_last) of the filtered block list, straight from the pool. Each entry gets
+ * ceil(atomsPerBlock / 256) thread groups. Blocks that are not resident are only counted.
+ */
+__global__ void blockRasterKernel(
+    const glm::vec4*    __restrict__ pool,
+    const int32_t*      __restrict__ slotMap,
+    const unsigned int* __restrict__ filteredBlockIds,
+    const unsigned int* __restrict__ d_first,
+    const unsigned int* __restrict__ d_last,
+    const unsigned int* __restrict__ blockAtomCounts,
+    unsigned int                     atomsPerBlock,
+    unsigned long long* __restrict__ visibility,
+    unsigned int*       __restrict__ rasterAtomCount,
+    unsigned int*       __restrict__ activeCount,
+    unsigned int*       __restrict__ missingCount)
+{
+    const unsigned int groups = (atomsPerBlock + blockDim.x - 1) / blockDim.x;
+    const unsigned int entry = *d_first + blockIdx.x / groups;
+    if (entry >= *d_last) return;
+    const unsigned int group = blockIdx.x % groups;
+    const bool leader = group == 0 && threadIdx.x == 0;
+
+    const unsigned int bid = filteredBlockIds[entry];
+    const int32_t slot = slotMap[bid];
+    if (slot < 0) {
+        if (leader) atomicAdd(missingCount, 1u);
+        return;
+    }
+    const unsigned int count = min(blockAtomCounts[bid], atomsPerBlock);
+    if (leader) atomicAdd(activeCount, count);
+    const unsigned int i = group * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+
+    const unsigned int index = static_cast<unsigned int>(slot) * atomsPerBlock + i;
+    if (rasterSphere(pool[index], index, visibility)) atomicAdd(rasterAtomCount, 1u);
+}
+
+extern "C" void launchBlockRaster(
+    const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
+    const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
+    unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
+    unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
+    cudaStream_t stream)
+{
+    if (entryBound == 0) return;
+    blockRasterKernel<<<entryBound * ((atomsPerBlock + 255) / 256), 256, 0, stream>>>(
+        d_pool, d_slotMap, d_filteredBlockIds, d_first, d_last, d_blockAtomCounts, atomsPerBlock,
+        d_visibility, d_rasterAtomCount, d_activeCount, d_missingCount);
+}
+
+/** The LOD proxies, whose index in the visibility buffer is firstLod + i. */
+__global__ void lodRasterKernel(
+    const glm::vec4*    __restrict__ atoms,
+    unsigned int                     count,
+    const unsigned int* __restrict__ d_count,
+    unsigned int                     firstLod,
+    unsigned long long* __restrict__ visibility,
+    unsigned int*       __restrict__ rasterAtomCount)
+{
+    const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= min(*d_count, count)) return;
+    if (rasterSphere(atoms[idx], firstLod + idx, visibility)) atomicAdd(rasterAtomCount, 1u);
+}
+
+extern "C" void launchLodRaster(
+    const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int firstLod,
+    unsigned long long* d_visibility, unsigned int* d_rasterAtomCount, cudaStream_t stream)
 {
     if (count == 0) return;
-    const dim3 block(256);
-    const dim3 grid((count + block.x - 1) / block.x);
-    sphereRasterOocKernel<<<grid, block, 0, stream>>>(
-        d_atoms, count, d_count, idBase, d_visibility, d_rasterAtomCount);
+    lodRasterKernel<<<(count + 255) / 256, 256, 0, stream>>>(
+        d_atoms, count, d_count, firstLod, d_visibility, d_rasterAtomCount);
 }
 
 // ─────────────────── Resolve ───────────────────
@@ -128,8 +175,11 @@ __device__ inline glm::vec3 unpackRgb(unsigned int rgb)
 template <bool Aux>
 __global__ void resolveOocKernel(
     const unsigned long long* __restrict__ visibility,
-    const glm::vec4*          __restrict__ atoms,
-    const unsigned int*       __restrict__ info,
+    const glm::vec4*          __restrict__ pool,
+    const unsigned int*       __restrict__ poolIds,
+    const glm::vec4*          __restrict__ lodAtoms,
+    const unsigned int*       __restrict__ lodInfo,
+    unsigned int                           firstLod,
     const unsigned int*       __restrict__ colors,  // per original atom, or null
     cudaSurfaceObject_t                    colorImage,
     cudaSurfaceObject_t                    viewDepthImage,
@@ -147,9 +197,9 @@ __global__ void resolveOocKernel(
 
     if (word != rc::kEmptyVisibility) {
         const unsigned int idx = rc::primitiveIndex(rc::visibilityPrimitive(word));
-        const glm::vec4 atom = atoms[idx];
-        const unsigned int tag = info[idx];
-        const bool proxy = (tag & OOC_INFO_PROXY_BIT) != 0u;
+        const bool proxy = idx >= firstLod;
+        const glm::vec4 atom = proxy ? lodAtoms[idx - firstLod] : pool[idx];
+        const unsigned int tag = proxy ? lodInfo[idx - firstLod] : poolIds[idx];
 
         glm::vec3 base = rc::atomColor();
         if (proxy)
@@ -180,8 +230,11 @@ __global__ void resolveOocKernel(
 
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility,
-    const glm::vec4*          d_atoms,
-    const unsigned int*       d_info,
+    const glm::vec4*          d_pool,
+    const unsigned int*       d_poolIds,
+    const glm::vec4*          d_lodAtoms,
+    const unsigned int*       d_lodInfo,
+    unsigned int              firstLod,
     const unsigned int*       d_colors,
     unsigned int              width,
     unsigned int              height,
@@ -195,10 +248,12 @@ extern "C" void launchResolveOoc(
     const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
     if (auxiliary)
         resolveOocKernel<true><<<grid, block, 0, stream>>>(
-            d_visibility, d_atoms, d_info, d_colors, colorImage, viewDepthImage, entityImage);
+            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_colors,
+            colorImage, viewDepthImage, entityImage);
     else
         resolveOocKernel<false><<<grid, block, 0, stream>>>(
-            d_visibility, d_atoms, d_info, d_colors, colorImage, viewDepthImage, entityImage);
+            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_colors,
+            colorImage, viewDepthImage, entityImage);
 }
 
 // ─────────────────── HiZ ───────────────────

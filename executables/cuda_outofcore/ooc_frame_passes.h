@@ -4,7 +4,8 @@
  *
  * Order within a frame (see OutOfCoreRenderer::render):
  *   constants -> clear -> traverseOctree -> [host sync: counts] -> cullByOcclusion
- *   -> requests and draw list -> raster -> resolve -> HiZ for the next frame.
+ *   -> raster of the listed blocks and the LOD proxies -> second HiZ phase (if the method has
+ *   one) or HiZ for the next frame -> resolve.
  */
 
 #ifndef OOC_FRAME_PASSES_H
@@ -21,12 +22,25 @@
 namespace ooc
 {
 
-/** HiZ pyramid of the previous frame; texture == 0 when occlusion by HiZ is unavailable. */
+/** Reduced depth image; texture == 0 when occlusion by HiZ is unavailable. */
 struct HizView
 {
     cudaTextureObject_t texture = 0;
+    cudaSurfaceObject_t surface = 0;
     int width = 0;
     int height = 0;
+    int screenWidth = 0;
+    int screenHeight = 0;
+};
+
+/** Where the streamed atoms live and how the visibility buffer numbers them. */
+struct DrawSource
+{
+    const glm::vec4* pool = nullptr;
+    const uint32_t*  poolIds = nullptr;
+    const int32_t*   slotMap = nullptr;
+    int atomsPerBlock = 0;
+    unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i has the index firstLod + i
 };
 
 /** Constants of the culling kernels for @p camera (uploaded with uploadOocConstants). */
@@ -38,41 +52,45 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height);
 
 /**
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount
- * and the LOD part of the draw list. @p oneOnHost is pinned memory holding the value 1.
+ * and gpu.lodActiveAtoms. @p oneOnHost is pinned memory holding the value 1.
  */
 void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* oneOnHost,
                     cudaStream_t stream);
 
 /**
- * Sorts the visible blocks front to back and filters them with the occlusion method
- * into gpu.filteredBlockIds / filteredCount. The passes read the number of visible
+ * Filters the visible blocks with the occlusion method into gpu.filteredBlockIds / filteredCount,
+ * sorted front to back first when the method needs an order (the probabilistic ones). The passes read the number of visible
  * blocks on the device; @p bound is an upper bound of it that sizes the sort and the
  * launches (the count read back by the stream version, the size of a bucket in a graph).
  */
 void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const HizView& hiz,
                      unsigned int bound, cudaStream_t stream);
 
-/** Zeroes the counters of requests, active atoms and drawn atoms that the passes below fill. */
+/** Zeroes the counters that the raster passes below fill. */
 void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream);
 
 /**
- * Asks for the filtered blocks that are not resident and gathers the resident ones
- * into the streamed part of the draw list. @p blockBound bounds the filtered count.
+ * Rasterizes the resident blocks of the filtered list from entry *gpu.firstPhaseCount to its end.
+ * @p bound is an upper bound of how many entries that is.
  */
-void buildDrawList(const GpuResources& gpu, const StreamingManager& streaming,
-                   unsigned int blockBound, int maxRequestsPerFrame, cudaStream_t stream);
+void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
+                     unsigned long long* visibility, cudaStream_t stream);
 
-/** Rasterizes the streamed part of the draw list (@p blockBound entries of the filtered list). */
-void rasterizeStreamed(const GpuResources& gpu, unsigned int blockBound, int atomsPerBlock,
-                       unsigned long long* visibility, cudaStream_t stream);
+/** Rasterizes the LOD proxies, which are always resident. @p bound sizes the launch. */
+void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
+                  unsigned long long* visibility, cudaStream_t stream);
+
+/** Reduces the depth drawn so far into the HiZ. */
+void updateHiz(const HizView& hiz, const unsigned long long* visibility, cudaStream_t stream);
 
 /**
- * Rasterizes the LOD proxies, which do not depend on streaming and are always drawn.
- * @p lodBound sizes the launch; with @p onDevice the real count is read from the device
- * (gpu.lodActiveCount), otherwise @p lodBound is the count.
+ * Second HiZ phase, after the first one was rasterized: rebuilds the HiZ from it and marks the
+ * end of the first list. Then testRejected() and rasterizeBlocks() add what came into view.
  */
-void rasterizeLod(const GpuResources& gpu, unsigned int lodBound, bool onDevice,
-                  unsigned long long* visibility, cudaStream_t stream);
+void beginSecondPhase(const GpuResources& gpu, const HizView& hiz, const unsigned long long* visibility,
+                      cudaStream_t stream);
+/** Tests the blocks the first phase hid against the new HiZ. @p bound sizes the launch. */
+void testRejected(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream);
 
 } // namespace ooc
 

@@ -21,7 +21,7 @@ void upload(DeviceBuffer<T>& buffer, const std::vector<T>& host)
 
 } // namespace
 
-void GpuResources::create(const PreprocessResult& prep, int activeAtoms, int maxRequestsPerFrame)
+void GpuResources::create(const PreprocessResult& prep)
 {
     destroy();
 
@@ -29,7 +29,6 @@ void GpuResources::create(const PreprocessResult& prep, int activeAtoms, int max
     const std::size_t numNodes  = prep.octreeNodes.size();
     maxBlocks      = static_cast<int>(numBlocks);
     maxOctreeNodes = static_cast<int>(numNodes);
-    maxActiveAtoms = activeAtoms;
 
     upload(octree, prep.octreeNodes);
     upload(blockIndexBuffer, prep.blockIndexBuffer);
@@ -58,15 +57,17 @@ void GpuResources::create(const PreprocessResult& prep, int activeAtoms, int max
     filteredCount.allocate(1);
     hizPassFlags.allocate(numBlocks);
 
-    requestBuffer.allocate(static_cast<std::size_t>(maxRequestsPerFrame));
-    requestCount.allocate(1);
+    rejected.allocate(numBlocks);
+    rejectedCount.allocate(1);
+    firstPhaseCount.allocate(1);
 
     lodTotalAtoms     = static_cast<int>(prep.lodAtoms.size());
     maxLodActiveAtoms = std::max(lodTotalAtoms, 1);  // worst case: every proxy is visible
-    drawAtoms.allocate(static_cast<std::size_t>(maxActiveAtoms) + maxLodActiveAtoms);
-    drawInfo.allocate(static_cast<std::size_t>(maxActiveAtoms) + maxLodActiveAtoms);
+    lodActiveAtoms.allocate(static_cast<std::size_t>(maxLodActiveAtoms));
+    lodActiveInfo.allocate(static_cast<std::size_t>(maxLodActiveAtoms));
     activeCount.allocate(1);
     rasterAtomCount.allocate(1);
+    missingCount.allocate(1);
     upload(lodAtoms, prep.lodAtoms);
     upload(lodInfo, prep.lodInfo);
     lodActiveCount.allocate(1);
@@ -84,8 +85,9 @@ std::size_t GpuResources::deviceBytes() const
            visibleBlockIds.bytes() + visibleBlockCount.bytes() +
            depthKeys.bytes() + sortedKeys.bytes() + sortedBlockIds.bytes() + sortTemp.bytes() +
            depthInfo.bytes() + filteredBlockIds.bytes() + filteredCount.bytes() + hizPassFlags.bytes() +
-           requestBuffer.bytes() + requestCount.bytes() +
-           drawAtoms.bytes() + drawInfo.bytes() + activeCount.bytes() + rasterAtomCount.bytes() +
+           rejected.bytes() + rejectedCount.bytes() + firstPhaseCount.bytes() +
+           activeCount.bytes() + rasterAtomCount.bytes() + missingCount.bytes() +
+           lodActiveAtoms.bytes() + lodActiveInfo.bytes() +
            lodAtoms.bytes() + lodInfo.bytes() + lodActiveCount.bytes();
 }
 

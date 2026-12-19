@@ -34,29 +34,31 @@ La implementación combina ideas de dos papers:
 │  1. GPU: Frustum culling BFS sobre octree               │
 │     → Lista de block IDs visibles                        │
 │                                                          │
-│  2. GPU: Ordenar por profundidad (CUB radix sort)        │
-│     → Calcular profundidad + área proyectada             │
+│  2. GPU: Oclusión (Hi-Z; la probabilística es opcional)  │
+│     → Lista de bloques a dibujar + lista de rechazados   │
 │                                                          │
-│  3. GPU: Occlusion (probabilístico / HiZ)                │
-│     v_c = (1 - D_c) · v_{c-1}, filtrar v_c < umbral     │
-│     → Lista filtrada de block IDs                        │
+│  3. Con hiz_two_phase, después de dibujar: se repite la  │
+│     prueba a los rechazados con la profundidad de ESTE   │
+│     frame y se dibujan los que aparecen                  │
 │                                                          │
 │  4. Hilo de E/S + copy stream (en paralelo, sin esperar) │
 │     → Los bloques leídos del disco se suben al pool      │
 │     → El render stream espera solo ese evento y publica  │
 │       los cambios del slot map                           │
 │                                                          │
-│  5. GPU: Generar requests (bloques no en pool)           │
-│     → Construir la lista de dibujo (átomos + LOD)        │
-│     → Rasterizar esferas en un visibility buffer de      │
-│       64 bits (profundidad << 32 | índice) con atomicMin │
+│  5. GPU: Rasterizar los bloques leyendo el pool          │
+│     → Sin copiar átomos: cada grupo de hilos toma un     │
+│       bloque de la lista y lee su slot                   │
+│     → Visibility buffer de 64 bits                       │
+│       (profundidad << 32 | posición) con atomicMin       │
 │     → Resolve: sombrea cada píxel y escribe las texturas │
 │       del Renderer (color, y profundidad/entidad si se   │
 │       piden)                                             │
 │                                                          │
 │  6. CPU, uno o dos frames después y sin esperar: las     │
-│     lecturas del frame refrescan el LRU y encolan los    │
-│     requests en el hilo de E/S                           │
+│     lista del frame refresca el LRU y encola los bloques │
+│     que faltan, los de más pantalla primero, y luego     │
+│     los que verá la cámara dentro de unos frames         │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -72,7 +74,8 @@ include/outofcore/
   parallel_for.h         – Pool de hilos pequeño para el preprocesado
   preprocessor.h         – Pipeline de preprocesamiento completo
   async_block_loader.h   – Hilo de E/S + anillo de staging pinned
-  streaming_manager.h    – LRU, copy stream y eventos
+  streaming_manager.h    – LRU, copy stream, eventos y prioridades
+  prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
 
 src/outofcore/
   block_file_io.cpp      – Implementación de I/O binario
@@ -81,10 +84,11 @@ src/outofcore/
   preprocessor.cpp       – Orden de átomos (BVH o Morton) → bloques → jerarquía → LOD
   async_block_loader.cpp – Lectura de disco en un hilo dedicado
   streaming_manager.cpp  – Gestión del pool con LRU
+  prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
 
 kernels/outofcore/
-  outofcore_kernels.cu   – Kernels: frustum cull, depth/area, occlusion,
-                           requests, lista de dibujo
+  outofcore_kernels.cu   – Kernels: frustum cull, depth/area, oclusión (Hi-Z
+                           en una o dos fases, probabilística)
   visibility_ooc.cu      – Visibility buffer: raster de esferas, resolve, HiZ
   streaming_scatter.cu   – Reparto del staging a los slots del pool
   ooc_raster_constants.h – Constantes del raster/resolve (usa common/raycast.cuh)
@@ -94,7 +98,8 @@ executables/cuda_outofcore/
   outofcore_renderer.*   – OutOfCoreRenderer (implementa render::Renderer):
                            escena, frames en vuelo, GUI
   ooc_frame_passes.*     – Los pasos de GPU de un frame (cull, oclusión,
-                           lista de dibujo, raster) y sus constantes
+                           raster, segunda fase) y sus constantes
+  ooc_graph.*            – Los mismos pasos como CUDA graphs
   ooc_gpu_resources.*    – Buffers de dispositivo independientes de la pantalla
   ooc_targets.*          – Texturas GL compartidas con CUDA (color, profundidad, entidad)
   ooc_stats_log.*        – CSV de estadísticas por lote y de preprocesado/VRAM
@@ -278,14 +283,15 @@ Un solo pool basta (no hay doble buffer ni copia de deltas). Como el host ya no
 espera a la GPU al final del frame, la seguridad la da el orden en la GPU:
 
 - El kernel de scatter que sobrescribe slots espera (`cudaStreamWaitEvent`) al
-  evento `markFrameEnd` del frame anterior, que se registra justo después de
-  construir la lista de dibujo (lo último que lee el pool y el slot map). Ningún
+  evento `markFrameEnd` del frame anterior, que se registra justo después del
+  resolve (lo último que lee el pool). Ningún
   kernel de un frame anterior puede estar leyendo un slot que se reasigna.
 - Los kernels del frame siguiente corren después de `publishUploads()`: solo ven
   slots consistentes.
-- El resolve y el raster no leen el pool: leen la **lista de dibujo** del frame
-  (átomos + palabra de info), que el frame siguiente solo sobrescribe después en
-  el mismo stream. Un slot evicto nunca lo usa un frame que aún lo referencie.
+- El raster y el resolve leen los átomos del **pool**: la posición en el pool es el
+  índice que se guarda en el visibility buffer. Por eso el evento va después del
+  resolve. Antes se copiaban los átomos a una lista de dibujo; ver la entrada 11 de
+  la bitácora para lo que se ahorra.
 - El LRU de la CPU solo decide a quién evictar: un slot cuyo bloque estuvo en la
   lista visible del último frame consumido se conserva; si todos se conservan, el
   bloque recién leído se descarta (`dropped`) y se volverá a pedir.
@@ -296,13 +302,11 @@ espera a la GPU al final del frame, la seguridad la da el orden en la GPU:
 ### Tamaño mínimo del pool
 
 `max_block_pool_slots` fija cuántos bloques caben en GPU y cuántos puede dibujar
-un frame (la lista se trunca a los `min(visibles, slots)` más cercanos). Para ver
-toda la escena de una vez necesita al menos tantos slots como bloques filtrados
+un frame. Para ver toda la escena de una vez necesita al menos tantos slots como bloques filtrados
 por frame (`avg_numFiltered` / `max_numFiltered` del CSV de lotes); la escena
 `package_552k` tiene 1078 bloques de 512 átomos, así que cualquier pool >= 1078
 la contiene entera. Con un pool menor el programa funciona pero muestra solo los
-bloques más cercanos y recarga continuamente (`dropped` crece cuando llegan más
-bloques por frame que slots evictables). Un pool de 1 slot es válido pero solo
+bloques que más pantalla ocupan (`stream_priorities`). Un pool de 1 slot es válido pero solo
 sirve para pruebas funcionales. `max_requests_per_frame` debe ser >= 1.
 
 ## Sincronizaciones host por frame
@@ -311,8 +315,8 @@ sirve para pruebas funcionales. `max_requests_per_frame` debe ser >= 1.
 |------|-------|---------------------|
 | 1 | Tras el BFS del octree | Los contadores de bloques visibles y de átomos LOD dimensionan el radix sort y los lanzamientos siguientes. Se leen juntos en una sola espera. |
 
-Con la opción **CUDA graph** (casilla "CUDA graph (no host sync)", `--cuda-graph` o
-`RS_CUDA_GRAPH=1`; apagada por defecto, ver más abajo) esa espera desaparece.
+Con la opción **CUDA graph** (casilla "CUDA graph (no host sync)", encendida por defecto;
+`--cuda-graph 0` o `RS_CUDA_GRAPH=0` la apagan) esa espera desaparece.
 
 Ya no hay sincronización al final del frame. Las texturas de GL se mapean en el
 stream justo antes del resolve y se desmapean en el mismo stream, de modo que el
@@ -323,11 +327,8 @@ la GPU va más atrasada, `render` espera al más antiguo). Con cámara quieta el
 frame no tiene ninguna espera de host.
 
 Todo lo demás es asíncrono: el número de bloques filtrados se lee en el device
-(`if (idx >= *d_filteredCount) return;`), la lista activa tiene un layout fijo
-(`blockBound × atomsPerBlock`, las entradas no usadas son átomos de radio 0
-que el rasterizador descarta en su primer test), la lista
-de requests no necesita `sort+unique` (cada bloque pertenece a una sola hoja, no
-hay duplicados) y la oclusión HiZ+probabilística usa un flag por bloque en vez
+(`if (idx >= *d_filteredCount) return;`), la lista de bloques que faltan es la misma lista
+visible, que la CPU compara con su copia del slot map, y la oclusión usa un flag por bloque en vez
 de compactar, ordenar y leer el número de supervivientes. El ordenamiento por
 profundidad usa `cub::DeviceRadixSort` con memoria temporal preasignada, sin
 `cudaMalloc`/`cudaFree` por frame. El `cudaDeviceSynchronize` que queda está
@@ -335,19 +336,20 @@ en `setScene` (solo para que `cudaMemGetInfo` vea todas las reservas).
 
 ## CUDA graph (sin sincronización por frame)
 
-Opcional y apagado por defecto; se puede cambiar en ejecución. La parte de GPU de un frame
+Encendido por defecto; se puede cambiar en ejecución. La parte de GPU de un frame
 con cámara en movimiento son dos lanzamientos de grafo (`ooc_graph.*`):
 
 1. **Grafo de culling**: el BFS del octree (todos los niveles) y, a continuación, un
    nodo condicional *switch* que elige, según el número de bloques visibles que está en
    el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxBlocks`):
-   ordenar por profundidad, profundidad + área y oclusión. Las claves de relleno del sort
-   valen +infinito, así que quedan al final y los kernels leen el conteo real del device.
+   profundidad + área y oclusión (y ordenar por profundidad, solo con los métodos
+   probabilísticos).
 2. `publishUploads()` en el stream: el render stream espera al copy stream y aplica el
    slot map, igual que antes.
 3. **Grafo de dibujo**: pone a cero los contadores y, según el número de bloques filtrados,
-   un *switch* con requests, lista de dibujo y raster de los bloques; el raster de los
-   proxies LOD va en paralelo y lee su conteo en el device. Después, `markFrameEnd()`.
+   un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo y lee
+   su conteo en el device. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
+   otro *switch* con el raster de los bloques recuperados. Después del resolve, `markFrameEnd()`.
 
 El streaming no entra en el grafo: el host sigue decidiendo qué subir (`beginUploads`,
 LRU, hilo de E/S) y los eventos y su orden son los de "Seguridad de los slots". El
@@ -356,19 +358,44 @@ espera, los resultados de un frame (para el LRU y las estadísticas) llegan uno 
 frames más tarde que con la sincronización. Con cámara quieta solo se lanza el grafo de
 dibujo (la lista de bloques y los proxies siguen en el device, y sus conteos también).
 
-Los cinco métodos de oclusión caben en el grafo; si el grafo no se puede construir, la
+Todos los métodos de oclusión caben en el grafo; si el grafo no se puede construir, la
 GUI lo dice y se usa el camino con stream. Los grafos guardan punteros: se reconstruyen tras
 `setScene` y `resize`.
 
 ## Visibility buffer y HiZ
 
 El raster escribe una palabra de 64 bits por píxel: `profundidad de vista << 32 |
-índice en la lista de dibujo` (ver `kernels/common/raycast.cuh`). Un `atomicMin`
+posición en el pool` (o, para un proxy, `slots × átomos por bloque + i`; ver `kernels/common/raycast.cuh`). Un `atomicMin`
 mantiene juntos profundidad e índice. La profundidad es la distancia al plano de
 la cámara, la misma que reportan las demás pipelines CUDA. El HiZ se construye
 desde esa misma palabra (máximo por tesela, +infinito si hay algún píxel vacío) y
 se compara con `clip.w` de las esquinas del AABB de cada bloque; un bloque que
 llega al plano de la cámara nunca se descarta por HiZ.
+
+La prueba mira **todas** las casillas del Hi-Z que toca el bloque, con un píxel de margen. La versión
+anterior miraba solo 5 (el centro y las esquinas) y borraba átomos visibles.
+
+### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
+
+| Método | Qué hace | Exacto con la cámara en movimiento |
+|---|---|---|
+| `none` | dibuja todo lo que está en la vista | sí |
+| `hiz` | prueba contra la profundidad del frame anterior | no: lo que se destapa aparece un frame tarde |
+| `hiz_two_phase` (por defecto) | como `hiz`, y repite la prueba a los rechazados con la profundidad de este frame | sí |
+| `hiz_probabilistic`, `probabilistic`, `probabilistic_overlap` | estiman la visibilidad por densidad; no son conservadores | no |
+
+Cambiar de método no reconstruye el renderer ni gasta nada en los que no se usan.
+
+## Streaming: qué se lee primero
+
+* **Prioridades** (`stream_priorities`): se piden primero los bloques que más pantalla ocupan y, si no
+  caben todos, se conservan solo los mejores.
+* **Precarga** (`prefetch`): cada 4 frames la CPU extrapola la cámara 12 frames, recorre la jerarquía y
+  pide los bloques que faltarán. Solo usa el espacio que dejan los pedidos normales y slots libres o
+  sin usar desde hace 60 frames.
+* **Carga inicial** (`outofcore.preload`, apagada por defecto): llena el pool antes del primer frame.
+
+Las dos primeras están encendidas por defecto y se cambian en la GUI o con `--toggle`.
 
 ## Cámara quieta y LOD
 
@@ -382,7 +409,7 @@ mientras la cámara siguiera quieta. El número de proxies LOD
 se recuerda en el host junto con la cota de bloques. (Antes ese número se ponía
 a 0 en esos frames y los átomos LOD desaparecían; el rasterizado de LOD dependía
 de un contador local al frame que solo se calculaba en la rama de culling
-completo.) Los requests se siguen generando cada frame, así que los bloques que
+completo.) Los bloques que faltan se siguen pidiendo cada frame, así que los que
 llegan por streaming aparecen aunque la cámara no se mueva.
 
 ## Occlusion probabilístico

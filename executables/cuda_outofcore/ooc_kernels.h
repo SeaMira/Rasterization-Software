@@ -66,10 +66,18 @@ extern "C" void launchProbabilisticOcclusionOverlap(
     const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
+/** With @p d_rejected (may be null) the hidden blocks are kept there, as indices into d_depthInfo. */
 extern "C" void launchHizOcclusionCull(
     const OocBlockDepthInfo* d_depthInfo,
     const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
+    unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount,
+    unsigned int* d_rejected, unsigned int* d_rejectedCount, cudaStream_t stream);
+
+/** Appends to the filtered list the rejected blocks that the given HiZ does not hide. */
+extern "C" void launchHizRetest(
+    const OocBlockDepthInfo* d_depthInfo, const unsigned int* d_rejected, const unsigned int* d_rejectedCount,
+    unsigned int bound, cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
 extern "C" void launchHizProbabilisticOcclusion(
@@ -79,19 +87,6 @@ extern "C" void launchHizProbabilisticOcclusion(
     unsigned int* d_hizPassFlags,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
-extern "C" void launchComputeBlockRequests(
-    const unsigned int* d_filteredBlockIds, const unsigned int* d_filteredCount,
-    unsigned int blockBound, const int32_t* d_blockSlotMap,
-    unsigned int* d_requestBuffer, unsigned int* d_requestCount,
-    int maxRequests, cudaStream_t stream);
-
-extern "C" void launchBuildActiveAtomList(
-    const glm::vec4* d_atomPool, const uint32_t* d_idPool, const int32_t* d_blockSlotMap,
-    const unsigned int* d_filteredBlockIds, const unsigned int* d_filteredCount,
-    unsigned int blockBound, const unsigned int* d_blockAtomCounts,
-    glm::vec4* d_activeAtoms, uint32_t* d_activeInfo, unsigned int* d_activeCount,
-    cudaStream_t stream);
-
 // visibility_ooc.cu
 
 extern "C" void uploadOocRasterConstants(const OocRasterConstants& constants, cudaStream_t stream);
@@ -99,13 +94,23 @@ extern "C" void uploadOocRasterConstants(const OocRasterConstants& constants, cu
 extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned int width,
                                       unsigned int height, cudaStream_t stream);
 
-/** @p count sizes the launch; with @p d_count the kernel stops at min(*d_count, count) instead. */
-extern "C" void launchSphereRasterOoc(
-    const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int idBase,
+/** Draws entries [*d_first, *d_last) of the filtered list from the pool; @p entryBound sizes the launch. */
+extern "C" void launchBlockRaster(
+    const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
+    const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
+    unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
+    unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
+    cudaStream_t stream);
+
+/** @p count sizes the launch; the kernel stops at min(*d_count, count). */
+extern "C" void launchLodRaster(
+    const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int firstLod,
     unsigned long long* d_visibility, unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
+/** Indices below @p firstLod are atoms of the pool, the others LOD proxies. */
 extern "C" void launchResolveOoc(
-    const unsigned long long* d_visibility, const glm::vec4* d_atoms, const unsigned int* d_info,
+    const unsigned long long* d_visibility, const glm::vec4* d_pool, const unsigned int* d_poolIds,
+    const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstLod,
     const unsigned int* d_colors, unsigned int width, unsigned int height,
     cudaSurfaceObject_t colorImage, cudaSurfaceObject_t viewDepthImage,
     cudaSurfaceObject_t entityImage, bool auxiliary, cudaStream_t stream);

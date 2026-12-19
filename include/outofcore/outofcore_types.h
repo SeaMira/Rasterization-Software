@@ -61,7 +61,8 @@ enum class OocOcclusionMethod : int {
     PROBABILISTIC         = 1,
     PROBABILISTIC_OVERLAP = 2,
     HIZ                   = 3,
-    HIZ_PROBABILISTIC     = 4
+    HIZ_PROBABILISTIC     = 4,
+    HIZ_TWO_PHASE         = 5
 };
 
 inline OocOcclusionMethod parseOcclusionMethod(const std::string& s) {
@@ -69,6 +70,7 @@ inline OocOcclusionMethod parseOcclusionMethod(const std::string& s) {
     if (s == "probabilistic_overlap") return OocOcclusionMethod::PROBABILISTIC_OVERLAP;
     if (s == "hiz")                   return OocOcclusionMethod::HIZ;
     if (s == "hiz_probabilistic")     return OocOcclusionMethod::HIZ_PROBABILISTIC;
+    if (s == "hiz_two_phase")         return OocOcclusionMethod::HIZ_TWO_PHASE;
     return OocOcclusionMethod::NONE;
 }
 
@@ -187,10 +189,6 @@ struct OocBlockDepthInfo {
     float    screenMaxY;
     uint32_t atomCount;
     float    minViewDepth;   ///< Closest view depth of the AABB, 0 if it reaches the near plane (HiZ test)
-    float    screenMinU;     ///< UV-space min X (0..1) for HiZ sampling
-    float    screenMinV;     ///< UV-space min Y (0..1) for HiZ sampling
-    float    screenMaxU;     ///< UV-space max X (0..1) for HiZ sampling
-    float    screenMaxV;     ///< UV-space max Y (0..1) for HiZ sampling
 };
 
 #endif // OUTOFCORE_TYPES_H
