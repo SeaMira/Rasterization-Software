@@ -173,7 +173,9 @@ cuatro modos de OptiX (la imagen cambia como en el binning). % de píxeles disti
 * Solo cilindros (`--toggle spheres`): `loaded_1aga` 0.000–0.008 % en modo propio y con esferas nativas, y 0.45–0.74 % con
   curvas (sin átomos, los extremos redondos de las cápsulas se ven); `package_552k` pose 0: 0.08–0.09 %; pose -1: 1.4 % (propio)
   y 3.4 % (curvas); pose 195: **8.6–8.9 % en los cuatro modos, incluido el propio**: el patrón de enlaces finísimos produce
-  un moiré y todos sus píxeles son borde. No se investigó la causa de esa diferencia (no es el ensanchado, ver 7.6).
+  un moiré y todos sus píxeles son borde. Se investigó después:
+  **el error era del binning**, que cortaba el borde de los enlaces pequeños (el OpenGL estándar coincide con OptiX).
+  Con el arreglo (PR #24, entrada 07 de la bitácora) la diferencia en el pose 195 baja de 8.64 % a 0.73 %.
 Que `cylinder_caps` cambia la imagen en
 el modo propio se comprobó en `free_ends` (7.4); en las escenas normales los discos quedan dentro de los átomos y no
 se ven.
