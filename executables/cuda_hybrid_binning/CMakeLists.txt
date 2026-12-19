@@ -11,7 +11,6 @@ set(CUDA_HYBRID_BINNING_KERNELS_DIR "${CMAKE_SOURCE_DIR}/kernels/hybrid_binning"
 
 set(CUDA_HYBRID_BINNING_KERNELS
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/frustum_bbox_classify.cu"
-    "${CUDA_HYBRID_BINNING_KERNELS_DIR}/generate_pairs.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/sort_and_rle.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/screen_clear.cu"
     "${CUDA_HYBRID_BINNING_KERNELS_DIR}/small_entity_raster.cu"
