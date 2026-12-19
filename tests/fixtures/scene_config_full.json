@@ -52,6 +52,7 @@
         "visibility_threshold": 0.25,
         "occlusion_method": "hiz_probabilistic",
         "hierarchy": "octree",
+        "preload": true,
         "stats_accumulate_frames": 90,
         "stats_csv_path": "out/stats.csv",
         "preprocess_stats_csv_path": "out/preprocess.csv"

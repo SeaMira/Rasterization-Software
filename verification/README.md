@@ -65,12 +65,14 @@ new executable that uses those classes gets them for free.
 | `--config <path>` | scene config instead of `assets/config/scene_config.json` (`RS_CONFIG`) |
 | `--frames N` | **deterministic** mode: after the warm-up, time N frames whose camera poses are spread evenly over the whole benchmark path (the app's own path advances with the clock, so two runs would not draw the same poses); then exit |
 | `--seconds S` | real-time mode: the benchmark path plays as usual, time S seconds, exit |
+| `--path A,B` | with `--frames`: time only the part of the path from checkpoint A to B, which makes a slow camera |
+| `--pose-step D` | with `--poses`: reach every checkpoint moving D checkpoints per frame, so the screenshot shows a moving camera (what occlusion culling with last frame's depth gets wrong) |
 | `--hold C` + `--hold-step D` | with `--frames`: time checkpoint C with a still camera, or alternating between C and C + D. Comparing both shows whether a still camera costs more than a moving one |
 | `--warmup W` | untimed frames before every screenshot and before timing (60) |
 | `--screenshot <file.bmp>` + `--poses 0,195,-1` | hold each checkpoint (negative counts from the end) for W frames, save the back buffer **without the UI**; the 2nd and later poses get `_p<k>` in the name |
 | `--frame-csv <file>` | one line per timed frame: `frame,path_position,ms` (time between two presented frames) |
 | `--vsync off\|keep` | unattended runs switch vsync off (default `off`), like the thesis measurements |
-| `--toggle a,b` | flip these techniques while running, as their keys would: `spheres`, `cylinders`, `cylinder_caps`, `ambient_occlusion`, `ambient_occlusion_blur`, `outlines`, `occlusion_culling`, `trajectory` (plays a multi-frame file, one step per drawn frame), `hierarchy` (out-of-core: swaps bvh and octree) and for the two CUDA pipelines `cuda_graph` (on by default in the binning, off in the out-of-core; pass `--cuda-graph` or `--cuda-graph 0` as extra arguments to choose) |
+| `--toggle a,b` | flip these techniques while running, as their keys would: `spheres`, `cylinders`, `cylinder_caps`, `ambient_occlusion`, `ambient_occlusion_blur`, `outlines`, `occlusion_culling`, `trajectory` (plays a multi-frame file, one step per drawn frame), `hierarchy` (swaps bvh and octree), `occlusion=<method>`, `prefetch`, `stream_priorities` (these four only out-of-core) and for the two CUDA pipelines `cuda_graph` (on by default; pass `--cuda-graph` or `--cuda-graph 0` as extra arguments to choose) |
 | `--profiler 1` | start the application's own `Profiler` (CSV in `media/csv/...`) when timing starts |
 
 `run_one.ps1` converts the BMPs to PNG. Poses `0,195,-1` are: inside the grid (first
@@ -86,7 +88,7 @@ config used here (760 checkpoints in the package scenes, 240 in the molecule).
 * `package_552k_occ` – the same with `with_occlusion_culling: true` (fst, snd, std only).
 * `loaded_1aga` – `LOADED_SCENE` with `assets/molecules/1AGA.mmtf` (a 3 KB structure: tiny).
 * `package_552k_ooc_none`, `_ooc_hiz` – the same scene without occlusion culling and with plain `hiz`
-  (`package_552k` uses `hiz_probabilistic`).
+  (`package_552k` uses `hiz_two_phase`, the default). `_ooc_hiz_probabilistic` is the old default.
 * `*_octree` – the same configs with `outofcore.hierarchy: "octree"` (the original builder). Without the key the
   hierarchy is `bvh`.
 * `loaded_3j3q`, `loaded_4v6x` – the HIV capsid (2.44 M atoms) and a ribosome (238 k) in `space_filling`. They need
@@ -98,7 +100,7 @@ config used here (760 checkpoints in the package scenes, 240 in the molecule).
   picture may have holes: it is here to exercise the streaming, not as a reference of the scene.
 * `free_ends` – `loaded_1aga` with cylinders of radius 0.8, thicker than the atoms, so that the ends and the sides of the bonds
   are visible (caps, and the round ends of the OptiX curves). Not part of the matrix.
-* Every config has `timer_duration` 20 s (used only with `--profiler`). `cuda_outofcore` uses `hiz_probabilistic`.
+* Every config has `timer_duration` 20 s (used only with `--profiler`). `cuda_outofcore` uses `hiz_two_phase`.
 
 ## Reading the report / tolerances
 
@@ -165,7 +167,8 @@ the median, mean and p95 of each case and how much the median moved between pass
 ## Out-of-core occlusion
 
 Occlusion culling may not remove anything that is visible. `check_ooc_occlusion.py` counts the pixels that the run
-without occlusion culling covers and the others leave empty, and exits with 1 above 0.05 %:
+without occlusion culling covers and the others leave empty, and exits with 1 above 0.05 %. With a still camera `hiz`
+and `hiz_two_phase` must pass; with `--poses 60,120 --pose-step 0.5` (a moving camera) `hiz` fails:
 
 ```powershell
 python verification/check_ooc_occlusion.py out/verify --configs package_552k_ooc_hiz package_552k

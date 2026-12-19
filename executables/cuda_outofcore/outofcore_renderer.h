@@ -5,19 +5,20 @@
  * Preprocessing (atom order, block file, hierarchy, LOD) runs in setScene(). Per frame:
  *   1. GPU: octree frustum culling (BFS by levels), LOD proxies for distant nodes.
  *   2. Host sync: the visible block and LOD counts size the following launches.
- *   3. GPU: depth sort (CUB), depth + area, occlusion culling.
+ *   3. GPU: depth + area, occlusion culling (depth sort first for the probabilistic methods).
  *   4. Copy stream: blocks the I/O thread has read are uploaded to the pool.
- *   5. GPU: requests, draw list, sphere raster into a 64-bit visibility buffer,
+ *   5. GPU: sphere raster, straight from the pool, into a 64-bit visibility buffer; with
+ *      hiz_two_phase the hidden blocks are tested again and the missed ones drawn;
  *      resolve into the color texture (and view depth / entity id when asked).
- *   6. CPU, a frame or two later and without waiting: the frame's readbacks refresh
- *      the LRU and queue the disk reads.
+ *   6. CPU, a frame or two later and without waiting: the block list of the frame
+ *      refreshes the LRU and tells which blocks have to be read.
  *
  * The only host synchronization per frame is the one of step 2, and the CUDA graph option
- * (ooc_graph.h, off by default) removes it: steps 1-3 and 5 run as two graph launches with
+ * (ooc_graph.h, on by default, --cuda-graph 0) removes it: steps 1-3 and 5 run as two graph launches with
  * the stream waiting for the copy stream in between. The interop textures
  * are mapped on the stream around the resolve and unmapped on it, so GL work that
  * follows waits on the GPU, not on the host. Occlusion method: none, probabilistic,
- * probabilistic_overlap, hiz, hiz_probabilistic (scene_config.json).
+ * probabilistic_overlap, hiz, hiz_probabilistic, hiz_two_phase (scene_config.json).
  *
  * Only spheres are drawn. Bonds are not part of the octree, so cylinders and caps are
  * ignored and their statistics are 0.
@@ -38,6 +39,7 @@
 #include "ooc_stats_log.h"
 #include "ooc_targets.h"
 #include "outofcore/outofcore_types.h"
+#include "outofcore/prefetch.h"
 #include "outofcore/streaming_manager.h"
 #include "render/renderer.h"
 #include "utils/scene_config_loader.h"
@@ -49,7 +51,7 @@ namespace ooc
 class OutOfCoreRenderer final : public render::Renderer
 {
 public:
-    /** @param useGraph Start with the CUDA graph option on (--cuda-graph, RS_CUDA_GRAPH=1). */
+    /** @param useGraph Start with the CUDA graph option on (--cuda-graph, RS_CUDA_GRAPH). */
     explicit OutOfCoreRenderer(const SceneSettings& settings, bool useGraph = false);
     ~OutOfCoreRenderer() override;
 
@@ -76,13 +78,13 @@ private:
     struct FrameRecord
     {
         CudaEvent done;
-        PinnedBuffer<unsigned int> counters;     ///< filtered, requests, active list, drawn atoms,
+        PinnedBuffer<unsigned int> counters;     ///< filtered, missing, active atoms, drawn atoms,
                                                  ///< and for a graph frame visible blocks, LOD atoms
-        PinnedBuffer<unsigned int> filteredIds;  ///< Blocks of the draw list, front to back
-        PinnedBuffer<unsigned int> requests;     ///< Blocks that were not resident
+        PinnedBuffer<unsigned int> filteredIds;  ///< Blocks the frame wanted to draw
+        unsigned int listCopied = 0;             ///< Entries of filteredIds that were copied
+        glm::vec3 eye{0.0f};                     ///< Camera position, for the streaming priorities
         Targets::Surfaces surfaces;              ///< Destroyed once the frame is done
         unsigned int numVisible = 0;
-        unsigned int blockBound = 0;
         unsigned int lodCount = 0;
         bool streamed = false;                   ///< Counters and lists above were read back
         bool graph = false;                      ///< numVisible and lodCount are only known once it is done
@@ -108,15 +110,27 @@ private:
         m_hasViewCount = false;
     }
     /** Decides from a finished frame whether the list of a still camera stopped changing. */
-    void updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests);
+    void updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numMissing);
     void resetTemporalState()
     {
         m_hasHistory = false;
         startView();
-        m_lastBlockBound = 0;
+        m_lastNumVisible = 0;
         m_lastLodCount = 0;
     }
     HizView hizView() const;
+    DrawSource drawSource() const;
+    static bool needsHiz(OocOcclusionMethod method)
+    {
+        return method == OocOcclusionMethod::HIZ || method == OocOcclusionMethod::HIZ_PROBABILISTIC ||
+               method == OocOcclusionMethod::HIZ_TWO_PHASE;
+    }
+    /** Changes the occlusion method between two frames. */
+    void setOcclusionMethod(OocOcclusionMethod method);
+    /** Tells the streaming which blocks the moving camera will need soon. */
+    void updatePrefetch(Camera& camera);
+    /** Loads blocks until the pool is full or holds the whole scene (outofcore.preload). Blocks. */
+    void preloadPool();
     /** True when this frame runs as graphs; builds them when needed. */
     bool graphWanted(bool drawSpheres);
 
@@ -147,6 +161,14 @@ private:
     DeviceBuffer<unsigned int> m_colors;     ///< Per original atom; empty without scene colors
     StatsBatchWriter m_statsLog;
 
+    // Prefetch: host copy of the hierarchy and the last camera
+    bool m_prefetchOn = true;
+    std::vector<OocOctreeNode> m_nodes;
+    std::vector<uint32_t> m_blockIndex;
+    std::vector<uint32_t> m_inView;          ///< Scratch
+    CameraPose m_lastPose;
+    bool m_hasLastPose = false;
+
     // Screen
     int m_width = 0;
     int m_height = 0;
@@ -172,8 +194,8 @@ private:
     unsigned int m_viewCount = 0;
     glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
-    unsigned int m_lastNumVisible = 0;
-    unsigned int m_lastBlockBound = 0;
+    unsigned int m_lastNumVisible = 0;  ///< Upper bound of the length of the last list
+    unsigned int m_lastFiltered = 0;    ///< Length of the newest list that reached the host
     unsigned int m_lastLodCount = 0;
 
     float m_visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;

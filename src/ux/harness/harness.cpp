@@ -27,6 +27,9 @@ struct State {
     double seconds = 0.0;
     double hold = -1.0;            // >= 0: the timed frames stay at this checkpoint...
     double holdStep = 0.0;         // ...moving this much (in checkpoints) back and forth every frame
+    double poseStep = 0.0;         // screenshots: path distance per frame with which the pose is reached
+    double pathFirst = 0.0;        // the timed frames go from here...
+    double pathLast = -1.0;        // ...to here (checkpoints); negative: the whole path
     long warmup = 60;
     bool vsyncOff = true;
     bool profiler = false;
@@ -83,6 +86,12 @@ State parse()
     const std::string hold = option(args, "hold");
     if (!hold.empty()) s.hold = std::atof(hold.c_str());
     s.holdStep = std::atof(option(args, "hold-step").c_str());
+    s.poseStep = std::atof(option(args, "pose-step").c_str());
+    const std::string path = option(args, "path");
+    if (const std::size_t comma = path.find(','); comma != std::string::npos) {
+        s.pathFirst = std::max(0.0, std::atof(path.substr(0, comma).c_str()));
+        s.pathLast = std::atof(path.substr(comma + 1).c_str());
+    }
     const std::string warmup = option(args, "warmup");
     if (!warmup.empty()) s.warmup = std::max(1L, std::atol(warmup.c_str()));
     s.vsyncOff = option(args, "vsync") != "keep";
@@ -155,16 +164,20 @@ bool cameraPose(std::size_t checkpointCount, std::size_t& index, float& progress
         long pose = s.poses[s.shot];
         if (pose < 0) pose += static_cast<long>(checkpointCount);
         position = static_cast<double>(std::clamp(pose, 0L, segments));
-    } else if (s.stage == Stage::Warmup && s.hold >= 0.0) {
-        position = s.hold;
+        // The last frame, the one that is saved, is exactly at the pose.
+        position = std::clamp(position - static_cast<double>(s.warmup - 1 - s.frame) * s.poseStep,
+                              0.0, static_cast<double>(segments));
+    } else if (s.stage == Stage::Warmup) {
+        position = s.hold >= 0.0 ? s.hold : s.pathFirst;
     } else if (s.stage == Stage::Timed) {
         if (s.frames <= 0) {
             // Real-time mode: rewind once, then let the application move the camera.
             if (s.realtimeReset) return false;
             s.realtimeReset = true;
         } else {
+            const double last = s.pathLast >= 0.0 ? std::min<double>(s.pathLast, segments) : segments;
             position = s.hold >= 0.0 ? s.hold + (s.frame % 2) * s.holdStep
-                                     : static_cast<double>(s.frame) * segments / s.frames;
+                                     : s.pathFirst + s.frame * (last - s.pathFirst) / s.frames;
         }
     }
 

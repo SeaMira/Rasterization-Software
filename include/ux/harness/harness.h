@@ -15,6 +15,9 @@
  *   --seconds <S>        play the benchmark path in real time and time S seconds
  *   --hold <C>           with --frames: stay at checkpoint C (decimals allowed) instead of moving
  *   --hold-step <D>      with --hold: alternate between C and C + D (the camera never stays still)
+ *   --path <A,B>         with --frames: go from checkpoint A to B instead of over the whole path
+ *   --pose-step <D>      reach every --poses checkpoint moving D checkpoints per frame, so the
+ *                        picture is the one a moving camera sees (0: the camera waits there)
  *   --warmup <W>         untimed frames before each screenshot and before timing (60)
  *   --screenshot <path>  BMP of the back buffer, without the UI
  *   --poses <a,b,..>     checkpoints to capture (0); negative counts from the end
