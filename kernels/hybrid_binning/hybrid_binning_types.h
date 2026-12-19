@@ -24,31 +24,6 @@
 #define TILE_BLOCK_SIZE_Y 16
 #define SHARED_BATCH_SIZE 64
 
-struct SphereBillboard {
-    glm::vec4 positionRadius;
-    glm::vec2 screenMin;
-    glm::vec2 screenMax;
-    float centerDepth;
-    unsigned int originalIndex;
-    unsigned int tileMinX;
-    unsigned int tileMinY;
-    unsigned int tileMaxX;
-    unsigned int tileMaxY;
-};
-
-struct CylinderBillboard {
-    glm::vec4 pa_r;
-    glm::vec4 pb_r;
-    glm::vec2 screenMin;
-    glm::vec2 screenMax;
-    float centerDepth;
-    unsigned int originalIndex;
-    unsigned int tileMinX;
-    unsigned int tileMinY;
-    unsigned int tileMaxX;
-    unsigned int tileMaxY;
-};
-
 struct _BBox3D
 {
     glm::vec3 mMin;

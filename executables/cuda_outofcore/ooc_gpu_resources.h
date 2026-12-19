@@ -21,9 +21,8 @@ namespace ooc
 /**
  * Everything the per-frame passes read or write, sized from a preprocessed scene.
  *
- * Draw list: `drawAtoms` / `drawInfo` hold maxActiveAtoms entries for the streamed
- * atoms followed by maxLodActiveAtoms entries for the LOD proxies. The rasterizer
- * stores indices into this list in the visibility buffer.
+ * The streamed atoms are drawn from the block pool (StreamingManager) through the filtered
+ * block list; only the LOD proxies of the frame are gathered here, in `lodActiveAtoms`.
  */
 struct GpuResources
 {
@@ -44,29 +43,27 @@ struct GpuResources
 
     DeviceBuffer<OocBlockDepthInfo> depthInfo;
     DeviceBuffer<unsigned int>      filteredBlockIds, filteredCount, hizPassFlags;
+    /** Second HiZ phase: blocks the first one hid, and where its list ended (0 while it is drawn). */
+    DeviceBuffer<unsigned int>      rejected, rejectedCount, firstPhaseCount;
 
-    DeviceBuffer<unsigned int> requestBuffer, requestCount;
+    /** Atoms of the resident filtered blocks, atoms that got a pixel, filtered blocks not resident. */
+    DeviceBuffer<unsigned int> activeCount, rasterAtomCount, missingCount;
 
-    // Draw list and the always-resident LOD proxies
-    DeviceBuffer<glm::vec4>    drawAtoms;
-    DeviceBuffer<unsigned int> drawInfo;
-    DeviceBuffer<unsigned int> activeCount, rasterAtomCount;
+    // The always-resident LOD proxies and the ones of this frame
     DeviceBuffer<glm::vec4>    lodAtoms;
     DeviceBuffer<unsigned int> lodInfo;
+    DeviceBuffer<glm::vec4>    lodActiveAtoms;
+    DeviceBuffer<unsigned int> lodActiveInfo;
     DeviceBuffer<unsigned int> lodActiveCount;
 
     int maxBlocks        = 0;
     int maxOctreeNodes   = 0;
-    int maxActiveAtoms   = 0;  ///< Streamed part of the draw list.
     int lodTotalAtoms    = 0;
-    int maxLodActiveAtoms = 0; ///< LOD part of the draw list.
+    int maxLodActiveAtoms = 0;
 
     /** Allocates and uploads (the copies are synchronous). */
-    void create(const PreprocessResult& prep, int maxActiveAtoms, int maxRequestsPerFrame);
+    void create(const PreprocessResult& prep);
     void destroy();
-
-    glm::vec4*    lodDrawAtoms() const { return drawAtoms.get() + maxActiveAtoms; }
-    unsigned int* lodDrawInfo()  const { return drawInfo.get() + maxActiveAtoms; }
 
     /** Sum of the allocations above. */
     std::size_t deviceBytes() const;

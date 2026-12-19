@@ -47,6 +47,15 @@ add_unit_test(test_bvh_builder
     ${SRC}/outofcore/block_file_io.cpp
 )
 
+add_unit_test(test_prefetch
+    test_prefetch.cpp
+    ${SRC}/outofcore/prefetch.cpp
+    ${SRC}/outofcore/preprocessor.cpp
+    ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_file_io.cpp
+)
+
 add_unit_test(test_block_file_io
     test_block_file_io.cpp
     ${SRC}/outofcore/block_file_io.cpp

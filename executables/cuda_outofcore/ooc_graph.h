@@ -5,11 +5,12 @@
  * The stream version waits after the octree BFS because the visible block count sizes the
  * radix sort and the launches that follow. In the graphs those sizes are device-side:
  *
- *   cull graph: BFS (all levels) -> switch on the visible count { depth sort, depth + area,
- *               occlusion } with one body per power-of-two size
+ *   cull graph: BFS (all levels) -> switch on the visible count { depth sort if needed,
+ *               depth + area, occlusion } with one body per power-of-two size
  *   (stream)    publishUploads: the render stream waits for the copy stream
- *   draw graph: reset counters -> switch on the filtered count { requests, draw list, raster }
- *               in parallel with the LOD raster, which reads its count on the device
+ *   draw graph: reset counters -> switch on the filtered count { raster } in parallel with the
+ *               LOD raster. With the two-phase HiZ, then: HiZ of that picture -> switch on the
+ *               rejected count { test again, raster of what came into view }
  *
  * Streaming stays on the stream between the graphs, where its ordering guarantees are made
  * (see streaming_manager.h): the host still decides what to upload, and the graphs only run
@@ -33,13 +34,10 @@ namespace ooc
 struct GraphInputs
 {
     const GpuResources* gpu = nullptr;
-    const StreamingManager* streaming = nullptr;
+    DrawSource source;
     OocOcclusionMethod method = OocOcclusionMethod::NONE;
     HizView hiz;
     int treeDepth = 0;  ///< Real depth of the hierarchy (deepest leaf; the root is 0)
-    int atomsPerBlock = 0;
-    int maxRequestsPerFrame = 0;
-    int poolSlots = 0;
     unsigned long long* visibility = nullptr;
     const unsigned int* oneOnHost = nullptr;  ///< Pinned memory holding 1 (see traverseOctree)
 };
@@ -60,7 +58,7 @@ public:
 
     /** Frustum culling, sort and occlusion: leaves gpu.filteredBlockIds / filteredCount. */
     void launchCull(cudaStream_t stream) const;
-    /** Requests, draw list and raster of the filtered blocks and the LOD proxies. */
+    /** Raster of the filtered blocks and the LOD proxies, second HiZ phase included. */
     void launchDraw(cudaStream_t stream) const;
 
 private:
