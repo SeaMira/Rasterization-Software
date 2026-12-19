@@ -60,6 +60,7 @@ new executable that uses those classes gets them for free.
 | `--config <path>` | scene config instead of `assets/config/scene_config.json` (`RS_CONFIG`) |
 | `--frames N` | **deterministic** mode: after the warm-up, time N frames whose camera poses are spread evenly over the whole benchmark path (the app's own path advances with the clock, so two runs would not draw the same poses); then exit |
 | `--seconds S` | real-time mode: the benchmark path plays as usual, time S seconds, exit |
+| `--hold C` + `--hold-step D` | with `--frames`: time checkpoint C with a still camera, or alternating between C and C + D. Comparing both shows whether a still camera costs more than a moving one |
 | `--warmup W` | untimed frames before every screenshot and before timing (60) |
 | `--screenshot <file.bmp>` + `--poses 0,195,-1` | hold each checkpoint (negative counts from the end) for W frames, save the back buffer **without the UI**; the 2nd and later poses get `_p<k>` in the name |
 | `--frame-csv <file>` | one line per timed frame: `frame,path_position,ms` (time between two presented frames) |

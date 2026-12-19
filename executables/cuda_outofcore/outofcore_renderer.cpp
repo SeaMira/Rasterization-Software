@@ -259,6 +259,7 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
         numRequests = std::min(record.counters[1], static_cast<unsigned int>(m_config.maxRequestsPerFrame));
         // Hands the visible list and the misses to the LRU and the I/O thread.
         m_streaming.endFrame(record.filteredIds.get(), numFiltered, record.requests.get(), numRequests);
+        updateSettled(record, numFiltered, numRequests);
     }
     if (record.streamed || record.lodCount > 0)
         drawn = record.counters[3];
@@ -269,6 +270,20 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
     m_stats.drawnCylinders = 0;
 
     m_statsLog.addFrame(record.numVisible, numFiltered, numRequests, drawn, record.frameMs, record.frameId);
+}
+
+void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests)
+{
+    if (m_listSettled || !record.culledInView || record.viewId != m_viewId) return;
+    // While blocks are missing the depth has holes and the culling lets hidden blocks pass.
+    // Freezing that list would draw them for as long as the camera stays still.
+    if (numRequests > 0) {
+        m_hasViewCount = false;
+        return;
+    }
+    m_listSettled = m_hasViewCount && numFiltered == m_viewCount;
+    m_hasViewCount = true;
+    m_viewCount = numFiltered;
 }
 
 void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& options)
@@ -294,6 +309,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     record.streamed = false;
     record.graph = false;
     record.cameraStatic = false;
+    record.culledInView = false;
     record.numVisible = record.blockBound = record.lodCount = 0;
     record.frameId = m_frameId++;
     record.frameMs = periodMs;
@@ -321,16 +337,20 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         const glm::mat4 viewProj = camera.getProjection() * camera.getView();
         const bool sameView = m_hasHistory && viewProj == m_prevViewProj &&
                               m_prevThreshold == m_visibilityThreshold;
+        if (!sameView) startView();
         // (A graph frame does not know the counts on the host; an empty list is drawn as nothing.)
         const bool reuseList = sameView && m_listSettled &&
                                (graphFrame || m_lastBlockBound > 0 || m_lastLodCount > 0);
         record.cameraStatic = reuseList;
+        // The HiZ holds the previous frame. If that frame had another view it may have culled
+        // blocks this view needs, so only lists culled against this same view can settle.
+        record.culledInView = sameView && !reuseList;
+        record.viewId = m_viewId;
 
         if (graphFrame) {
             if (!reuseList) {
                 m_graphs.launchCull(stream);
-                // The HiZ holds the previous frame: see the stream version below.
-                m_listSettled = hizView().texture == 0 || sameView;
+                if (hizView().texture == 0) m_listSettled = true;  // it does not depend on any depth
             }
             // The host work below overlaps with the culling on the GPU.
             consumeFinishedFrames(false);
@@ -377,10 +397,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
             const HizView hiz = hizView();
             cullByOcclusion(m_gpu, m_config.occlusionMethod, hiz, record.numVisible, stream);
-            // The HiZ holds the previous frame. If that frame had another view it may have
-            // culled blocks this view needs, so the list is only final once it was culled
-            // against the depth of this same view.
-            m_listSettled = hiz.texture == 0 || sameView;
+            if (hiz.texture == 0) m_listSettled = true;  // it does not depend on any depth
         }
 
         if (!graphFrame) {

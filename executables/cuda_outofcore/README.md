@@ -372,9 +372,13 @@ llega al plano de la cámara nunca se descarta por HiZ.
 
 ## Cámara quieta y LOD
 
-Con la cámara quieta (movimiento y giro bajo umbral, mismo umbral de
+Con la cámara quieta (misma matriz de vista y proyección, mismo umbral de
 visibilidad) se reutiliza el resultado de culling del frame anterior: la lista de
-bloques filtrados y los proxies LOD siguen en el device. El número de proxies LOD
+bloques filtrados y los proxies LOD siguen en el device. Con HiZ esto empieza solo
+cuando la lista es definitiva: ya no faltan bloques por cargar y dos frames seguidos
+de esta vista dieron el mismo número de bloques. Antes se congelaba en el segundo
+frame, con la profundidad todavía incompleta, y se dibujaban bloques tapados
+mientras la cámara siguiera quieta. El número de proxies LOD
 se recuerda en el host junto con la cota de bloques. (Antes ese número se ponía
 a 0 en esos frames y los átomos LOD desaparecían; el rasterizado de LOD dependía
 de un contador local al frame que solo se calculaba en la rama de culling

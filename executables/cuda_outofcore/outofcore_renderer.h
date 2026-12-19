@@ -87,6 +87,8 @@ private:
         bool streamed = false;                   ///< Counters and lists above were read back
         bool graph = false;                      ///< numVisible and lodCount are only known once it is done
         bool cameraStatic = false;
+        bool culledInView = false;               ///< Its list was culled against the depth of this same view
+        unsigned int viewId = 0;
         uint64_t frameId = 0;
         double frameMs = 0.0;
     };
@@ -98,10 +100,19 @@ private:
     void consumeFinishedFrames(bool waitForOldest);
     void retire(FrameRecord& record);
     void allocateFrameRecords();
+    /** The camera moved (or the history is gone): the block list has to settle again. */
+    void startView()
+    {
+        ++m_viewId;
+        m_listSettled = false;
+        m_hasViewCount = false;
+    }
+    /** Decides from a finished frame whether the list of a still camera stopped changing. */
+    void updateSettled(const FrameRecord& record, unsigned int numFiltered, unsigned int numRequests);
     void resetTemporalState()
     {
         m_hasHistory = false;
-        m_listSettled = false;
+        startView();
         m_lastBlockBound = 0;
         m_lastLodCount = 0;
     }
@@ -155,7 +166,10 @@ private:
 
     // Temporal coherence: with a still camera the culling result of the last frame is reused.
     bool m_hasHistory = false;
-    bool m_listSettled = false;  ///< The last list does not depend on the depth of another view.
+    bool m_listSettled = false;         ///< The list of this view is final and can be drawn again as it is
+    unsigned int m_viewId = 0;          ///< Changes whenever the camera moves
+    bool m_hasViewCount = false;        ///< m_viewCount holds the list size of a frame with nothing missing
+    unsigned int m_viewCount = 0;
     glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
     unsigned int m_lastNumVisible = 0;
