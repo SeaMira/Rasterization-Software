@@ -52,8 +52,8 @@ rasterized tile by tile.
 
 ### CUDA graphs (both CUDA versions)
 
-Optional and off by default, switched at run time with the "CUDA graph (no host sync)" checkbox, or started on
-with `--cuda-graph` / `RS_CUDA_GRAPH=1`. The stream version needs one host synchronization per frame because a
+Optional: **on by default in the binning, off in the out-of-core**. Switched at run time with the "CUDA graph (no host
+sync)" checkbox, or chosen at the start with `--cuda-graph` / `--cuda-graph 0` (`RS_CUDA_GRAPH=1` / `0`). The stream version needs one host synchronization per frame because a
 count produced on the GPU (pairs in the binning, visible blocks in the out-of-core) sizes the CUB sort and the
 launches that follow. With the option on, that part of the frame is one CUDA graph: the stages are captured once
 per power-of-two size and a conditional switch node picks the one that fits the device-side count, so the host

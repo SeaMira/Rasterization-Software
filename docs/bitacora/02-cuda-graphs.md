@@ -38,8 +38,8 @@ tamaño del bucket se resuelve así:
 * Out-of-core: las claves de relleno valen +infinito (quedan al final) y todos los kernels
   posteriores leen la cantidad real de bloques en la GPU y salen si el hilo está fuera de rango.
 
-La opción está **apagada por defecto** y se activa con la casilla "CUDA graph (no host sync)",
-`--cuda-graph` o `RS_CUDA_GRAPH=1`. Con la opción apagada se ejecuta el mismo camino de siempre.
+Desde el 2026-12-19 la opción está **encendida por defecto en binning** y **apagada en out-of-core** (ver 7.1). Se cambia con la casilla "CUDA graph (no host sync)",
+`--cuda-graph` / `--cuda-graph 0` o `RS_CUDA_GRAPH=1` / `0`. Las mediciones de esta entrada son anteriores: ahí, sin la opción, corre el stream. Con la opción apagada se ejecuta el mismo camino de siempre.
 
 ## 3. Qué se consideró y se descartó
 
@@ -169,10 +169,33 @@ Construir el grafo tardó 1–4 ms en binning y 0.3–1.1 ms en out-of-core.
 * La cota del grafo de dibujo de out-of-core usa buckets desde 16 bloques y la del culling desde
   64; no se probaron otros valores.
 * No se probó: pantallas distintas de 1024×1024 con medición de tiempo, escenas más grandes
-  que `package_552k`, trayectorias (`updateSpheres`) en binning con graph, ni la comparación de
+  que `package_552k`, ni la comparación de
   imagen después de redimensionar. `--toggle` alterna una sola vez, así que no se probó
   "esferas apagadas y luego encendidas" en el grafo de out-of-core.
 * Pregunta abierta: cuánto de la mejora de binning viene de quitar la espera y cuánto de la
   reducción de lanzamientos (habría que medir con un camino stream sin espera o con Nsight).
 * Pregunta abierta: ¿ayuda un grafo con cota única en out-of-core cuando la escena sea mucho
   mayor que el pool? No medido.
+
+## 7.1 Trayectorias, y por qué queda encendida en binning (2026-12-19)
+
+**Por qué se probó.** Con una trayectoria los átomos se mueven: `updateSpheres` copia posiciones nuevas mientras el grafo
+anterior puede seguir trabajando. Si el orden estuviera mal se verían átomos de dos momentos mezclados. Faltaba comprobarlo
+antes de encender los grafos por defecto.
+
+**Cómo.** Se añadió `--toggle trajectory`, que reproduce un archivo de varios pasos avanzando uno por cada cuadro dibujado,
+para que dos corridas dibujen los mismos átomos. Se usaron dos trayectorias sintéticas de 20 000 átomos y 37 pasos
+(`02-cuda-graphs-material/make_trajectories.py`): una donde cada átomo oscila y otra donde la nube se abre y se cierra, que
+cambia mucho la cantidad de pares por tile. Cuatro poses y dos momentos por trayectoria: 16 imágenes.
+
+**Resultado (medido).** 0 píxeles distintos entre grafo y stream en las 16. En 14 de ellas la imagen cambia respecto de la
+escena quieta (entre 138 742 y 1 045 670 píxeles); en las otras 2 la captura cayó justo en el primer paso, así que no prueban
+el movimiento.
+
+**Unión con el arreglo de bordes (entrada 07).** En `package_552k` y `loaded_1aga`, 3 poses: 0 píxeles distintos entre
+`main` antes de unir, stream y grafo, en binning y en out-of-core.
+
+**Decisión.** Encendida en binning: misma imagen y mediana más baja. Apagada en out-of-core: allí solo mejoró la mediana.
+
+**Límites.** Solo esferas (al reproducir una trayectoria los enlaces no se mueven) y escenas pequeñas: el buffer de pares no
+llegó a llenarse, así que no se probó una trayectoria que lo haga crecer.

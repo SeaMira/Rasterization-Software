@@ -55,13 +55,17 @@ inline unsigned int bucketCount(unsigned int first, unsigned int capacity)
 void launchSelectBucket(const unsigned int* d_count, unsigned int first, unsigned int capacity,
                         unsigned int buckets, cudaGraphConditionalHandle handle, cudaStream_t stream);
 
-/** True for --cuda-graph on the command line or RS_CUDA_GRAPH=1: start with the graph on. */
-inline bool requested(int argc, char** argv)
+/**
+ * Whether to start with the graph: --cuda-graph (on) or --cuda-graph 0 (off) on the command
+ * line, else RS_CUDA_GRAPH=1 or 0, else @p byDefault.
+ */
+inline bool requested(int argc, char** argv, bool byDefault)
 {
     for (int i = 1; i < argc; ++i)
-        if (std::strcmp(argv[i], "--cuda-graph") == 0) return true;
+        if (std::strcmp(argv[i], "--cuda-graph") == 0)
+            return i + 1 >= argc || std::strcmp(argv[i + 1], "0") != 0;
     const char* env = std::getenv("RS_CUDA_GRAPH");
-    return env && std::strcmp(env, "1") == 0;
+    return env && *env ? std::strcmp(env, "0") != 0 : byDefault;
 }
 
 using Nodes = std::vector<cudaGraphNode_t>;
