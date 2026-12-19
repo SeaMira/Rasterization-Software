@@ -468,7 +468,7 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
         in.streaming = &m_streaming;
         in.method = m_config.occlusionMethod;
         in.hiz = hizView();
-        in.maxOctreeDepth = m_config.maxOctreeDepth;
+        in.treeDepth = m_treeDepth;
         in.atomsPerBlock = m_config.atomsPerBlock;
         in.maxRequestsPerFrame = m_config.maxRequestsPerFrame;
         in.poolSlots = m_poolSlots;
@@ -481,8 +481,14 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
 
 bool OutOfCoreRenderer::toggleOption(const std::string& name)
 {
-    if (name != "cuda_graph") return false;
-    m_useGraph = !m_useGraph;
+    if (name == "cuda_graph") {
+        m_useGraph = !m_useGraph;
+    } else if (name == "hierarchy") {
+        m_config.hierarchy = m_config.hierarchy == OocHierarchy::BVH ? OocHierarchy::OCTREE : OocHierarchy::BVH;
+        m_rebuildScene = true;  // done at the start of the next frame
+    } else {
+        return false;
+    }
     return true;
 }
 

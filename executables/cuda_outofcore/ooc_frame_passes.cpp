@@ -93,7 +93,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height)
     return cst;
 }
 
-void traverseOctree(const GpuResources& gpu, int maxOctreeDepth, const unsigned int* oneOnHost,
+void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* oneOnHost,
                     cudaStream_t stream)
 {
     Range range("Octree BFS Frustum Culling");
@@ -113,7 +113,7 @@ void traverseOctree(const GpuResources& gpu, int maxOctreeDepth, const unsigned 
 
     const int maxQueueSize = gpu.maxOctreeNodes + 8;
     const bool hasLod = gpu.lodTotalAtoms > 0;
-    for (int level = 0; level < maxOctreeDepth + 1; level++) {
+    for (int level = 0; level < treeDepth + 1; level++) {
         cudaMemsetAsync(outCount, 0, sizeof(unsigned int), stream);
 
         if (hasLod) {
