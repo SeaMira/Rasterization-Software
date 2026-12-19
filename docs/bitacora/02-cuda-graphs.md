@@ -38,7 +38,7 @@ tamaño del bucket se resuelve así:
 * Out-of-core: las claves de relleno valen +infinito (quedan al final) y todos los kernels
   posteriores leen la cantidad real de bloques en la GPU y salen si el hilo está fuera de rango.
 
-Desde el 2026-12-19 la opción está **encendida por defecto en binning** y **apagada en out-of-core** (ver 7.1). Se cambia con la casilla "CUDA graph (no host sync)",
+Desde el 2026-12-19 la opción está **encendida por defecto en binning** y **apagada en out-of-core** (ver sección 9). Se cambia con la casilla "CUDA graph (no host sync)",
 `--cuda-graph` / `--cuda-graph 0` o `RS_CUDA_GRAPH=1` / `0`. Las mediciones de esta entrada son anteriores: ahí, sin la opción, corre el stream. Con la opción apagada se ejecuta el mismo camino de siempre.
 
 ## 3. Qué se consideró y se descartó
@@ -177,7 +177,7 @@ Construir el grafo tardó 1–4 ms en binning y 0.3–1.1 ms en out-of-core.
 * Pregunta abierta: ¿ayuda un grafo con cota única en out-of-core cuando la escena sea mucho
   mayor que el pool? No medido.
 
-## 7.1 Trayectorias, y por qué queda encendida en binning (2026-12-19)
+## 9. Trayectorias, y por qué queda encendida en binning (2026-12-19)
 
 **Por qué se probó.** Con una trayectoria los átomos se mueven: `updateSpheres` copia posiciones nuevas mientras el grafo
 anterior puede seguir trabajando. Si el orden estuviera mal se verían átomos de dos momentos mezclados. Faltaba comprobarlo
