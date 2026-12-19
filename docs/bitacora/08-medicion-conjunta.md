@@ -84,5 +84,6 @@ docs/bitacora/08-medicion-conjunta-material/run_joint.ps1 -Base <rama de bordes>
 python -I docs/bitacora/08-medicion-conjunta-material/joint_report.py <carpeta>
 ```
 
-Las rutas tienen que ser absolutas. La tabla original está en
+Las rutas tienen que ser absolutas. Estas mediciones son del 2026-12-18, cuando HTB arrancaba sin graph. Desde el 2026-12-19
+arranca con graph, y por eso el script lo apaga de forma explícita para `htb`. La tabla original está en
 [`results.md`](08-medicion-conjunta-material/results.md).

@@ -9,7 +9,7 @@ $htb = 'cuda_hybrid_binning_pipeline'; $rt = 'cuda_optix_pipeline'
 $variants = @(
     @('opengl',           $Base,  'std_gpu_cull', 'package_552k',     @()),
     @('opengl_occlusion', $Base,  'std_gpu_cull', 'package_552k_occ', @()),
-    @('htb',              $Graph, $htb, 'package_552k', @()),
+    @('htb',              $Graph, $htb, 'package_552k', @('--cuda-graph', '0')),  # the graph is on by default since 2026-12-19
     @('htb_edges',        $Base,  $htb, 'package_552k', @()),
     @('htb_graph',        $Graph, $htb, 'package_552k', @('--cuda-graph')),
     @('optix_custom',     $Optix, $rt,  'package_552k', @()),
