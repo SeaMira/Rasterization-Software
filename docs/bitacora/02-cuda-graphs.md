@@ -44,8 +44,9 @@ La opción está **apagada por defecto** y se activa con la casilla "CUDA graph 
 ## 3. Qué se consideró y se descartó
 
 * **Hacer un solo grafo en out-of-core**, incluyendo la espera al copy stream (`publishUploads`).
-  Se descartó sin probarlo: capturar la espera de un evento grabado fuera de la captura no es
-  válido en el modo de captura usado, y habría que reescribir el streaming. En su lugar son dos
+  Se descartó sin probarlo: se supuso (no se verificó) que esperar dentro de la captura un
+  evento grabado fuera de ella no es posible en el modo de captura usado, y habría que usar
+  nodos de evento externos y rehacer el streaming. En su lugar son dos
   grafos con `publishUploads` en el stream entre ambos; así no cambian las garantías de orden de
   los slots (README de out-of-core, "Seguridad de los slots").
 * **Un solo tamaño (cota superior) en vez de buckets.** El ordenamiento de la cota completa
