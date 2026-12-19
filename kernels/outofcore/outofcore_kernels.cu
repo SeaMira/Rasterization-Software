@@ -215,13 +215,13 @@ __device__ inline float computeNodeAreaFraction(glm::vec3 bmin, glm::vec3 bmax) 
         corner.y = (i & 2) ? bmax.y : bmin.y;
         corner.z = (i & 4) ? bmax.z : bmin.z;
         glm::vec4 clip = oocCst.viewProj * glm::vec4(corner, 1.0f);
-        if (clip.w > 0.1f) {
-            float iw = 1.0f / clip.w;
-            float sx = fminf(fmaxf((clip.x * iw * 0.5f + 0.5f) * sw, 0.0f), sw);
-            float sy = fminf(fmaxf((clip.y * iw * 0.5f + 0.5f) * sh, 0.0f), sh);
-            smin.x = fminf(smin.x, sx); smin.y = fminf(smin.y, sy);
-            smax.x = fmaxf(smax.x, sx); smax.y = fmaxf(smax.y, sy);
-        }
+        // A node that reaches the camera plane is near, whatever the rest of it covers.
+        if (clip.w <= 0.1f) return 1.0f;
+        float iw = 1.0f / clip.w;
+        float sx = fminf(fmaxf((clip.x * iw * 0.5f + 0.5f) * sw, 0.0f), sw);
+        float sy = fminf(fmaxf((clip.y * iw * 0.5f + 0.5f) * sh, 0.0f), sh);
+        smin.x = fminf(smin.x, sx); smin.y = fminf(smin.y, sy);
+        smax.x = fmaxf(smax.x, sx); smax.y = fmaxf(smax.y, sy);
     }
 
     float area = fmaxf(0.0f, smax.x - smin.x) * fmaxf(0.0f, smax.y - smin.y);

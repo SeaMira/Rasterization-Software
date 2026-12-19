@@ -14,6 +14,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [07](07-htb-bordes-de-enlaces.md) | HTB: los enlaces pequeños perdían el borde | hecho, [PR #24](https://github.com/SeaMira/Rasterization-Software/pull/24) |
 | [08](08-medicion-conjunta.md) | OpenGL, HTB, CUDA Graphs y OptiX medidos juntos | hecho |
 | [09](09-camara-quieta.md) | Out-of-core: con la cámara quieta bajaban los fps | hecho, [PR #25](https://github.com/SeaMira/Rasterization-Software/pull/25) |
+| [10](10-proxies-cerca-de-la-camara.md) | Out-of-core: dentro de la molécula faltaban los átomos cercanos | hecho |
 
 ## Cómo leer las entradas
 
