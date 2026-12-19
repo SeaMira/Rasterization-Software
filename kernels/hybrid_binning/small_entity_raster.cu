@@ -16,11 +16,11 @@ extern __constant__ HybridConstants hybridCst;
 __global__ void smallSphereRasterKernel(
     const glm::vec4* __restrict__ spheres,
     const unsigned int* __restrict__ smallSphereIndices,
-    unsigned int smallSphereCount,
+    const BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ visibility)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= smallSphereCount) return;
+    if (idx >= counters->smallEntities) return;  // the grid may be an upper bound
 
     unsigned int sphereIdx = __ldg(&smallSphereIndices[idx]);
 
@@ -85,11 +85,11 @@ __global__ void smallCylinderRasterKernel(
     const Cylinder* __restrict__ cylinders,
     const glm::vec4* __restrict__ spheres,
     const unsigned int* __restrict__ smallCylinderIndices,
-    unsigned int smallCylinderCount,
+    const BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ visibility)
 {
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= smallCylinderCount) return;
+    if (idx >= counters->smallEntities) return;  // the grid may be an upper bound
     unsigned int cylIdx = __ldg(&smallCylinderIndices[idx]);
     Cylinder cyl = cylinders[cylIdx];
     glm::vec4 sA = spheres[cyl.sphereIndexA];
@@ -181,6 +181,7 @@ __global__ void smallCylinderRasterKernel(
 extern "C" void launchSmallSphereRaster(
     const glm::vec4* d_spheres,
     const unsigned int* d_smallIndices,
+    const BinningCounters* d_counters,
     unsigned int count,
     unsigned long long* d_visibility,
     cudaStream_t stream)
@@ -188,7 +189,7 @@ extern "C" void launchSmallSphereRaster(
     if (count == 0) return;
     dim3 block(SMALL_RASTER_BLOCK_SIZE);
     dim3 grid((count + block.x - 1) / block.x);
-    smallSphereRasterKernel<<<grid, block, 0, stream>>>(d_spheres, d_smallIndices, count, d_visibility);
+    smallSphereRasterKernel<<<grid, block, 0, stream>>>(d_spheres, d_smallIndices, d_counters, d_visibility);
     HB_CHECK_LAUNCH("small sphere raster");
 }
 
@@ -196,6 +197,7 @@ extern "C" void launchSmallCylinderRaster(
     const Cylinder* d_cylinders,
     const glm::vec4* d_spheres,
     const unsigned int* d_smallIndices,
+    const BinningCounters* d_counters,
     unsigned int count,
     unsigned long long* d_visibility,
     bool caps,
@@ -205,8 +207,8 @@ extern "C" void launchSmallCylinderRaster(
     dim3 block(SMALL_RASTER_BLOCK_SIZE);
     dim3 grid((count + block.x - 1) / block.x);
     if (caps)
-        smallCylinderRasterKernel<true><<<grid, block, 0, stream>>>(d_cylinders, d_spheres, d_smallIndices, count, d_visibility);
+        smallCylinderRasterKernel<true><<<grid, block, 0, stream>>>(d_cylinders, d_spheres, d_smallIndices, d_counters, d_visibility);
     else
-        smallCylinderRasterKernel<false><<<grid, block, 0, stream>>>(d_cylinders, d_spheres, d_smallIndices, count, d_visibility);
+        smallCylinderRasterKernel<false><<<grid, block, 0, stream>>>(d_cylinders, d_spheres, d_smallIndices, d_counters, d_visibility);
     HB_CHECK_LAUNCH("small cylinder raster");
 }

@@ -19,7 +19,9 @@
  *   --frame-csv <path>   per-frame times
  *   --vsync <off|keep>   swap interval of an unattended run (off)
  *   --toggle <a,b,..>    flip these view toggles a few frames after the start, as their keys
- *                        would (names in viewer.cpp); exercises switching at run time
+ *                        would (names in viewer.cpp, plus Renderer::toggleOption such as
+ *                        cuda_graph, or trajectory to play a multi-frame file, one step per
+ *                        drawn frame); exercises switching at run time
  *   --profiler 1         start the application's Profiler when timing starts
  */
 namespace harness {

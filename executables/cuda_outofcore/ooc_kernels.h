@@ -37,34 +37,44 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     unsigned int* d_lodActiveCount, int maxLodAtoms, cudaStream_t stream);
 
 extern "C" size_t oocDepthSortTempBytes(unsigned int maxBlocks);
+// The stages after the BFS read the number of visible blocks (clamped to maxCount) on the
+// device; "bound" only sizes the grid (and the sort), so it must be at least that count. The
+// stream version passes the count it read back, a graph the size of its bucket.
 extern "C" cudaError_t launchSortBlocksByDepth(
     const OocBlockMetadata* d_blockMeta, const unsigned int* d_visibleBlockIds,
-    unsigned int visibleCount, float* d_depthKeys, float* d_sortedKeys,
+    const unsigned int* d_visibleCount, unsigned int maxCount, unsigned int bound,
+    float* d_depthKeys, float* d_sortedKeys,
     unsigned int* d_sortedBlockIds, void* d_temp, size_t tempBytes, cudaStream_t stream);
 
 extern "C" void launchComputeBlockDepthArea(
     const OocBlockMetadata* d_blockMeta, const unsigned int* d_visibleBlockIds,
-    unsigned int visibleCount, OocBlockDepthInfo* d_depthInfo, cudaStream_t stream);
+    const unsigned int* d_visibleCount, unsigned int maxCount, unsigned int bound,
+    OocBlockDepthInfo* d_depthInfo, cudaStream_t stream);
 
 extern "C" void launchNoOcclusionPassthrough(
-    const OocBlockDepthInfo* d_depthInfo, unsigned int count,
+    const OocBlockDepthInfo* d_depthInfo,
+    const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
 extern "C" void launchProbabilisticOcclusion(
-    const OocBlockDepthInfo* d_sorted, unsigned int count,
+    const OocBlockDepthInfo* d_sorted,
+    const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
 extern "C" void launchProbabilisticOcclusionOverlap(
-    const OocBlockDepthInfo* d_sorted, unsigned int count,
+    const OocBlockDepthInfo* d_sorted,
+    const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
 extern "C" void launchHizOcclusionCull(
-    const OocBlockDepthInfo* d_depthInfo, unsigned int count,
+    const OocBlockDepthInfo* d_depthInfo,
+    const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
 extern "C" void launchHizProbabilisticOcclusion(
-    const OocBlockDepthInfo* d_depthInfo, unsigned int count,
+    const OocBlockDepthInfo* d_depthInfo,
+    const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
     cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
     unsigned int* d_hizPassFlags,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
@@ -89,8 +99,9 @@ extern "C" void uploadOocRasterConstants(const OocRasterConstants& constants, cu
 extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned int width,
                                       unsigned int height, cudaStream_t stream);
 
+/** @p count sizes the launch; with @p d_count the kernel stops at min(*d_count, count) instead. */
 extern "C" void launchSphereRasterOoc(
-    const glm::vec4* d_atoms, unsigned int count, unsigned int idBase,
+    const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int idBase,
     unsigned long long* d_visibility, unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
 extern "C" void launchResolveOoc(

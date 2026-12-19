@@ -44,11 +44,11 @@ bool allocatePairBuffers(BinningResources* r, unsigned int capacity)
     r->tempSortBytes = 0;
     CUDA_LOG(cub::DeviceRadixSort::SortKeys(nullptr, r->tempSortBytes,
         (unsigned long long*)nullptr, (unsigned long long*)nullptr, (int)capacity,
-        32, 32 + (int)r->tileBits));
+        32, 32 + (int)r->tileBits + 1));
     r->tempRleBytes = 0;
     getRleTempStorageBytesForPairs64(&r->tempRleBytes, (int)capacity);
     // A run of n pairs needs ceil(n / batch) <= n / batch + 1 work groups.
-    r->maxWorkGroups = capacity / SHARED_BATCH_SIZE + (unsigned int)r->totalTiles;
+    r->maxWorkGroups = capacity / SHARED_BATCH_SIZE + (unsigned int)r->totalTiles + 1;
 
     const bool ok =
         cudaMalloc(&r->d_pairs, capacity * sizeof(unsigned long long)) == cudaSuccess &&
@@ -84,14 +84,14 @@ void initBinningResources(BinningResources* r, PrimitiveType type, int primitive
     CUDA_LOG(cudaHostAlloc(&r->h_counters, sizeof(BinningCounters), cudaHostAllocDefault));
     *r->h_counters = BinningCounters{};
 
-    CUDA_LOG(cudaMalloc(&r->d_runTileId, totalTiles * sizeof(unsigned int)));
-    CUDA_LOG(cudaMalloc(&r->d_runCount, totalTiles * sizeof(unsigned int)));
-    CUDA_LOG(cudaMalloc(&r->d_runStart, totalTiles * sizeof(unsigned int)));
+    CUDA_LOG(cudaMalloc(&r->d_runTileId, (totalTiles + 1) * sizeof(unsigned int)));
+    CUDA_LOG(cudaMalloc(&r->d_runCount, (totalTiles + 1) * sizeof(unsigned int)));
+    CUDA_LOG(cudaMalloc(&r->d_runStart, (totalTiles + 1) * sizeof(unsigned int)));
     CUDA_LOG(cudaMalloc(&r->d_numRuns, sizeof(unsigned int)));
     CUDA_LOG(cudaMalloc(&r->d_wgTotalCount, sizeof(unsigned int)));
     r->tempScanBytes = 0;
     CUDA_LOG(cub::DeviceScan::ExclusiveSum(nullptr, r->tempScanBytes,
-        (unsigned int*)nullptr, (unsigned int*)nullptr, totalTiles));
+        (unsigned int*)nullptr, (unsigned int*)nullptr, totalTiles + 1));
     CUDA_LOG(cudaMalloc(&r->d_tempScan, r->tempScanBytes));
 
     if (!allocatePairBuffers(r, pairCapacity))
@@ -115,19 +115,24 @@ void freeBinningResources(BinningResources* r)
     *r = BinningResources{};
 }
 
+void launchClassify(BinningResources* r, const glm::vec4* d_spheres,
+                    const Cylinder* d_cylinders, cudaStream_t stream)
+{
+    cudaMemsetAsync(r->d_counters, 0, sizeof(BinningCounters), stream);
+    if (r->primitiveCount == 0) return;
+    if (r->type == PrimitiveType::Sphere) {
+        launchSphereFrustumBBoxClassify(d_spheres, r->d_smallIndices, r->d_counters,
+            r->d_pairs, r->primitiveCount, r->pairCapacity, stream);
+    } else {
+        launchCylinderFrustumBBoxClassify(d_cylinders, d_spheres, r->d_smallIndices,
+            r->d_counters, r->d_pairs, r->primitiveCount, r->pairCapacity, stream);
+    }
+}
+
 void classifyPrimitives(BinningResources* r, const glm::vec4* d_spheres,
                         const Cylinder* d_cylinders, cudaStream_t stream)
 {
-    cudaMemsetAsync(r->d_counters, 0, sizeof(BinningCounters), stream);
-    if (r->primitiveCount > 0) {
-        if (r->type == PrimitiveType::Sphere) {
-            launchSphereFrustumBBoxClassify(d_spheres, r->d_smallIndices, r->d_counters,
-                r->d_pairs, r->primitiveCount, r->pairCapacity, stream);
-        } else {
-            launchCylinderFrustumBBoxClassify(d_cylinders, d_spheres, r->d_smallIndices,
-                r->d_counters, r->d_pairs, r->primitiveCount, r->pairCapacity, stream);
-        }
-    }
+    launchClassify(r, d_spheres, d_cylinders, stream);
     cudaMemcpyAsync(r->h_counters, r->d_counters, sizeof(BinningCounters),
                     cudaMemcpyDeviceToHost, stream);
 }
@@ -163,59 +168,77 @@ bool growPairBufferIfNeeded(BinningResources* r)
     return false;
 }
 
+void launchTiledStages(BinningResources* r, unsigned int numPairs, bool padded,
+                       const glm::vec4* d_spheres, const Cylinder* d_cylinders,
+                       unsigned long long* d_visibility, bool caps, cudaStream_t stream)
+{
+    const bool spheres = r->type == PrimitiveType::Sphere;
+
+    nvtxRangePushA(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
+    sortPairs64AndBuildTileOffsets(
+        r->d_pairs, r->d_pairsSorted, numPairs, r->totalTiles, r->tileBits + (padded ? 1 : 0),
+        nullptr, r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
+        r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes,
+        r->d_tempScan, r->tempScanBytes, stream);
+
+    // The run count stays on the device: scanning up to its upper bound gives the
+    // same offsets for the valid runs, and the expand kernel reads the real count.
+    const unsigned int maxRuns = std::min(numPairs, (unsigned int)r->totalTiles + (padded ? 1u : 0u));
+    CUDA_LOG(cub::DeviceScan::ExclusiveSum(r->d_tempScan, r->tempScanBytes,
+        r->d_runCount, r->d_runStart, maxRuns, stream));
+    nvtxRangePop();
+
+    nvtxRangePushA(spheres ? "Sphere: Tiled Raster" : "Cylinder: Tiled Raster");
+    cudaMemsetAsync(r->d_wgTotalCount, 0, sizeof(unsigned int), stream);
+    launchExpandWorkGroups(r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
+        maxRuns, r->d_wgTileId, r->d_wgEntityStart, r->d_wgEntityCount,
+        r->d_wgTotalCount, stream);
+
+    // Same for the work-group count: launch the upper bound, extra blocks exit.
+    const unsigned int maxGroups = numPairs / SHARED_BATCH_SIZE + maxRuns;
+    if (spheres) {
+        launchTiledSphereRasterWG(d_spheres, r->d_pairsSorted, r->d_wgTileId,
+            r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
+            d_visibility, stream);
+    } else {
+        launchTiledCylinderRasterWG(d_cylinders, d_spheres, r->d_pairsSorted, r->d_wgTileId,
+            r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
+            d_visibility, caps, stream);
+    }
+    nvtxRangePop();
+}
+
+namespace {
+
+void launchSmallRaster(BinningResources* r, unsigned int count, const glm::vec4* d_spheres,
+                       const Cylinder* d_cylinders, unsigned long long* d_visibility, bool caps,
+                       cudaStream_t stream)
+{
+    const bool spheres = r->type == PrimitiveType::Sphere;
+    nvtxRangePushA(spheres ? "Sphere: Small Raster" : "Cylinder: Small Raster");
+    if (spheres)
+        launchSmallSphereRaster(d_spheres, r->d_smallIndices, r->d_counters, count, d_visibility, stream);
+    else
+        launchSmallCylinderRaster(d_cylinders, d_spheres, r->d_smallIndices, r->d_counters, count,
+                                  d_visibility, caps, stream);
+    nvtxRangePop();
+}
+
+}  // namespace
+
+void launchSmallRasterIndirect(BinningResources* r, const glm::vec4* d_spheres, const Cylinder* d_cylinders,
+                               unsigned long long* d_visibility, bool caps, cudaStream_t stream)
+{
+    launchSmallRaster(r, (unsigned int)r->primitiveCount, d_spheres, d_cylinders, d_visibility, caps, stream);
+}
+
 void rasterizePrimitives(BinningResources* r, const glm::vec4* d_spheres,
                          const Cylinder* d_cylinders, unsigned long long* d_visibility,
                          bool caps, cudaStream_t stream)
 {
     if (r->primitiveCount == 0) return;
-
-    const bool spheres = r->type == PrimitiveType::Sphere;
     const unsigned int smallCount = r->h_counters->smallEntities;
     const unsigned int numPairs = std::min(r->h_counters->pairs, r->pairCapacity);
-
-    if (numPairs > 0) {
-        nvtxRangePushA(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
-        sortPairs64AndBuildTileOffsets(
-            r->d_pairs, r->d_pairsSorted, numPairs, r->totalTiles, r->tileBits,
-            nullptr, r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
-            r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes,
-            r->d_tempScan, r->tempScanBytes, stream);
-
-        // The run count stays on the device: scanning up to its upper bound gives the
-        // same offsets for the valid runs, and the expand kernel reads the real count.
-        const unsigned int maxRuns = std::min(numPairs, (unsigned int)r->totalTiles);
-        CUDA_LOG(cub::DeviceScan::ExclusiveSum(r->d_tempScan, r->tempScanBytes,
-            r->d_runCount, r->d_runStart, maxRuns, stream));
-        nvtxRangePop();
-
-        nvtxRangePushA(spheres ? "Sphere: Tiled Raster" : "Cylinder: Tiled Raster");
-        cudaMemsetAsync(r->d_wgTotalCount, 0, sizeof(unsigned int), stream);
-        launchExpandWorkGroups(r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
-            maxRuns, r->d_wgTileId, r->d_wgEntityStart, r->d_wgEntityCount,
-            r->d_wgTotalCount, stream);
-
-        // Same for the work-group count: launch the upper bound, extra blocks exit.
-        const unsigned int maxGroups = numPairs / SHARED_BATCH_SIZE + maxRuns;
-        if (spheres) {
-            launchTiledSphereRasterWG(d_spheres, r->d_pairsSorted, r->d_wgTileId,
-                r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
-                d_visibility, stream);
-        } else {
-            launchTiledCylinderRasterWG(d_cylinders, d_spheres, r->d_pairsSorted, r->d_wgTileId,
-                r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
-                d_visibility, caps, stream);
-        }
-        nvtxRangePop();
-    }
-
-    if (smallCount > 0) {
-        nvtxRangePushA(spheres ? "Sphere: Small Raster" : "Cylinder: Small Raster");
-        if (spheres) {
-            launchSmallSphereRaster(d_spheres, r->d_smallIndices, smallCount, d_visibility, stream);
-        } else {
-            launchSmallCylinderRaster(d_cylinders, d_spheres, r->d_smallIndices, smallCount,
-                                      d_visibility, caps, stream);
-        }
-        nvtxRangePop();
-    }
+    if (numPairs > 0) launchTiledStages(r, numPairs, false, d_spheres, d_cylinders, d_visibility, caps, stream);
+    if (smallCount > 0) launchSmallRaster(r, smallCount, d_spheres, d_cylinders, d_visibility, caps, stream);
 }

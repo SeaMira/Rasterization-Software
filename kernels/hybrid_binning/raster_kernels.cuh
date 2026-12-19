@@ -31,13 +31,13 @@ extern "C" void launchVisibilityClear(
     unsigned long long* d_visibility, unsigned int screenWidth, unsigned int screenHeight,
     cudaStream_t stream);
 
-// small_entity_raster.cu
+// small_entity_raster.cu. count only sizes the launch; the kernels read the real one.
 extern "C" void launchSmallSphereRaster(
-    const glm::vec4* d_spheres, const unsigned int* d_smallIndices, unsigned int count,
-    unsigned long long* d_visibility, cudaStream_t stream);
+    const glm::vec4* d_spheres, const unsigned int* d_smallIndices, const BinningCounters* d_counters,
+    unsigned int count, unsigned long long* d_visibility, cudaStream_t stream);
 extern "C" void launchSmallCylinderRaster(
     const Cylinder* d_cylinders, const glm::vec4* d_spheres, const unsigned int* d_smallIndices,
-    unsigned int count, unsigned long long* d_visibility, bool caps, cudaStream_t stream);
+    const BinningCounters* d_counters, unsigned int count, unsigned long long* d_visibility, bool caps, cudaStream_t stream);
 
 // sort_and_rle.cu
 extern "C" void sortPairs64AndBuildTileOffsets(
