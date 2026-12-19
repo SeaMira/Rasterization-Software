@@ -37,8 +37,10 @@ struct Scene {
 
     std::vector<uint32_t> colors;  // Empty unless the test asked for colors.
 
+    // These tests check the octree builder (tests of the BVH are in test_bvh_builder.cpp).
     Scene(uint32_t atomCount, int atomsPerBlock, int blocksPerLeaf, int maxDepth, bool withColors = false)
         : atoms(makeAtoms(atomCount)) {
+        config.hierarchy = OocHierarchy::OCTREE;
         config.atomsPerBlock = atomsPerBlock;
         config.blocksPerLeaf = blocksPerLeaf;
         config.maxOctreeDepth = maxDepth;
@@ -188,6 +190,10 @@ TEST_CASE("LOD ranges stay inside the LOD buffer and respect the per-node cap") 
     Scene s(20000, 16, 4, 10);
     const auto& r = s.result;
     for (const auto& node : r.octreeNodes) {
+        if (node.childBaseIndex < 0) {  // the traversal never draws a leaf's proxies
+            CHECK(node.lodCount == 0);
+            continue;
+        }
         REQUIRE(node.lodOffset >= 0);
         CHECK(node.lodCount > 0);
         CHECK(node.lodCount <= OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE);
@@ -223,6 +229,22 @@ TEST_CASE("preprocess metrics describe the produced data") {
     const auto& r = s.result;
     CHECK(r.metrics.octreeNodeCount == static_cast<int>(r.octreeNodes.size()));
     CHECK(r.metrics.blockFileBytes == std::filesystem::file_size(r.blockFilePath));
+}
+
+TEST_CASE("the depth of the tree is the depth of its deepest leaf") {
+    Scene s(5000, 32, 1, 10);
+    // Walk by parent links: children come after their parent.
+    std::vector<int> depth(s.result.octreeNodes.size(), 0);
+    int deepest = 0;
+    for (size_t i = 0; i < s.result.octreeNodes.size(); ++i) {
+        const auto& node = s.result.octreeNodes[i];
+        deepest = std::max(deepest, depth[i]);
+        int child = node.childBaseIndex;
+        for (int bit = 0; bit < 8 && node.childBaseIndex >= 0; ++bit)
+            if (node.childMask & (1u << bit)) depth[child++] = depth[i] + 1;
+    }
+    CHECK(s.result.treeDepth == deepest);
+    CHECK(s.result.treeDepth <= s.config.maxOctreeDepth);
 }
 
 TEST_CASE("buildReducedOctree with no blocks returns no nodes") {

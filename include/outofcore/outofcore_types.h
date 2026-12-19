@@ -11,6 +11,7 @@
 #ifndef OUTOFCORE_TYPES_H
 #define OUTOFCORE_TYPES_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <glm/glm.hpp>
@@ -71,6 +72,18 @@ inline OocOcclusionMethod parseOcclusionMethod(const std::string& s) {
     return OocOcclusionMethod::NONE;
 }
 
+// ─────────────────── Hierarchy builder enum ───────────────────
+
+/** What builds the blocks and the hierarchy over them (outofcore.hierarchy). */
+enum class OocHierarchy : int {
+    BVH    = 0,  ///< SAH BVH over the atoms; it defines the blocks (default)
+    OCTREE = 1   ///< Blocks are runs of the Morton order, grouped by octants (the original builder)
+};
+
+inline OocHierarchy parseHierarchy(const std::string& s) {
+    return s == "octree" ? OocHierarchy::OCTREE : OocHierarchy::BVH;
+}
+
 // ─────────────────── Runtime OOC config (from JSON) ──────────────────
 
 struct OocConfig {
@@ -81,6 +94,7 @@ struct OocConfig {
     int   maxRequestsPerFrame = OOC_DEFAULT_MAX_REQUESTS_PER_FRAME;
     float visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     OocOcclusionMethod occlusionMethod = OocOcclusionMethod::NONE;
+    OocHierarchy       hierarchy       = OocHierarchy::BVH;
 };
 
 // ─────────────────── Block metadata ───────────────────
@@ -93,6 +107,11 @@ struct OocBlockMetadata {
     uint64_t  fileOffset;
     uint32_t  blockId;
 };
+
+// The box of a block is 6 contiguous floats in the GPU array of OocBlockMetadata, so with a stride of
+// sizeof(OocBlockMetadata) the array can be handed to OptiX as OptixAabb (RT-core culling, one GAS per block).
+static_assert(offsetof(OocBlockMetadata, aabbMax) == offsetof(OocBlockMetadata, aabbMin) + 3 * sizeof(float),
+              "block box must be 6 contiguous floats");
 
 // ─────────────────── Octree node (GPU-resident) ───────────────────
 

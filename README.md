@@ -50,6 +50,18 @@ box. Small entities are rasterized directly. Large ones are binned into screen t
 pairs, sorting them with CUB radix sort and computing per-tile ranges with run-length encoding, and are then
 rasterized tile by tile.
 
+### CUDA graphs (both CUDA versions)
+
+Optional: **on by default in the binning, off in the out-of-core**. Switched at run time with the "CUDA graph (no host
+sync)" checkbox, or chosen at the start with `--cuda-graph` / `--cuda-graph 0` (`RS_CUDA_GRAPH=1` / `0`). The stream version needs one host synchronization per frame because a
+count produced on the GPU (pairs in the binning, visible blocks in the out-of-core) sizes the CUB sort and the
+launches that follow. With the option on, that part of the frame is one CUDA graph: the stages are captured once
+per power-of-two size and a conditional switch node picks the one that fits the device-side count, so the host
+neither waits nor launches the stages one by one. The pictures are the same as in the stream version; see the
+pull request that introduced it for the measurements and the limits (the binning counters lag by a frame or
+two, so a pair buffer that overflows is grown a frame or two late).
+The graph code needs separable compilation (`cudaGraphSetConditional` is a device runtime function).
+
 ### Out-of-core (`cuda_outofcore_pipeline`)
 
 CUDA pipeline for atom datasets larger than VRAM. Atoms are sorted in Morton order into fixed-size blocks organized

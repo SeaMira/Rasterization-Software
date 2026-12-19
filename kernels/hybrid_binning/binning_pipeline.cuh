@@ -42,7 +42,7 @@ struct BinningResources {
     unsigned int* d_wgEntityStart = nullptr;
     unsigned int* d_wgEntityCount = nullptr;
 
-    // One entry per occupied tile (at most totalTiles)
+    // One entry per occupied tile (at most totalTiles, and one more for the padding)
     unsigned int* d_runTileId = nullptr;
     unsigned int* d_runCount = nullptr;
     unsigned int* d_runStart = nullptr;
@@ -62,6 +62,21 @@ void freeBinningResources(BinningResources* r);
 /** Resets the counters, classifies every primitive and queues the counter readback. */
 void classifyPrimitives(BinningResources* r, const glm::vec4* d_spheres,
                         const Cylinder* d_cylinders, cudaStream_t stream);
+
+/**
+ * The two halves of a frame without host decisions, shared by the stream version and the graph
+ * (binning_graph.cuh). launchClassify resets the counters and classifies. launchTiledStages
+ * sorts and rasterizes the first @p numPairs pairs; with @p padded the tail of them belongs to
+ * the tile 1 << tileBits, which does not exist.
+ */
+void launchClassify(BinningResources* r, const glm::vec4* d_spheres, const Cylinder* d_cylinders,
+                    cudaStream_t stream);
+void launchTiledStages(BinningResources* r, unsigned int numPairs, bool padded, const glm::vec4* d_spheres,
+                       const Cylinder* d_cylinders, unsigned long long* d_visibility, bool caps,
+                       cudaStream_t stream);
+/** Small raster sized for every primitive: the kernel stops at the device count. */
+void launchSmallRasterIndirect(BinningResources* r, const glm::vec4* d_spheres, const Cylinder* d_cylinders,
+                               unsigned long long* d_visibility, bool caps, cudaStream_t stream);
 
 /**
  * Checks the pair count read back by classifyPrimitives. Call after a stream sync.

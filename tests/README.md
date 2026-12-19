@@ -11,7 +11,7 @@ From a VS developer prompt (`vcvars64.bat`) at the repository root:
 
 ```bat
 cmake -S . -B out/build/tests -G "Visual Studio 17 2022"
-cmake --build out/build/tests --config Release --target test_morton test_preprocessor test_block_file_io test_camera test_frustum_cull test_occlusion_cull test_scene_config_loader test_style test_ray_intersection
+cmake --build out/build/tests --config Release --target test_morton test_preprocessor test_block_file_io test_camera test_frustum_cull test_occlusion_cull test_scene_config_loader test_style test_ray_intersection test_bvh_builder
 ctest --test-dir out/build/tests -C Release --output-on-failure
 ```
 
@@ -36,3 +36,14 @@ Create `test_<module>.cpp` and register it with `add_unit_test` in
 Modules that need a window, a GL/CUDA context or chemfiles: `vis/`, `ui/`,
 `appSDL*`, `streaming_manager`,
 `molecule_loader`, and the scene generators in `src/scene`.
+
+## Preprocessing benchmark
+
+`ooc_preprocess_bench` (Windows, not part of `all`) times `ooc::preprocess` for one hierarchy and prints the
+peak extra memory and the quality of the blocks (see `tests/bench/ooc_preprocess_bench.cpp`):
+
+```bat
+cmake --build out/build/tests --config Release --target ooc_preprocess_bench
+ooc_preprocess_bench.exe atoms.bin bvh      & atoms.bin = raw float4 (x, y, z, radius)
+ooc_preprocess_bench.exe "atoms.bin*20" octree
+```

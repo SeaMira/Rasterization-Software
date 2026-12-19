@@ -5,6 +5,10 @@
  * Frame: clear the visibility buffer -> classify spheres and cylinders -> one host sync
  * (pair counts size the sort) -> sort/RLE/raster into the 64-bit visibility buffer
  * (depth << 32 | primitive id) -> resolve (deferred shading) into the shared GL textures.
+ *
+ * With the "CUDA graph" option everything before the resolve is one graph launch without a
+ * host sync. The counters then arrive frames later, so a pair buffer that overflows is grown
+ * after the frame that needed it, which lacks the primitives that did not fit.
  */
 
 #ifndef HYBRID_BINNING_RENDERER_H
@@ -18,6 +22,7 @@
 #include "utils/scene_config_loader.h"
 
 #include "cuda_raii.h"
+#include "../../kernels/hybrid_binning/binning_graph.cuh"
 #include "../../kernels/hybrid_binning/binning_pipeline.cuh"
 
 namespace hybrid
@@ -31,7 +36,7 @@ public:
      *                       (--no-spheres, RS_NO_SPHERES=1: bonds only, as the old baseline).
      * @throws std::runtime_error without a CUDA device.
      */
-    HybridBinningRenderer(const SceneSettings& settings, bool forceNoSpheres);
+    HybridBinningRenderer(const SceneSettings& settings, bool forceNoSpheres, bool useGraph = false);
     ~HybridBinningRenderer() override;
 
     void setScene(const scene::SceneData& scene) override;
@@ -41,6 +46,7 @@ public:
     render::RenderTargets targets() const override;
     render::RenderStats stats() const override;
     void drawGui() override;
+    bool toggleOption(const std::string& name) override;
 
 private:
     /** Owns the buffers of one primitive type. */
@@ -60,6 +66,12 @@ private:
     void rebuildBinning();
     void waitForGpu();
     void destroySurfaces();
+    /** Queues the frame up to the visibility buffer. false: the graph could not be built. */
+    bool renderWithGraph(BinningResources* const active[2]);
+    void renderWithStream(BinningResources* const active[2], int activeCount, bool caps);
+    /** Reads the counters of finished graph frames; waits for one if every slot is taken. */
+    void retireGraphFrames(bool all);
+    void setStats(const BinningCounters& spheres, const BinningCounters& cylinders);
     glm::vec4* spheres() const { return m_spheres.get(); }
 
     bool m_forceNoSpheres;
@@ -96,6 +108,25 @@ private:
      * uses it: the ones of frame N are destroyed after the sync point of frame N + 1.
      */
     cudaSurfaceObject_t m_surfaces[3] = {0, 0, 0};
+
+    /** A graph frame the GPU may still be working on. */
+    struct GraphFrame
+    {
+        CudaEvent done;
+        PinnedBuffer<BinningCounters> counters;  ///< Spheres, cylinders
+        cudaSurfaceObject_t surfaces[3] = {0, 0, 0};
+        BinningResources* types[2] = {nullptr, nullptr};
+    };
+    static constexpr int kGraphFrames = 2;
+    bool m_useGraph = false;
+    bool m_graphFailed = false;
+    bool m_lastUsedGraph = false;
+    BinningGraphKey m_graphKey;
+    cudaGraphExec_t m_graph = nullptr;
+    GraphFrame m_graphFrames[kGraphFrames];
+    int m_graphFirst = 0;
+    int m_graphCount = 0;
+    double m_graphBuildMs = 0.0;
 
     int m_smallThreshold = SMALL_ENTITY_THRESHOLD;
     render::RenderStats m_stats;

@@ -1,0 +1,112 @@
+#include "ooc_graph.h"
+
+#include <chrono>
+#include <iostream>
+
+#include "common/graph_buckets.h"
+#include "ooc_cuda.h"
+
+namespace ooc
+{
+
+namespace
+{
+
+/** Smallest sizes of the switches: below them a body of its own is not worth it. */
+constexpr unsigned int kSmallestCullBucket = 64;
+constexpr unsigned int kSmallestDrawBucket = 16;
+
+/** BFS, then the sort and the occlusion sized by the visible count. */
+cudaGraphExec_t buildCull(const GraphInputs& in, cudaStream_t stream)
+{
+    using namespace cudagraph;
+    const GpuResources& gpu = *in.gpu;
+    cudaGraph_t graph = nullptr;
+    cudaGraphExec_t exec = nullptr;
+    check(cudaGraphCreate(&graph, 0), "graph");
+    try {
+        const Nodes traversed = capture(stream, graph, {}, [&] {
+            traverseOctree(gpu, in.treeDepth, in.oneOnHost, stream);
+        });
+        addBucketSwitch(stream, graph, traversed, gpu.visibleBlockCount.get(), kSmallestCullBucket,
+                        static_cast<unsigned int>(gpu.maxBlocks), [&](unsigned int size) {
+            cullByOcclusion(gpu, in.method, in.hiz, size, stream);
+        });
+        check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
+    } catch (...) {
+        cudaGraphDestroy(graph);
+        throw;
+    }
+    cudaGraphDestroy(graph);
+    return exec;
+}
+
+/** Counters, then the draw list and raster sized by the filtered count next to the LOD raster. */
+cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
+{
+    using namespace cudagraph;
+    const GpuResources& gpu = *in.gpu;
+    cudaGraph_t graph = nullptr;
+    cudaGraphExec_t exec = nullptr;
+    check(cudaGraphCreate(&graph, 0), "graph");
+    try {
+        const Nodes reset = capture(stream, graph, {}, [&] { resetDrawCounters(gpu, stream); });
+        // Parallel branch: the proxies do not wait for the sizes of the streamed blocks.
+        capture(stream, graph, reset, [&] {
+            rasterizeLod(gpu, static_cast<unsigned int>(gpu.maxLodActiveAtoms), true, in.visibility, stream);
+        });
+        addBucketSwitch(stream, graph, reset, gpu.filteredCount.get(), kSmallestDrawBucket,
+                        static_cast<unsigned int>(in.poolSlots), [&](unsigned int size) {
+            buildDrawList(gpu, *in.streaming, size, in.maxRequestsPerFrame, stream);
+            rasterizeStreamed(gpu, size, in.atomsPerBlock, in.visibility, stream);
+        });
+        check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
+    } catch (...) {
+        cudaGraphDestroy(graph);
+        throw;
+    }
+    cudaGraphDestroy(graph);
+    return exec;
+}
+
+} // namespace
+
+bool FrameGraphs::build(const GraphInputs& inputs)
+{
+    reset();
+    const auto start = std::chrono::steady_clock::now();
+    cudaStream_t stream = nullptr;
+    try {
+        cudagraph::check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "stream");
+        m_cull = buildCull(inputs, stream);
+        m_draw = buildDraw(inputs, stream);
+        cudagraph::check(cudaGetLastError(), "capture");
+    } catch (const std::exception& e) {
+        std::cerr << "[OOC] CUDA graph not built: " << e.what() << std::endl;
+        cudaGetLastError();
+        reset();
+    }
+    if (stream) cudaStreamDestroy(stream);
+    m_buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (valid()) std::cout << "[OOC] CUDA graphs built in " << m_buildMs << " ms" << std::endl;
+    return valid();
+}
+
+void FrameGraphs::reset()
+{
+    if (m_cull) cudaGraphExecDestroy(m_cull);
+    if (m_draw) cudaGraphExecDestroy(m_draw);
+    m_cull = m_draw = nullptr;
+}
+
+void FrameGraphs::launchCull(cudaStream_t stream) const
+{
+    cudaCheck(cudaGraphLaunch(m_cull, stream), "cull graph launch");
+}
+
+void FrameGraphs::launchDraw(cudaStream_t stream) const
+{
+    cudaCheck(cudaGraphLaunch(m_draw, stream), "draw graph launch");
+}
+
+} // namespace ooc
