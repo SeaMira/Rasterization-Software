@@ -200,6 +200,24 @@ RC_HD Hit intersectCylinderCapped(const glm::vec3& ro, const glm::vec3& rd,
     return best;
 }
 
+// ─────────── Capsules (native curves of a ray tracer) ───────────
+
+/**
+ * Ray / capsule: the tube between pa and pb with a sphere of the same radius at each end.
+ * It is what a linear swept sphere is, so the resolve pass can rebuild a hit of OptiX curves.
+ * The first entry into the union is the nearest of the three entries.
+ */
+RC_HD Hit intersectCapsule(const glm::vec3& ro, const glm::vec3& rd,
+                           const glm::vec3& pa, const glm::vec3& pb, float radius)
+{
+    Hit best = intersectCylinder(ro, rd, pa, pb, radius);
+    const Hit a = intersectSphere(ro, rd, pa, radius);
+    if (a.valid && (!best.valid || a.t < best.t)) best = a;
+    const Hit b = intersectSphere(ro, rd, pb, radius);
+    if (b.valid && (!best.valid || b.t < best.t)) best = b;
+    return best;
+}
+
 /** Compile-time selection between the open tube and the capped one (no runtime branch). */
 template <bool Caps>
 RC_HD Hit intersectCylinderWith(const glm::vec3& ro, const glm::vec3& rd,
@@ -285,16 +303,28 @@ RC_HD glm::vec3 unpackColor(unsigned int rgba)
 }
 
 /**
+ * Primitives found by the native intersection of a ray tracer, which has neither the
+ * widening of thin primitives nor flat ends: the hit is rebuilt with the true radius, and
+ * a cylinder is a capsule.
+ */
+struct NativeHits {
+    bool spheres = false;
+    bool cylinders = false;
+};
+
+/**
  * Deferred shading of one pixel: decodes its visibility word and rebuilds the hit
  * from the primitive data. Spheres are (center, radius); cylinders index into them.
  *
  * @param colors  One color per sphere, or null for the uniform atom/bond colors. A
  *                cylinder takes the color of the sphere at its nearer end.
  * @param caps    The cylinders were rasterized with end caps.
+ * @param native  Which primitives were hit by native intersection (default: none).
  */
 RC_HD glm::vec3 resolvePixel(const RayCamera& cam, unsigned long long word, int px, int py,
                              const glm::vec4* spheres, const CylinderIndex* cylinders,
-                             const unsigned int* colors = nullptr, bool caps = false)
+                             const unsigned int* colors = nullptr, bool caps = false,
+                             NativeHits native = NativeHits())
 {
     if (word == kEmptyVisibility) return backgroundColor();
 
@@ -325,9 +355,13 @@ RC_HD glm::vec3 resolvePixel(const RayCamera& cam, unsigned long long word, int 
         const CylinderIndex bond = cylinders[index];
         const glm::vec3 pa = glm::vec3(spheres[bond.sphereIndexA]);
         const glm::vec3 pb = glm::vec3(spheres[bond.sphereIndexB]);
-        const float radius = effectiveCylinderRadius(cam, pa, pb, bond.radius);
-        hit = caps ? intersectCylinderCapped(cam.position, rd, pa, pb, radius)
-                   : intersectCylinder(cam.position, rd, pa, pb, radius);
+        if (native.cylinders) {
+            hit = intersectCapsule(cam.position, rd, pa, pb, bond.radius);
+        } else {
+            const float radius = effectiveCylinderRadius(cam, pa, pb, bond.radius);
+            hit = caps ? intersectCylinderCapped(cam.position, rd, pa, pb, radius)
+                       : intersectCylinder(cam.position, rd, pa, pb, radius);
+        }
         if (colors) {
             // Nearer half by projection of the hit on the axis.
             const glm::vec3 ba = pb - pa;
@@ -340,7 +374,7 @@ RC_HD glm::vec3 resolvePixel(const RayCamera& cam, unsigned long long word, int 
         const glm::vec4 sphere = spheres[index];
         const glm::vec3 center = glm::vec3(sphere);
         hit = intersectSphere(cam.position, rd, center,
-                              effectiveSphereRadius(cam, center, sphere.w));
+                              native.spheres ? sphere.w : effectiveSphereRadius(cam, center, sphere.w));
         base = colors ? unpackColor(colors[index]) : atomColor();
     }
     return shadeLambert(base, hit.normal, rd);

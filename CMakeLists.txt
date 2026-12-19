@@ -50,11 +50,16 @@ option(BUILD_FST_PARALLEL_VERSION "Compilar primera versión paralela (OpenGL)" 
 option(BUILD_SND_PARALLEL_VERSION "Compilar segunda versión paralela (OpenGL)"     ON)
 option(BUILD_STANDARD_VERSION     "Compilar versión estándar del pipeline OpenGL"  ON)
 option(BUILD_CUDA_VERSION         "Compilar versiones con CUDA interop"            ${CUDA_AVAILABLE})
+option(BUILD_OPTIX_VERSION        "Compilar el baseline de ray tracing (descarga las cabeceras de OptiX)" OFF)
 
 # Validar que CUDA esté disponible si se solicita BUILD_CUDA_VERSION
 if(BUILD_CUDA_VERSION AND NOT CUDA_AVAILABLE)
     message(WARNING "CUDA no está disponible - BUILD_CUDA_VERSION se desactivará")
     set(BUILD_CUDA_VERSION OFF)
+endif()
+if(BUILD_OPTIX_VERSION AND NOT BUILD_CUDA_VERSION)
+    message(WARNING "OptiX necesita las versiones CUDA - BUILD_OPTIX_VERSION se desactivará")
+    set(BUILD_OPTIX_VERSION OFF)
 endif()
 
 # ==============================================================================

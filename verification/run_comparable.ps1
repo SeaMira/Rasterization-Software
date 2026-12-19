@@ -12,7 +12,8 @@ param(
     [string]$Preset = 'ninja-release'
 )
 $ErrorActionPreference = 'Stop'
-$all = 'fst_gpu_cylinders', 'snd_gpu_cylinders', 'std_gpu_cull', 'cuda_hybrid_binning_pipeline'
+# cuda_optix_pipeline is optional: run_one.ps1 skips it when it was not built (custom primitives here).
+$all = 'fst_gpu_cylinders', 'snd_gpu_cylinders', 'std_gpu_cull', 'cuda_hybrid_binning_pipeline', 'cuda_optix_pipeline'
 $ooc = 'cuda_outofcore_pipeline'
 $seq = 'seq_cylinder_proj'
 # group, config, targets

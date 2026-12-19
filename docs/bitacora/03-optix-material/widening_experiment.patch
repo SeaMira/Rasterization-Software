@@ -1,0 +1,100 @@
+diff --git a/executables/cuda_optix/optix_renderer.cpp b/executables/cuda_optix/optix_renderer.cpp
+index 438d2a5..fa89ee1 100644
+--- a/executables/cuda_optix/optix_renderer.cpp
++++ b/executables/cuda_optix/optix_renderer.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "optix/resolve.cuh"
+ 
++extern "C" void printWidened();
++extern "C" void setWideCamera(const rc::RayCamera* cam);
+ namespace ox
+ {
+ 
+@@ -199,6 +201,15 @@ void OptixRenderer::render(Camera& camera, const render::FrameOptions& options)
+     rc::RayCamera ray;
+     fillRayCamera(ray, camera, camera.getView(), m_width, m_height);
+ 
++    static const bool wide = std::getenv("RS_OPTIX_WIDE_BOXES") != nullptr;
++    static rc::RayCamera last = {};
++    if (wide && std::memcmp(&last, &ray, sizeof(ray)) != 0) {
++        last = ray;
++        waitForGpu();
++        setWideCamera(&ray);
++        m_tracer->build(m_spheres.get(), m_sphereCount, m_cylinders.get(), m_cylinderCount, stream);
++        printWidened();
++    }
+     LaunchParams params = {};
+     params.camera = ray;
+     params.spheres = m_spheres.get();
+diff --git a/kernels/optix/bounds.cu b/kernels/optix/bounds.cu
+index 48234a4..d936c4e 100644
+--- a/kernels/optix/bounds.cu
++++ b/kernels/optix/bounds.cu
+@@ -3,9 +3,15 @@
+  * @brief Build data of the custom primitives and of the curves (see bounds.cuh).
+  */
+ 
++#include <cstdio>
+ #include <device_launch_parameters.h>
+ 
+ #include "optix/bounds.cuh"
++#include "common/raycast.cuh"
++
++__device__ unsigned int gWidened[2];
++static rc::RayCamera gCam; static int gWide = 0;
++extern "C" void setWideCamera(const rc::RayCamera* cam) { gWide = cam != nullptr; if (cam) gCam = *cam; }
+ 
+ namespace {
+ constexpr int kThreads = 256;
+@@ -18,21 +24,23 @@ __device__ void writeBox(float* boxes, unsigned int index, const glm::vec3& lo,
+ }
+ }  // namespace
+ 
+-__global__ void sphereBoundsKernel(const glm::vec4* __restrict__ spheres, float* __restrict__ boxes, int count)
++__global__ void sphereBoundsKernel(const glm::vec4* __restrict__ spheres, float* __restrict__ boxes, int count, rc::RayCamera cam, int wide)
+ {
+     const int i = blockIdx.x * blockDim.x + threadIdx.x;
+     if (i >= count) return;
+-    const glm::vec4 s = spheres[i];
++    glm::vec4 s = spheres[i];
++    if (wide) { const float r = rc::effectiveSphereRadius(cam, glm::vec3(s), s.w); if (r > s.w) atomicAdd(&gWidened[0], 1u); s.w = r; }
+     writeBox(boxes, i, glm::vec3(s) - s.w, glm::vec3(s) + s.w);
+ }
+ 
+ __global__ void cylinderBoundsKernel(const CylinderIndex* __restrict__ cylinders,
+-                                     const glm::vec4* __restrict__ spheres, float* __restrict__ boxes, int count)
++                                     const glm::vec4* __restrict__ spheres, float* __restrict__ boxes, int count, rc::RayCamera cam, int wide)
+ {
+     const int i = blockIdx.x * blockDim.x + threadIdx.x;
+     if (i >= count) return;
+-    const CylinderIndex c = cylinders[i];
++    CylinderIndex c = cylinders[i];
+     const glm::vec3 pa(spheres[c.sphereIndexA]), pb(spheres[c.sphereIndexB]);
++    if (wide) { const float r = rc::effectiveCylinderRadius(cam, pa, pb, c.radius); if (r > c.radius) atomicAdd(&gWidened[1], 1u); c.radius = r; }
+     // Exact box of the two end discs; they bound the tube too. Scalar min and max: the glm
+     // versions for vec3 gave NaN boxes in this build.
+     const glm::vec3 axis = pb - pa;
+@@ -59,14 +67,14 @@ __global__ void curveDataKernel(const CylinderIndex* __restrict__ cylinders, con
+ extern "C" void launchSphereBounds(const glm::vec4* spheres, float* boxes, int count, cudaStream_t stream)
+ {
+     if (count == 0) return;
+-    sphereBoundsKernel<<<(count + kThreads - 1) / kThreads, kThreads, 0, stream>>>(spheres, boxes, count);
++    sphereBoundsKernel<<<(count + kThreads - 1) / kThreads, kThreads, 0, stream>>>(spheres, boxes, count, gCam, gWide);
+ }
+ 
+ extern "C" void launchCylinderBounds(const CylinderIndex* cylinders, const glm::vec4* spheres, float* boxes,
+                                      int count, cudaStream_t stream)
+ {
+     if (count == 0) return;
+-    cylinderBoundsKernel<<<(count + kThreads - 1) / kThreads, kThreads, 0, stream>>>(cylinders, spheres, boxes, count);
++    cylinderBoundsKernel<<<(count + kThreads - 1) / kThreads, kThreads, 0, stream>>>(cylinders, spheres, boxes, count, gCam, gWide);
+ }
+ 
+ extern "C" void launchCurveData(const CylinderIndex* cylinders, const glm::vec4* spheres, glm::vec4* vertices,
+@@ -76,3 +84,5 @@ extern "C" void launchCurveData(const CylinderIndex* cylinders, const glm::vec4*
+     curveDataKernel<<<(count + kThreads - 1) / kThreads, kThreads, 0, stream>>>(cylinders, spheres, vertices,
+                                                                                segments, count);
+ }
++
++extern "C" void printWidened() { unsigned int h[2]; cudaDeviceSynchronize(); cudaMemcpyFromSymbol(h, gWidened, sizeof(h)); std::printf("WIDENED spheres %u cylinders %u\n", h[0], h[1]); unsigned int z[2] = {0, 0}; cudaMemcpyToSymbol(gWidened, z, sizeof(z)); }

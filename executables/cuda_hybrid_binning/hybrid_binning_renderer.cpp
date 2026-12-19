@@ -365,6 +365,7 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
         NvtxRange range("Upload Constants");
         uploadHybridConstants(constants, stream);
     }
+    m_visibilityTimer.begin(stream);
     // A disabled type is neither classified nor rasterized, and reports nothing.
     BinningResources* active[2] = {nullptr, nullptr};
     int activeCount = 0;
@@ -394,6 +395,7 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
     cudaSurfaceObject_t* const surfaces = graphFrame ? record.surfaces : m_surfaces;
     const glm::vec4* d_spheres = m_spheres.get();
     const Cylinder* d_cylinders = m_cylinders.get();
+    m_visibilityTimer.end(stream);
 
     NvtxRange resolveRange("Resolve");
     // Map around the resolve only, and the auxiliary targets only when the viewer reads

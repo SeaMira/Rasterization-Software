@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
 # config, target, timed frames, warmup frames. cuda_outofcore needs warmup to stream blocks in.
+# cuda_optix_pipeline is optional: run_one.ps1 skips it when it was not built.
 $matrix = @(
     @('package_default',  'seq_cylinder_proj',            150,   5),
     @('loaded_1aga',      'seq_cylinder_proj',            150,   5),
@@ -20,11 +21,13 @@ $matrix = @(
     @('package_552k',     'std_gpu_cull',                 480,  60),
     @('package_552k',     'cuda_hybrid_binning_pipeline', 480,  60),
     @('package_552k',     'cuda_outofcore_pipeline',      480, 150),
+    @('package_552k',     'cuda_optix_pipeline',          480,  60),
     @('loaded_1aga',      'fst_gpu_cylinders',            480,  60),
     @('loaded_1aga',      'snd_gpu_cylinders',            480,  60),
     @('loaded_1aga',      'std_gpu_cull',                 480,  60),
     @('loaded_1aga',      'cuda_hybrid_binning_pipeline', 480,  60),
     @('loaded_1aga',      'cuda_outofcore_pipeline',      480, 150),
+    @('loaded_1aga',      'cuda_optix_pipeline',          480,  60),
     @('package_552k_occ', 'fst_gpu_cylinders',            480,  60),
     @('package_552k_occ', 'snd_gpu_cylinders',            100,   4),
     @('package_552k_occ', 'std_gpu_cull',                 480,  60),

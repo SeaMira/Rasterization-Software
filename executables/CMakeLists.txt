@@ -9,6 +9,7 @@
 #   - Standard:            Pipeline estándar de OpenGL
 #   - CUDA Hybrid Binning: Tile binning por ordenamiento (CUB)
 #   - CUDA Out-of-Core:    Streaming de octree
+#   - CUDA OptiX:          Baseline de ray tracing (opcional)
 #
 # ==============================================================================
 
@@ -32,4 +33,8 @@ endif()
 if(BUILD_CUDA_VERSION)
     add_subdirectory(cuda_hybrid_binning)
     add_subdirectory(cuda_outofcore)
+endif()
+
+if(BUILD_OPTIX_VERSION)
+    add_subdirectory(cuda_optix)
 endif()

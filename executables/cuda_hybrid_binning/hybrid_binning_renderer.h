@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "render/renderer.h"
+#include "utils/parallel/gpu_stage_timer.h"
 #include "utils/scene_config_loader.h"
 
 #include "cuda_raii.h"
@@ -129,6 +130,7 @@ private:
 
     int m_smallThreshold = SMALL_ENTITY_THRESHOLD;
     render::RenderStats m_stats;
+    GpuStageTimer m_visibilityTimer{"visibility"};  ///< From the clear to the last raster pass
     unsigned int m_pairs[2] = {0, 0};  ///< Pairs requested by the last frame (spheres, cylinders)
 };
 
