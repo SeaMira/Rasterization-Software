@@ -187,10 +187,6 @@ struct OocBlockDepthInfo {
     float    screenMaxY;
     uint32_t atomCount;
     float    minViewDepth;   ///< Closest view depth of the AABB, 0 if it reaches the near plane (HiZ test)
-    float    screenMinU;     ///< UV-space min X (0..1) for HiZ sampling
-    float    screenMinV;     ///< UV-space min Y (0..1) for HiZ sampling
-    float    screenMaxU;     ///< UV-space max X (0..1) for HiZ sampling
-    float    screenMaxV;     ///< UV-space max Y (0..1) for HiZ sampling
 };
 
 #endif // OUTOFCORE_TYPES_H

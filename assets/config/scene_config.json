@@ -48,7 +48,7 @@
     "max_block_pool_slots": 2048,
     "max_requests_per_frame": 256,
     "visibility_threshold": 0.01,
-    "occlusion_method": "hiz_probabilistic",
+    "occlusion_method": "hiz",
     "hierarchy": "bvh",
     "stats_accumulate_frames": 0,
     "stats_csv_path": "media/csv/cuda_outofcore/ooc_stats_batch.csv",

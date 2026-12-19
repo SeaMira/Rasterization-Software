@@ -106,7 +106,7 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     SceneSettings rendererSettings = settings;
     const bool methodOcclusion = info.occlusion == OcclusionControl::Method;
     const std::string occlusionMethod =
-        settings.oocOcclusionMethod == "none" ? "hiz_probabilistic" : settings.oocOcclusionMethod;
+        settings.oocOcclusionMethod == "none" ? "hiz" : settings.oocOcclusionMethod;
     bool occlusion = methodOcclusion ? settings.oocOcclusionMethod != "none" : settings.withOcclusionCulling;
     bool activeOcclusion = occlusion;
 

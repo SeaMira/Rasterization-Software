@@ -403,10 +403,6 @@ __global__ void computeBlockDepthAreaKernel(
     info.atomCount     = bm.atomCount;
     // A box that reaches the camera plane has no usable depth range: never culled by HiZ.
     info.minViewDepth  = (validCorners == 8) ? minView : 0.0f;
-    info.screenMinU    = smin.x / sw;
-    info.screenMinV    = smin.y / sh;
-    info.screenMaxU    = smax.x / sw;
-    info.screenMaxV    = smax.y / sh;
     depthInfo[idx]     = info;
 }
 
@@ -608,32 +604,45 @@ extern "C" void launchProbabilisticOcclusionOverlap(
 // Kernel 3c: HiZ occlusion culling (per-block, parallelizable)
 // ═════════════════════════════════════════════════════════
 //
-// State-of-the-art two-pass style HiZ test:
+// The HiZ is the previous frame's depth, reduced to one texel per 16x16 pixels (with
+// downsample_level 4) that keeps the FARTHEST depth of its pixels. A block is hidden when its
+// closest view depth is behind every texel its screen rectangle touches.
 //
-//   1. For each block, compute the screen-space UV rect and find the
-//      correct mip level where the AABB covers ≤ 4 texels.
-//      (Since we use a single-level downsample, we pick the level
-//       where the AABB spans ~2x2 texels in the HiZ.)
+// Every texel has to be looked at. Sampling only the corners and the center, as this
+// pass did before, misses holes between the samples and removed visible atoms.
 //
-//   2. Sample the 4 corners of the AABB's UV rect from the HiZ.
-//      The max of these samples is the farthest occluder depth.
-//
-//   3. Compare: if the block's CLOSEST view depth (minViewDepth)
-//      is GREATER than the max sampled HiZ depth, the block is
-//      fully behind existing geometry → occluded.
-//
-// Temporal stability:
-//   - The HiZ is built from the PREVIOUS frame's depth buffer.
-//   - Texels with no geometry hold +infinity, so a region that has
-//     any empty pixel never occludes anything (conservative).
-//   - We use a small relative epsilon to avoid z-fighting at boundaries.
-//   - Blocks that reach the camera plane (minViewDepth <= 0)
-//     always pass (conservative).
-//   - Blocks with no valid screen rect always pass.
+// Conservative cases, which always pass: an empty pixel makes its texel +infinity, a block that
+// reaches the camera plane has minViewDepth 0, and a block wider than half the screen is not tested.
 
 // The depth of a block corner and a rasterized depth differ by rounding only;
 // 1e-3 relative keeps the test conservative at silhouettes.
 static constexpr float HIZ_DEPTH_SLACK = 1.001f;
+
+/** True when every HiZ texel under the rectangle of the block is nearer than the block. */
+__device__ inline bool hiddenByHiz(const OocBlockDepthInfo& blk, cudaTextureObject_t hizTexture,
+                                   int hizWidth, int hizHeight)
+{
+    if (blk.screenMinX >= blk.screenMaxX || blk.screenMinY >= blk.screenMaxY || blk.minViewDepth <= 0.0f)
+        return false;
+    const float screenW = static_cast<float>(oocCst.screenWidth);
+    const float screenH = static_cast<float>(oocCst.screenHeight);
+    if (fmaxf((blk.screenMaxX - blk.screenMinX) / screenW, (blk.screenMaxY - blk.screenMinY) / screenH) > 0.5f)
+        return false;
+
+    // Pixels per texel, as hizDownsampleKernel lays them out. One pixel of margin: the raster
+    // widens sub-pixel atoms, which may then stick out of the box of their block.
+    const int scaleX = (oocCst.screenWidth + hizWidth - 1) / hizWidth;
+    const int scaleY = (oocCst.screenHeight + hizHeight - 1) / hizHeight;
+    const int x0 = max(0, static_cast<int>(blk.screenMinX - 1.0f)) / scaleX;
+    const int y0 = max(0, static_cast<int>(blk.screenMinY - 1.0f)) / scaleY;
+    const int x1 = min(hizWidth - 1, static_cast<int>(blk.screenMaxX + 1.0f) / scaleX);
+    const int y1 = min(hizHeight - 1, static_cast<int>(blk.screenMaxY + 1.0f) / scaleY);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+            if (blk.minViewDepth <= tex2D<float>(hizTexture, x + 0.5f, y + 0.5f) * HIZ_DEPTH_SLACK)
+                return false;
+    return true;
+}
 
 __global__ void hizOcclusionCullKernel(
     const OocBlockDepthInfo* __restrict__ depthInfo,
@@ -650,61 +659,7 @@ __global__ void hizOcclusionCullKernel(
 
     OocBlockDepthInfo blk = depthInfo[idx];
 
-    // Conservative: always pass blocks with invalid screen rect or
-    // blocks that intersect the near plane
-    if (blk.screenMinU >= blk.screenMaxU ||
-        blk.screenMinV >= blk.screenMaxV ||
-        blk.minViewDepth <= 0.0f)
-    {
-        unsigned int out = atomicAdd(filteredCount, 1u);
-        filteredBlockIds[out] = blk.blockId;
-        return;
-    }
-
-    // Compute the AABB size in HiZ texels
-    float texelW = (blk.screenMaxU - blk.screenMinU) * static_cast<float>(hizWidth);
-    float texelH = (blk.screenMaxV - blk.screenMinV) * static_cast<float>(hizHeight);
-    float maxTexelSpan = fmaxf(texelW, texelH);
-
-    // If the block covers too many texels, it's a large object — don't cull.
-    // With a single-level HiZ, we can only efficiently test small-to-medium blocks.
-    if (maxTexelSpan > static_cast<float>(hizWidth) * 0.5f)
-    {
-        unsigned int out = atomicAdd(filteredCount, 1u);
-        filteredBlockIds[out] = blk.blockId;
-        return;
-    }
-
-    // Sample the 4 corners of the AABB's rect in HiZ space.
-    // tex2D with point filtering and unnormalized coords.
-    float u0 = blk.screenMinU * static_cast<float>(hizWidth);
-    float v0 = blk.screenMinV * static_cast<float>(hizHeight);
-    float u1 = blk.screenMaxU * static_cast<float>(hizWidth);
-    float v1 = blk.screenMaxV * static_cast<float>(hizHeight);
-
-    // Clamp to valid range
-    u0 = fmaxf(u0, 0.0f);
-    v0 = fmaxf(v0, 0.0f);
-    u1 = fminf(u1, static_cast<float>(hizWidth - 1));
-    v1 = fminf(v1, static_cast<float>(hizHeight - 1));
-
-    float d00 = tex2D<float>(hizTexture, u0, v0);
-    float d10 = tex2D<float>(hizTexture, u1, v0);
-    float d01 = tex2D<float>(hizTexture, u0, v1);
-    float d11 = tex2D<float>(hizTexture, u1, v1);
-
-    // Also sample center for better coverage
-    float uc = (u0 + u1) * 0.5f;
-    float vc = (v0 + v1) * 0.5f;
-    float dcc = tex2D<float>(hizTexture, uc, vc);
-
-    // Max depth from all samples = farthest occluder in this region
-    float hizMaxDepth = fmaxf(fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)), dcc);
-
-    // Compare: block's nearest point vs farthest occluder. An empty texel holds
-    // +infinity, which can never be smaller than the block depth: the block passes.
-    if (blk.minViewDepth > hizMaxDepth * HIZ_DEPTH_SLACK)
-        return;  // Fully occluded
+    if (hiddenByHiz(blk, hizTexture, hizWidth, hizHeight)) return;
 
     unsigned int out = atomicAdd(filteredCount, 1u);
     filteredBlockIds[out] = blk.blockId;
@@ -756,44 +711,9 @@ __global__ void hizProbabilisticPass1Kernel(
 
     OocBlockDepthInfo blk = depthInfo[idx];
 
-    if (blk.screenMinU >= blk.screenMaxU ||
-        blk.screenMinV >= blk.screenMaxV ||
-        blk.minViewDepth <= 0.0f)
-    {
-        hizPassFlags[idx] = 1u;
-        return;
-    }
-
-    float texelW = (blk.screenMaxU - blk.screenMinU) * static_cast<float>(hizWidth);
-    float texelH = (blk.screenMaxV - blk.screenMinV) * static_cast<float>(hizHeight);
-    float maxTexelSpan = fmaxf(texelW, texelH);
-
-    if (maxTexelSpan > static_cast<float>(hizWidth) * 0.5f)
-    {
-        hizPassFlags[idx] = 1u;
-        return;
-    }
-
-    float u0 = fmaxf(blk.screenMinU * static_cast<float>(hizWidth), 0.0f);
-    float v0 = fmaxf(blk.screenMinV * static_cast<float>(hizHeight), 0.0f);
-    float u1 = fminf(blk.screenMaxU * static_cast<float>(hizWidth),
-                      static_cast<float>(hizWidth - 1));
-    float v1 = fminf(blk.screenMaxV * static_cast<float>(hizHeight),
-                      static_cast<float>(hizHeight - 1));
-
-    float d00 = tex2D<float>(hizTexture, u0, v0);
-    float d10 = tex2D<float>(hizTexture, u1, v0);
-    float d01 = tex2D<float>(hizTexture, u0, v1);
-    float d11 = tex2D<float>(hizTexture, u1, v1);
-    float uc = (u0 + u1) * 0.5f;
-    float vc = (v0 + v1) * 0.5f;
-    float dcc = tex2D<float>(hizTexture, uc, vc);
-
-    float hizMaxDepth = fmaxf(fmaxf(fmaxf(d00, d10), fmaxf(d01, d11)), dcc);
-
     // One flag per depth-sorted index keeps the front-to-back order for pass 2
     // without compacting, sorting or reading a survivor count back.
-    hizPassFlags[idx] = (blk.minViewDepth > hizMaxDepth * HIZ_DEPTH_SLACK) ? 0u : 1u;
+    hizPassFlags[idx] = hiddenByHiz(blk, hizTexture, hizWidth, hizHeight) ? 0u : 1u;
 }
 
 static constexpr int PROB_TILE_GRID = 16;

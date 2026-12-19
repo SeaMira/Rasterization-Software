@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
+#include <thread>
+#include <vector>
 
 #include <imgui.h>
 #include <nvtx3/nvToolsExt.h>
@@ -51,8 +54,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
     m_config.hierarchy           = parseHierarchy(settings.oocHierarchy);
     m_visibilityThreshold        = m_config.visibilityThreshold;
-    m_useHiz = m_config.occlusionMethod == OocOcclusionMethod::HIZ ||
-               m_config.occlusionMethod == OocOcclusionMethod::HIZ_PROBABILISTIC;
+    m_useHiz = needsHiz(m_config.occlusionMethod);
     m_verbose = std::getenv("OOC_VERBOSE") != nullptr;
 
     std::cout << "[OOC] Config: atomsPerBlock=" << m_config.atomsPerBlock
@@ -173,6 +175,8 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
               << " B, HiZ=" << vram.hizBytes << " B, color~RGBA8=" << vram.colorBytes << " B" << std::endl;
     appendPreprocessAndVramCsv(m_settings.oocPreprocessStatsCsvPath, m_settings.sceneType, m_atomCount, prep, vram);
 
+    if (m_settings.oocPreload) preloadPool();
+
     m_statsLog.configure(m_settings.oocStatsAccumulateFrames, m_settings.oocStatsCsvPath,
                          m_settings.sceneType, m_atomCount, m_totalBlocks, m_poolSlots);
     m_frameId = 0;
@@ -194,21 +198,20 @@ void OutOfCoreRenderer::resize(int width, int height)
     m_visibility.allocate(static_cast<std::size_t>(m_width) * m_height);
     launchClearVisibility(m_visibility.get(), m_width, m_height, m_stream.get());
 
+    // Allocated with every method (a few KB), so the method can change while running.
     m_hiz.reset();
-    m_hizWidth = m_hizHeight = 0;
-    if (m_useHiz) {
-        const int level = std::max(0, m_settings.downsampleLevel);
-        m_hizWidth = m_width >> level;
-        m_hizHeight = m_height >> level;
-        if (m_hizWidth >= 1 && m_hizHeight >= 1) {
-            m_hiz = std::make_unique<DepthDownsampleCUDA>(level, m_width, m_height);
-            // An empty frame is +infinity everywhere: nothing is occluded before the first frame.
-            launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
-                                m_hizWidth, m_hizHeight, m_stream.get());
-        } else {
-            std::cerr << "[OOC] the window is too small for HiZ level " << level
-                      << "; occlusion falls back to none/probabilistic." << std::endl;
-        }
+    const int level = std::max(0, m_settings.downsampleLevel);
+    m_hizWidth = m_width >> level;
+    m_hizHeight = m_height >> level;
+    if (m_hizWidth >= 1 && m_hizHeight >= 1) {
+        m_hiz = std::make_unique<DepthDownsampleCUDA>(level, m_width, m_height);
+        // An empty frame is +infinity everywhere: nothing is occluded before the first frame.
+        launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
+                            m_hizWidth, m_hizHeight, m_stream.get());
+    } else {
+        m_hizWidth = m_hizHeight = 0;
+        std::cerr << "[OOC] the window is too small for HiZ level " << level
+                  << "; occlusion falls back to none/probabilistic." << std::endl;
     }
     m_stream.synchronize();
 }
@@ -216,12 +219,46 @@ void OutOfCoreRenderer::resize(int width, int height)
 HizView OutOfCoreRenderer::hizView() const
 {
     HizView view;
-    if (m_hiz && m_hiz->isValid()) {
+    if (m_useHiz && m_hiz && m_hiz->isValid()) {
         view.texture = m_hiz->getTexture();
         view.width = m_hizWidth;
         view.height = m_hizHeight;
     }
     return view;
+}
+
+void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
+{
+    if (method == m_config.occlusionMethod) return;
+    waitIdle();
+    m_graphs.reset();  // they hold the passes of the old method
+    m_config.occlusionMethod = method;
+    m_useHiz = needsHiz(method);
+    // No frame kept the HiZ up to date with the other methods: rebuild it from the last picture.
+    if (m_useHiz && m_hiz && m_hiz->isValid())
+        launchHizDownsample(m_visibility.get(), m_hiz->getSurface(), m_width, m_height,
+                            m_hizWidth, m_hizHeight, m_stream.get());
+    resetTemporalState();
+}
+
+void OutOfCoreRenderer::preloadPool()
+{
+    const int wanted = std::min(m_poolSlots, m_totalBlocks);
+    std::vector<uint32_t> blocks(static_cast<std::size_t>(wanted));
+    std::iota(blocks.begin(), blocks.end(), 0u);
+    const auto start = std::chrono::steady_clock::now();
+    m_streaming.endFrame(nullptr, 0, blocks.data(), static_cast<uint32_t>(wanted));
+    while (m_streaming.stats().blocksUploaded < static_cast<uint64_t>(wanted) &&
+           std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
+        m_streaming.beginUploads();
+        m_streaming.publishUploads(m_stream.get());
+        m_streaming.markFrameEnd(m_stream.get());
+        m_stream.synchronize();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::cout << "[OOC] Preloaded " << m_streaming.stats().blocksUploaded << " of " << m_totalBlocks << " blocks in "
+              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+              << " ms" << std::endl;
 }
 
 // ───────────────────────── frames ─────────────────────────
@@ -503,6 +540,8 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
     } else if (name == "hierarchy") {
         m_config.hierarchy = m_config.hierarchy == OocHierarchy::BVH ? OocHierarchy::OCTREE : OocHierarchy::BVH;
         m_rebuildScene = true;  // done at the start of the next frame
+    } else if (name.rfind("occlusion=", 0) == 0) {
+        setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
     } else {
         return false;
     }
@@ -523,7 +562,9 @@ void OutOfCoreRenderer::drawGui()
         ImGui::TextUnformatted("The graph could not be built: using the stream path.");
     else if (m_graphs.valid())
         ImGui::Text("Graphs built in %.1f ms (%s)", m_graphs.buildMs(), methodName(m_config.occlusionMethod));
-    ImGui::Text("Occlusion: %s", methodName(m_config.occlusionMethod));
+    int method = static_cast<int>(m_config.occlusionMethod);
+    if (ImGui::Combo("Occlusion", &method, "none\0probabilistic\0probabilistic_overlap\0hiz\0hiz_probabilistic\0"))
+        setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
     int hierarchy = static_cast<int>(m_config.hierarchy);
     if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
         m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);

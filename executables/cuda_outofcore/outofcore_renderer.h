@@ -117,6 +117,14 @@ private:
         m_lastLodCount = 0;
     }
     HizView hizView() const;
+    static bool needsHiz(OocOcclusionMethod method)
+    {
+        return method == OocOcclusionMethod::HIZ || method == OocOcclusionMethod::HIZ_PROBABILISTIC;
+    }
+    /** Changes the occlusion method between two frames. */
+    void setOcclusionMethod(OocOcclusionMethod method);
+    /** Loads blocks until the pool is full or holds the whole scene (outofcore.preload). Blocks. */
+    void preloadPool();
     /** True when this frame runs as graphs; builds them when needed. */
     bool graphWanted(bool drawSpheres);
 
