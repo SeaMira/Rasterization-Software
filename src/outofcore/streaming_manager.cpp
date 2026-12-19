@@ -36,6 +36,8 @@ namespace ooc {
 
 namespace {
 constexpr uint32_t FREE_SLOT = UINT32_MAX;
+/** A prefetched block may only evict a block that no frame has used for this many frames. */
+constexpr uint64_t PREFETCH_EVICT_AGE = 60;
 /**
  * Ring size in batches: one per upload set still in the GPU's hands, plus one the
  * I/O thread is filling.
@@ -119,7 +121,9 @@ void StreamingManager::initialize(int numSlots,
     m_stats = {};
     m_current = nullptr;
 
-    m_wanted.reserve(mr);
+    m_wanted.reserve(2 * mr);
+    m_prefetch.clear();
+    m_speculative.assign(totalBlocks, 0);
 
     if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_ringChunks,
                         static_cast<uint32_t>(atomsPerBlock)))
@@ -243,12 +247,15 @@ void StreamingManager::beginUploads()
         // Least recently used slot. If even that one was visible in the last
         // frame, so was every other one: nothing can be evicted.
         const int slot = m_lruNext[m_numSlots];
-        if (m_lastUsed[slot] >= m_frame) {
+        const uint32_t evicted = m_slotBlock[slot];
+        const bool speculative = m_speculative[b.blockId] != 0;
+        if (m_lastUsed[slot] >= m_frame ||
+            (speculative && evicted != FREE_SLOT && m_lastUsed[slot] + PREFETCH_EVICT_AGE > m_frame)) {
             m_stats.blocksDropped++;
             continue;
         }
+        if (speculative) m_stats.blocksPrefetched++;
 
-        const uint32_t evicted = m_slotBlock[slot];
         if (evicted != FREE_SLOT) {
             m_blockSlot[evicted] = -1;
             set->h_mapBlockIds[numMapUpdates] = evicted;
@@ -400,7 +407,29 @@ void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const 
         if (m_wanted.size() > limit) m_wanted.resize(limit);
         std::sort(m_wanted.begin(), m_wanted.end()); // ascending file offsets
     }
+    for (uint32_t id : m_wanted) m_speculative[id] = 0;
+    // With no old slot to give away the prefetched blocks would be read only to be dropped.
+    const int victim = m_lruNext[m_numSlots];
+    const bool room = m_slotBlock[victim] == FREE_SLOT || m_lastUsed[victim] + PREFETCH_EVICT_AGE <= m_frame;
+    for (uint32_t id : m_prefetch) {
+        if (!room || m_wanted.size() >= limit) break;
+        if (m_blockSlot[id] >= 0) continue;
+        m_speculative[id] = 1;
+        m_wanted.push_back(id);
+    }
     m_loader.request(m_wanted.data(), m_wanted.size());
+}
+
+void StreamingManager::setPrefetch(const std::vector<uint32_t>& blockIds, const glm::vec3& eye)
+{
+    m_ranked.clear();
+    for (uint32_t id : blockIds)
+        if (m_blockSlot[id] < 0) m_ranked.push_back({priorityKey(id, eye), id});
+    const size_t n = std::min(static_cast<size_t>(m_maxRequestsPerFrame), m_ranked.size());
+    std::partial_sort(m_ranked.begin(), m_ranked.begin() + n, m_ranked.end(),
+                      [](const Ranked& a, const Ranked& b) { return a.key < b.key; });
+    m_prefetch.clear();
+    for (size_t i = 0; i < n; i++) m_prefetch.push_back(m_ranked[i].blockId);
 }
 
 } // namespace ooc

@@ -55,6 +55,7 @@ struct StreamingStats {
     uint64_t blocksUploaded = 0;
     uint64_t blocksEvicted  = 0;
     uint64_t blocksDropped  = 0;  ///< Arrived when every slot was in use.
+    uint64_t blocksPrefetched = 0; ///< Of the uploaded ones, those asked for by the prefetch.
 };
 
 class StreamingManager {
@@ -102,6 +103,13 @@ public:
      * @param eye       Camera position, for the priorities.
      */
     void endFrame(const uint32_t* blockIds, uint32_t count, const glm::vec3& eye);
+
+    /**
+     * Blocks worth loading before they are seen, for the next endFrame() calls until replaced.
+     * They only use what the missing blocks leave free of the queue, and only take slots
+     * that are empty or have not been used for a while.
+     */
+    void setPrefetch(const std::vector<uint32_t>& blockIds, const glm::vec3& eye);
 
     void setPriorities(bool on) { m_priorities = on; }
     bool priorities() const { return m_priorities; }
@@ -185,6 +193,8 @@ private:
     bool                  m_priorities = true;
     std::vector<Ranked>   m_ranked;       ///< Scratch of endFrame()
     std::vector<uint32_t> m_wanted;
+    std::vector<uint32_t> m_prefetch;     ///< Not resident when set, nearest first
+    std::vector<uint8_t>  m_speculative;  ///< Per block: last asked for by the prefetch, not by a frame
     StreamingStats        m_stats;
 };
 

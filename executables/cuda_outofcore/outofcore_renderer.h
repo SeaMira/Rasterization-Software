@@ -14,7 +14,7 @@
  *      refreshes the LRU and tells which blocks have to be read.
  *
  * The only host synchronization per frame is the one of step 2, and the CUDA graph option
- * (ooc_graph.h, off by default) removes it: steps 1-3 and 5 run as two graph launches with
+ * (ooc_graph.h, on by default, --cuda-graph 0) removes it: steps 1-3 and 5 run as two graph launches with
  * the stream waiting for the copy stream in between. The interop textures
  * are mapped on the stream around the resolve and unmapped on it, so GL work that
  * follows waits on the GPU, not on the host. Occlusion method: none, probabilistic,
@@ -39,6 +39,7 @@
 #include "ooc_stats_log.h"
 #include "ooc_targets.h"
 #include "outofcore/outofcore_types.h"
+#include "outofcore/prefetch.h"
 #include "outofcore/streaming_manager.h"
 #include "render/renderer.h"
 #include "utils/scene_config_loader.h"
@@ -50,7 +51,7 @@ namespace ooc
 class OutOfCoreRenderer final : public render::Renderer
 {
 public:
-    /** @param useGraph Start with the CUDA graph option on (--cuda-graph, RS_CUDA_GRAPH=1). */
+    /** @param useGraph Start with the CUDA graph option on (--cuda-graph, RS_CUDA_GRAPH). */
     explicit OutOfCoreRenderer(const SceneSettings& settings, bool useGraph = false);
     ~OutOfCoreRenderer() override;
 
@@ -126,6 +127,8 @@ private:
     }
     /** Changes the occlusion method between two frames. */
     void setOcclusionMethod(OocOcclusionMethod method);
+    /** Tells the streaming which blocks the moving camera will need soon. */
+    void updatePrefetch(Camera& camera);
     /** Loads blocks until the pool is full or holds the whole scene (outofcore.preload). Blocks. */
     void preloadPool();
     /** True when this frame runs as graphs; builds them when needed. */
@@ -157,6 +160,14 @@ private:
     StreamingManager m_streaming;
     DeviceBuffer<unsigned int> m_colors;     ///< Per original atom; empty without scene colors
     StatsBatchWriter m_statsLog;
+
+    // Prefetch: host copy of the hierarchy and the last camera
+    bool m_prefetchOn = true;
+    std::vector<OocOctreeNode> m_nodes;
+    std::vector<uint32_t> m_blockIndex;
+    std::vector<uint32_t> m_inView;          ///< Scratch
+    CameraPose m_lastPose;
+    bool m_hasLastPose = false;
 
     // Screen
     int m_width = 0;

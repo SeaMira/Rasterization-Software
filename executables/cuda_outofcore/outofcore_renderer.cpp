@@ -23,6 +23,11 @@ namespace
 /** Where the block file is written (relative to the working directory). */
 constexpr const char* kBlockDirectory = "ooc_data";
 
+/** The prefetch looks this many frames ahead (a block takes 2 to 4 frames to arrive)... */
+constexpr float kPrefetchFrames = 12.0f;
+/** ...and is computed again every so many frames. */
+constexpr uint64_t kPrefetchEvery = 4;
+
 const char* methodName(OocOcclusionMethod method)
 {
     static const char* names[] = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic",
@@ -86,7 +91,8 @@ OutOfCoreRenderer::~OutOfCoreRenderer()
 
     const StreamingStats& ss = m_streaming.stats();
     std::cout << "[OOC] Streaming totals: uploaded=" << ss.blocksUploaded
-              << " evicted=" << ss.blocksEvicted << " dropped=" << ss.blocksDropped << std::endl;
+              << " evicted=" << ss.blocksEvicted << " dropped=" << ss.blocksDropped
+              << " prefetched=" << ss.blocksPrefetched << std::endl;
 }
 
 // ───────────────────────── scene ─────────────────────────
@@ -162,6 +168,9 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
                              cudaMemcpyHostToDevice), "upload colors");
     }
     allocateFrameRecords();
+    m_nodes = std::move(prep.octreeNodes);
+    m_blockIndex = std::move(prep.blockIndexBuffer);
+    m_hasLastPose = false;
 
     // One-time setup sync so that cudaMemGetInfo sees every allocation.
     cudaCheck(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
@@ -253,6 +262,20 @@ void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
     // No frame kept the HiZ up to date with the other methods: rebuild it from the last picture.
     updateHiz(hizView(), m_visibility.get(), m_stream.get());
     resetTemporalState();
+}
+
+void OutOfCoreRenderer::updatePrefetch(Camera& camera)
+{
+    const CameraPose pose{camera.getPosition(), camera.getFront(), camera.getUp()};
+    if (m_prefetchOn && m_hasLastPose && m_frameId % kPrefetchEvery == 0) {
+        const CameraPose ahead = extrapolate(m_lastPose, pose, kPrefetchFrames);
+        m_inView.clear();
+        blocksInView(m_nodes, m_blockIndex, camera.getProjection() * viewMatrix(ahead),
+                     OOC_DEFAULT_LOD_AREA_THRESHOLD, m_inView);
+        m_streaming.setPrefetch(m_inView, ahead.position);
+    }
+    m_lastPose = pose;
+    m_hasLastPose = true;
 }
 
 void OutOfCoreRenderer::preloadPool()
@@ -385,6 +408,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
 
     if (drawSpheres) {
+        updatePrefetch(camera);
         uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
                                              m_visibilityThreshold), stream);
 
@@ -559,6 +583,9 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         m_rebuildScene = true;  // done at the start of the next frame
     } else if (name.rfind("occlusion=", 0) == 0) {
         setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
+    } else if (name == "prefetch") {
+        m_prefetchOn = !m_prefetchOn;
+        if (!m_prefetchOn) m_streaming.setPrefetch({}, glm::vec3(0.0f));
     } else if (name == "stream_priorities") {
         m_streaming.setPriorities(!m_streaming.priorities());
     } else {
@@ -592,6 +619,8 @@ void OutOfCoreRenderer::drawGui()
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
     bool priorities = m_streaming.priorities();
     if (ImGui::Checkbox("Load the nearest blocks first", &priorities)) m_streaming.setPriorities(priorities);
+    if (ImGui::Checkbox("Load what the camera is about to see", &m_prefetchOn) && !m_prefetchOn)
+        m_streaming.setPrefetch({}, glm::vec3(0.0f));
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();
         ImGui::Text("Uploaded %llu, evicted %llu, dropped %llu",
