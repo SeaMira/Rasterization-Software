@@ -5,13 +5,14 @@ poder reutilizarlo en la tesis y en publicaciones.
 
 | Entrada | Tema | Estado |
 |---|---|---|
-| [01](01-ooc-imagenes-correctas.md) | Out-of-core: huecos y esferas cortadas, y una comparación justa entre versiones | hecho, PR #20 |
-| 02 (`02-cuda-graphs.md`) | CUDA Graphs en las versiones con CUDA | en su propia rama |
-| 03 (`03-optix.md`) | Versión de trazado de rayos con OptiX | en su propia rama |
-| 04 (`04-bvh-bloques.md`) | Out-of-core: bloques llenos y BVH con SAH | en su propia rama |
+| [01](01-ooc-imagenes-correctas.md) | Out-of-core: huecos y esferas cortadas, y una comparación justa entre versiones | hecho, [PR #20](https://github.com/SeaMira/Rasterization-Software/pull/20) |
+| 02 (`02-cuda-graphs.md`) | CUDA Graphs en las versiones con CUDA | hecho, [PR #22](https://github.com/SeaMira/Rasterization-Software/pull/22) |
+| 03 (`03-optix.md`) | Versión de trazado de rayos con OptiX | hecho, [PR #23](https://github.com/SeaMira/Rasterization-Software/pull/23) |
+| 04 (`04-bvh-bloques.md`) | Out-of-core: bloques llenos y BVH con SAH | hecho, [PR #25](https://github.com/SeaMira/Rasterization-Software/pull/25) |
 | [05](05-estudio-de-bloques.md) | Estudio con simulador: cómo repartir los átomos en bloques | hecho |
 | [06](06-ideas-de-oclusion.md) | Ideas para mejorar las pruebas de oclusión | propuesta, sin implementar |
-| [07](07-htb-bordes-de-enlaces.md) | HTB: los enlaces pequeños perdían el borde | hecho, en su propia rama |
+| [07](07-htb-bordes-de-enlaces.md) | HTB: los enlaces pequeños perdían el borde | hecho, [PR #24](https://github.com/SeaMira/Rasterization-Software/pull/24) |
+| [08](08-medicion-conjunta.md) | OpenGL, HTB, CUDA Graphs y OptiX medidos juntos | hecho |
 
 ## Cómo leer las entradas
 
