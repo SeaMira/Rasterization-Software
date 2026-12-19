@@ -253,6 +253,7 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
         NvtxRange range("Upload Constants");
         uploadHybridConstants(constants, stream);
     }
+    m_visibilityTimer.begin(stream);
     {
         NvtxRange range("Clear");
         launchVisibilityClear(m_visibility.get(), m_width, m_height, stream);
@@ -298,6 +299,7 @@ void HybridBinningRenderer::render(Camera& camera, const render::FrameOptions& o
 
     for (int i = 0; i < activeCount; ++i)
         rasterizePrimitives(active[i], d_spheres, d_cylinders, m_visibility.get(), options.cylinderCaps, stream);
+    m_visibilityTimer.end(stream);
 
     NvtxRange resolveRange("Resolve");
     // Map around the resolve only, and the auxiliary targets only when the viewer reads
