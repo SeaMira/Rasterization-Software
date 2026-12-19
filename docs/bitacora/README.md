@@ -17,6 +17,8 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [10](10-proxies-cerca-de-la-camara.md) | Out-of-core: dentro de la molécula faltaban los átomos cercanos | hecho |
 | [11](11-oclusion-y-streaming.md) | Out-of-core: oclusión sin errores, dibujo directo del pool y precarga | hecho |
 | [12](12-htb-reserva-de-pares.md) | HTB: reservar los pares de un átomo de una sola vez | hecho |
+| [14](14-perfilador-propio.md) | Estudio para un perfilador propio, y tiempos del híbrido corregidos en los resúmenes de Nsight | hecho |
+| [15](15-marcas-del-perfilador.md) | Marcas del perfilador en los pipelines: apagado no deja rastro | hecho |
 
 ## Cómo leer las entradas
 

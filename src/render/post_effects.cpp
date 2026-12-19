@@ -5,6 +5,8 @@
 
 #include <glm/trigonometric.hpp>
 
+#include "render/profiling.h"
+
 namespace render
 {
 
@@ -78,10 +80,12 @@ GLuint PostEffects::apply(const RenderTargets& targets, const Params& params)
     const GLuint groupsY = (m_height + GROUP - 1) / GROUP;
     if (params.ambientOcclusion && params.ambientOcclusionBlur)
     {
+        PF_GL("Ambient Occlusion");
         m_shader.setInt("uPass", 0);
         glDispatchCompute(groupsX, groupsY, 1);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
     }
+    PF_GL("Post Effects");
     m_shader.setInt("uPass", 1);
     glDispatchCompute(groupsX, groupsY, 1);
     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);

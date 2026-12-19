@@ -11,6 +11,7 @@
 #include <imgui.h>
 #include <nvtx3/nvToolsExt.h>
 
+#include "render/profiling.h"
 #include "ux/camera.h"
 
 #include "optix/resolve.cuh"
@@ -208,12 +209,15 @@ void OptixRenderer::render(Camera& camera, const render::FrameOptions& options)
     params.mask = (options.spheres ? MaskSpheres : 0u) | (options.cylinders ? MaskCylinders : 0u);
     params.caps = options.cylinderCaps ? 1 : 0;
     nvtxRangePushA("OptiX visibility");
+    PF_PUSH_CUDA("OptiX visibility");
     m_visibilityTimer.begin(stream);
     m_tracer->trace(params, m_width, m_height, stream);
     m_visibilityTimer.end(stream);
+    PF_POP();
     nvtxRangePop();
 
     nvtxRangePushA("Resolve");
+    PF_PUSH_CUDA("Resolve");
     cudaGraphicsResource_t resources[3] = {m_color.resource(), nullptr, nullptr};
     int mapped = 1;
     if (options.auxiliaryTargets) {
@@ -240,6 +244,7 @@ void OptixRenderer::render(Camera& camera, const render::FrameOptions& options)
     launchRayResolve(resolve, stream);
     CUDA_CHECK(cudaGraphicsUnmapResources(mapped, resources, stream));
     CUDA_CHECK(cudaEventRecord(frame.done.get(), stream));
+    PF_POP();
     nvtxRangePop();
 
     m_stats = {};

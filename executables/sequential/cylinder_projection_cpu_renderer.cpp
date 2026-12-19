@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include "algorithms/frustum_cull.h"
+#include "render/profiling.h"
 #include "utils/sequential/aux_functions_cylinder.h"
 #include "utils/sequential/aux_functions_sphere.h"
 
@@ -147,12 +148,15 @@ void CpuRenderer::upload(GLuint pbo, GLuint texture, const std::vector<T>& rows,
 
 void CpuRenderer::render(Camera& camera, const render::FrameOptions& options)
 {
-    std::fill(m_color.begin(), m_color.end(), BACKGROUND);
-    std::fill(m_depth.begin(), m_depth.end(), FLT_MAX);
-    if (options.auxiliaryTargets)
     {
-        std::fill(m_entityId.begin(), m_entityId.end(), render::NO_ENTITY);
-        std::fill(m_viewDepth.begin(), m_viewDepth.end(), camera.getFar());
+        PF_CPU("Clear");
+        std::fill(m_color.begin(), m_color.end(), BACKGROUND);
+        std::fill(m_depth.begin(), m_depth.end(), FLT_MAX);
+        if (options.auxiliaryTargets)
+        {
+            std::fill(m_entityId.begin(), m_entityId.end(), render::NO_ENTITY);
+            std::fill(m_viewDepth.begin(), m_viewDepth.end(), camera.getFar());
+        }
     }
 
     if (m_occlusionCulling)
@@ -160,6 +164,7 @@ void CpuRenderer::render(Camera& camera, const render::FrameOptions& options)
     else
         drawWithoutOcclusionCulling(camera, options);
 
+    PF_GL("Upload");
     // The color buffer holds 0xAARRGGBB: BGRA bytes in memory on little endian.
     upload(m_colorPbo, m_colorTex, m_color, GL_BGRA, GL_UNSIGNED_BYTE);
     if (options.auxiliaryTargets)
@@ -171,6 +176,7 @@ void CpuRenderer::render(Camera& camera, const render::FrameOptions& options)
 
 void CpuRenderer::drawWithoutOcclusionCulling(Camera& cam, const render::FrameOptions& options)
 {
+    PF_CPU("Rasterize");
     const glm::mat4 proj = cam.getProjection();
     const glm::mat4 view = cam.getView();
     const glm::vec3 up = cam.getUp();
@@ -241,6 +247,7 @@ void CpuRenderer::drawWithoutOcclusionCulling(Camera& cam, const render::FrameOp
 
 void CpuRenderer::drawWithOcclusionCulling(Camera& cam, const render::FrameOptions& options)
 {
+    PF_CPU("Rasterize");
     if (!m_hizReady)
     {
         // First frame (or after a scene change): nothing is occluded yet.
