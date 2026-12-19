@@ -104,6 +104,8 @@ struct SceneSettings
     float oocVisibilityThreshold = 0.01f;
     // "none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic"
     std::string oocOcclusionMethod = "none";
+    // "bvh" (SAH BVH over the atoms, defines the blocks) or "octree" (Morton blocks grouped by octants)
+    std::string oocHierarchy = "bvh";
 
     /** If > 0, accumulate OOC metrics over this many frames, then append one CSV row. */
     int oocStatsAccumulateFrames = 0;

@@ -54,6 +54,7 @@ void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.oocMaxRequestsPerFrame == b.oocMaxRequestsPerFrame);
     CHECK(a.oocVisibilityThreshold == b.oocVisibilityThreshold);
     CHECK(a.oocOcclusionMethod == b.oocOcclusionMethod);
+    CHECK(a.oocHierarchy == b.oocHierarchy);
     CHECK(a.oocStatsAccumulateFrames == b.oocStatsAccumulateFrames);
     CHECK(a.oocStatsCsvPath == b.oocStatsCsvPath);
     CHECK(a.oocPreprocessStatsCsvPath == b.oocPreprocessStatsCsvPath);
@@ -102,6 +103,7 @@ SceneSettings fullSettings() {
     s.oocMaxRequestsPerFrame = 32;
     s.oocVisibilityThreshold = 0.25f;
     s.oocOcclusionMethod = "hiz_probabilistic";
+    s.oocHierarchy = "octree";
     s.oocStatsAccumulateFrames = 90;
     s.oocStatsCsvPath = "out/stats.csv";
     s.oocPreprocessStatsCsvPath = "out/preprocess.csv";

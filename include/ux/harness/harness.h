@@ -13,13 +13,17 @@
  *   --config <path>      scene configuration file
  *   --frames <N>         time N frames sampled uniformly along the benchmark path
  *   --seconds <S>        play the benchmark path in real time and time S seconds
+ *   --hold <C>           with --frames: stay at checkpoint C (decimals allowed) instead of moving
+ *   --hold-step <D>      with --hold: alternate between C and C + D (the camera never stays still)
  *   --warmup <W>         untimed frames before each screenshot and before timing (60)
  *   --screenshot <path>  BMP of the back buffer, without the UI
  *   --poses <a,b,..>     checkpoints to capture (0); negative counts from the end
  *   --frame-csv <path>   per-frame times
  *   --vsync <off|keep>   swap interval of an unattended run (off)
  *   --toggle <a,b,..>    flip these view toggles a few frames after the start, as their keys
- *                        would (names in viewer.cpp); exercises switching at run time
+ *                        would (names in viewer.cpp, plus Renderer::toggleOption such as
+ *                        cuda_graph, or trajectory to play a multi-frame file, one step per
+ *                        drawn frame); exercises switching at run time
  *   --profiler 1         start the application's Profiler when timing starts
  */
 namespace harness {

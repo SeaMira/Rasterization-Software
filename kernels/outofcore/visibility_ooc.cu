@@ -44,12 +44,13 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 __global__ void sphereRasterOocKernel(
     const glm::vec4*    __restrict__ atoms,
     unsigned int                     count,
+    const unsigned int* __restrict__ d_count,
     unsigned int                     idBase,
     unsigned long long* __restrict__ visibility,
     unsigned int*       __restrict__ rasterAtomCount)
 {
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= count) return;
+    if (idx >= (d_count ? min(*d_count, count) : count)) return;
 
     const glm::vec4 atom = atoms[idx];
     if (atom.w <= 0.0f) return;  // Unused entry of the draw list
@@ -102,6 +103,7 @@ __global__ void sphereRasterOocKernel(
 extern "C" void launchSphereRasterOoc(
     const glm::vec4*    d_atoms,
     unsigned int        count,
+    const unsigned int* d_count,
     unsigned int        idBase,
     unsigned long long* d_visibility,
     unsigned int*       d_rasterAtomCount,
@@ -111,7 +113,7 @@ extern "C" void launchSphereRasterOoc(
     const dim3 block(256);
     const dim3 grid((count + block.x - 1) / block.x);
     sphereRasterOocKernel<<<grid, block, 0, stream>>>(
-        d_atoms, count, idBase, d_visibility, d_rasterAtomCount);
+        d_atoms, count, d_count, idBase, d_visibility, d_rasterAtomCount);
 }
 
 // ─────────────────── Resolve ───────────────────

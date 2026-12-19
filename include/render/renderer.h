@@ -2,6 +2,7 @@
 #define RENDER_RENDERER_H
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <glad/glad.h>
@@ -93,6 +94,13 @@ public:
 
     /** @brief Pipeline specific ImGui widgets, drawn inside the viewer's panel. */
     virtual void drawGui() {}
+
+    /**
+     * @brief Flips a pipeline specific option by the name the harness option --toggle uses
+     *        (for options that live in drawGui, so unattended runs can switch them too).
+     * @return false if the pipeline has no such option.
+     */
+    virtual bool toggleOption(const std::string& name) { (void)name; return false; }
 };
 
 } // namespace render
