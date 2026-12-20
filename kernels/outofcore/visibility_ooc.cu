@@ -291,7 +291,8 @@ __global__ void nearRasterKernel(
 }
 
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod,
+    OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream)
 {
