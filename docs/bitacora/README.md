@@ -19,7 +19,8 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [12](12-htb-reserva-de-pares.md) | HTB: reservar los pares de un átomo de una sola vez | hecho |
 | [14](14-perfilador-propio.md) | Estudio para un perfilador propio, y tiempos del híbrido corregidos en los resúmenes de Nsight | hecho |
 | [15](15-marcas-del-perfilador.md) | Marcas del perfilador en los pipelines: apagado no deja rastro | hecho |
-| [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho |
+| [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho, [PR #31](https://github.com/SeaMira/Rasterization-Software/pull/31) |
+| [18](18-proxies-enormes.md) | Out-of-core: los últimos cuadros lentos eran proxies enormes | hecho |
 
 ## Cómo leer las entradas
 
