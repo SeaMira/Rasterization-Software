@@ -152,7 +152,7 @@ private:
 
     // Scene
     bool m_ready = false;
-    int  m_atomCount = 0;
+    uint64_t m_atomCount = 0;
     int  m_totalBlocks = 0;
     int  m_treeDepth = 0;                    ///< Levels the traversal needs minus one (real depth of the hierarchy)
     const scene::SceneData* m_scene = nullptr; ///< Last scene given to setScene(); the viewer keeps it alive
@@ -160,7 +160,7 @@ private:
     int  m_poolSlots = 0;
     GpuResources     m_gpu;
     StreamingManager m_streaming;
-    DeviceBuffer<unsigned int> m_colors;     ///< Per original atom; empty without scene colors
+    DeviceBuffer<unsigned int> m_palette;    ///< The 256 colors the blocks refer to; empty without scene colors
     StatsBatchWriter m_statsLog;
 
     // Prefetch: host copy of the hierarchy and the last camera

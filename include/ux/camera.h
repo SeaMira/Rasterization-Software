@@ -262,6 +262,7 @@ public:
      * @return the far plane distance of the camera.
      */
     float getFar();
+    void setFar(float distance) { mFar = distance; }
 
     /**
      * @brief Get the near plane distance of the camera.

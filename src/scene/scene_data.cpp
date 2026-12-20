@@ -15,9 +15,10 @@ Kind parseKind(const std::string& sceneType)
     if (sceneType == "LOADED_SCENE") return Kind::Loaded;
     if (sceneType == "GRID_SCENE") return Kind::Grid;
     if (sceneType == "PACKAGE_SCENE") return Kind::Package;
+    if (sceneType == "ASSEMBLY_SCENE") return Kind::Assembly;
     // Keep in step with isKnownSceneType in utils/scene_config_loader.h.
     throw std::runtime_error("Unknown scene.type '" + sceneType +
-                             "' (expected LOADED_SCENE, GRID_SCENE or PACKAGE_SCENE)");
+                             "' (expected LOADED_SCENE, GRID_SCENE, PACKAGE_SCENE or ASSEMBLY_SCENE)");
 }
 
 SceneData loadMolecule(const SceneSettings& settings, int sphereCount, int cylinderCount)
@@ -58,6 +59,16 @@ SceneData loadScene(const SceneSettings& settings)
     case Kind::Package:
         data = detail::completePackage(settings, settings.sphereCount, settings.cylinderCount);
         break;
+    case Kind::Assembly:
+        data = detail::loadAssembly(settings);
+        break;
+    }
+    const glm::ivec3 copies = glm::max(glm::ivec3(settings.copiesX, settings.copiesY, settings.copiesZ), glm::ivec3(1));
+    if (copies != glm::ivec3(1) && data.placements.empty() && !data.spheres.empty()) detail::placeLattice(data, copies);
+    if (!data.placements.empty())
+    {
+        data.checkpoints = detail::placedCheckpoints(data);
+        return data;
     }
     data.checkpoints = detail::checkpointsFor(settings, data.spheres, !data.cylinders.empty());
     return data;

@@ -40,8 +40,14 @@ static constexpr uint64_t OOC_BLOCK_FILE_MAGIC = 0x4F4F43424C4B4454ULL;
  * other versions, so an old file is rebuilt instead of being misread.
  *   1: per block [aabb, count, atoms]
  *   2: per block [aabb, count, atoms, original atom indices]
+ *   3: per block [aabb, count, atoms, original atom indices, color table entries (1 byte each)]
  */
-static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 2;
+static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 3;
+
+/** Bytes of a block of @p atoms atoms in the block file. */
+constexpr uint64_t oocBlockFileBytes(uint64_t atoms) {
+    return 6 * sizeof(float) + sizeof(uint32_t) + atoms * (4 * sizeof(float) + sizeof(uint32_t) + 1);
+}
 
 /**
  * Per-atom info word of the lists the rasterizer draws.

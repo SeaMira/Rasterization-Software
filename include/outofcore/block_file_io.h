@@ -30,6 +30,7 @@ namespace ooc {
  * Write sorted atoms to a block file and populate block metadata.
  *
  * @param originalIndices  Original index of each atom, or nullptr for the identity.
+ * @param colors           Entry of the color table of each atom, or nullptr for 0.
  */
 bool writeBlockFile(const std::string& path,
                     const glm::vec4* atoms,
@@ -38,7 +39,8 @@ bool writeBlockFile(const std::string& path,
                     glm::vec3 sceneMax,
                     int atomsPerBlock,
                     std::vector<OocBlockMetadata>& blocks,
-                    const uint32_t* originalIndices = nullptr);
+                    const uint32_t* originalIndices = nullptr,
+                    const uint8_t* colors = nullptr);
 
 /**
  * Read a single block's atom data from a previously written file.
@@ -77,10 +79,12 @@ public:
      * @param outBuffer Pre-allocated buffer (must hold at least meta.atomCount vec4s).
      * @param outOriginalIndices Pre-allocated buffer for meta.atomCount original
      *                  indices, or nullptr to skip them.
+     * @param outColors Pre-allocated buffer for meta.atomCount entries of the color
+     *                  table, or nullptr to skip them.
      * @return Atom count actually read, or 0 on failure.
      */
     uint32_t readBlockDirect(const OocBlockMetadata& meta, glm::vec4* outBuffer,
-                             uint32_t* outOriginalIndices = nullptr);
+                             uint32_t* outOriginalIndices = nullptr, uint8_t* outColors = nullptr);
 
 private:
     FILE* m_file = nullptr;

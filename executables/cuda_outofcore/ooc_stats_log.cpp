@@ -32,7 +32,7 @@ bool openForAppend(const std::string& path, const char* header, std::ofstream& o
 } // namespace
 
 void appendPreprocessAndVramCsv(const std::string& csvPath, const std::string& sceneType,
-                                int atomCount, const PreprocessResult& prep, const VramEstimate& vram)
+                                uint64_t atomCount, const PreprocessResult& prep, const VramEstimate& vram)
 {
     if (csvPath.empty()) return;
 
@@ -59,7 +59,7 @@ void appendPreprocessAndVramCsv(const std::string& csvPath, const std::string& s
 }
 
 void StatsBatchWriter::configure(int batchSize, std::string csvPath, std::string sceneType,
-                                 int sphereCount, int totalBlocks, int poolSlots)
+                                 uint64_t sphereCount, int totalBlocks, int poolSlots)
 {
     flush();
     m_batchSize   = batchSize;

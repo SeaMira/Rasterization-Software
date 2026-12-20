@@ -38,6 +38,7 @@ set(CORE_HEADERS
     
     # Scene
     ${CMAKE_SOURCE_DIR}/include/scene/scene_data.h
+    ${CMAKE_SOURCE_DIR}/include/scene/placement.h
     ${CMAKE_SOURCE_DIR}/include/scene/style.h
 
     # Utils
@@ -92,6 +93,7 @@ set(CORE_SOURCES
     
     # Scene
     ${CMAKE_SOURCE_DIR}/src/scene/scene_data.cpp
+    ${CMAKE_SOURCE_DIR}/src/scene/assembly.cpp
     ${CMAKE_SOURCE_DIR}/src/scene/style.cpp
     ${CMAKE_SOURCE_DIR}/src/scene/generators.cpp
     ${CMAKE_SOURCE_DIR}/src/scene/checkpoints.cpp

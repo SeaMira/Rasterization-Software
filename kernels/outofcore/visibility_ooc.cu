@@ -319,7 +319,8 @@ __global__ void resolveOocKernel(
     const glm::vec4*          __restrict__ lodAtoms,
     const unsigned int*       __restrict__ lodInfo,
     unsigned int                           firstLod,
-    const unsigned int*       __restrict__ colors,  // per original atom, or null
+    const unsigned char*      __restrict__ poolColors,  // entry of the color table
+    const unsigned int*       __restrict__ palette,     // 256 colors, or null
     cudaSurfaceObject_t                    colorImage,
     cudaSurfaceObject_t                    viewDepthImage,
     cudaSurfaceObject_t                    entityImage)
@@ -338,13 +339,12 @@ __global__ void resolveOocKernel(
         const unsigned int idx = rc::primitiveIndex(rc::visibilityPrimitive(word));
         const bool proxy = idx >= firstLod;
         const glm::vec4 atom = proxy ? lodAtoms[idx - firstLod] : pool[idx];
-        const unsigned int tag = proxy ? lodInfo[idx - firstLod] : poolIds[idx];
 
         glm::vec3 base = rc::atomColor();
         if (proxy)
-            base = unpackRgb(tag & OOC_INFO_COLOR_MASK);
-        else if (colors)
-            base = unpackRgb(colors[tag]);
+            base = unpackRgb(lodInfo[idx - firstLod] & OOC_INFO_COLOR_MASK);
+        else if (palette)
+            base = unpackRgb(palette[poolColors[idx]]);
 
         // The raster pass established the hit; only the normal is needed.
         const rc::RayCamera cam = oocRasterCst.camera;
@@ -355,7 +355,7 @@ __global__ void resolveOocKernel(
         color = rc::shadeLambert(base, hit.normal, rd);
         if (Aux) {
             depth = rc::visibilityDepth(word);
-            if (!proxy) entity = tag;
+            if (!proxy) entity = poolIds[idx];
         }
     }
 
@@ -374,7 +374,8 @@ extern "C" void launchResolveOoc(
     const glm::vec4*          d_lodAtoms,
     const unsigned int*       d_lodInfo,
     unsigned int              firstLod,
-    const unsigned int*       d_colors,
+    const unsigned char*      d_poolColors,
+    const unsigned int*       d_palette,
     unsigned int              width,
     unsigned int              height,
     cudaSurfaceObject_t       colorImage,
@@ -387,11 +388,11 @@ extern "C" void launchResolveOoc(
     const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
     if (auxiliary)
         resolveOocKernel<true><<<grid, block, 0, stream>>>(
-            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_colors,
+            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_poolColors, d_palette,
             colorImage, viewDepthImage, entityImage);
     else
         resolveOocKernel<false><<<grid, block, 0, stream>>>(
-            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_colors,
+            d_visibility, d_pool, d_poolIds, d_lodAtoms, d_lodInfo, firstLod, d_poolColors, d_palette,
             colorImage, viewDepthImage, entityImage);
 }
 

@@ -38,6 +38,7 @@ struct PreprocessResult {
     std::vector<uint32_t>        blockIndexBuffer;  ///< For leaves, blockRangeStart/End index here (the identity with the BVH)
     int                          treeDepth = 0;     ///< Depth of the deepest leaf (root = 0): the traversal needs treeDepth + 1 levels
     std::vector<glm::vec4>       lodAtoms;          ///< LOD atom buffer (referenced by octreeNodes[i].lodOffset)
+    std::vector<uint32_t>        palette;           ///< 256 colors the blocks refer to; empty without colors
     std::vector<uint32_t>        lodInfo;           ///< One info word per LOD atom (OOC_INFO_PROXY_BIT | RGB)
     glm::vec3                    sceneMin;
     glm::vec3                    sceneMax;
@@ -56,9 +57,9 @@ struct PreprocessResult {
  * @param numAtoms    Total atom count.
  * @param outputDir   Directory where the block file is written.
  * @param verbose     If true, prints step-by-step octree construction to stdout.
- * @param colors      Optional color of each atom (0xAABBGGRR, original order). It
- *                    only feeds the LOD proxies, which take the mean color of their
- *                    block; atoms keep their original index in the block file.
+ * @param colors      Optional color of each atom (0xAABBGGRR, original order). The
+ *                    block file stores the entry of each atom in result.palette, and
+ *                    the LOD proxies take the mean color of their block.
  * @return PreprocessResult with all metadata needed at runtime.
  */
 PreprocessResult preprocess(const glm::vec4* atoms,
