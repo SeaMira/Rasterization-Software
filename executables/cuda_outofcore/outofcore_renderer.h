@@ -127,6 +127,8 @@ private:
     }
     /** Changes the occlusion method between two frames. */
     void setOcclusionMethod(OocOcclusionMethod method);
+    /** Near spheres by screen tiles, or each by one thread like the others. */
+    void setNearTiles(bool on);
     /** Tells the streaming which blocks the moving camera will need soon. */
     void updatePrefetch(Camera& camera);
     /** Loads blocks until the pool is full or holds the whole scene (outofcore.preload). Blocks. */
@@ -163,6 +165,7 @@ private:
 
     // Prefetch: host copy of the hierarchy and the last camera
     bool m_prefetchOn = true;
+    bool m_nearTiles = true;
     std::vector<OocOctreeNode> m_nodes;
     std::vector<uint32_t> m_blockIndex;
     std::vector<uint32_t> m_inView;          ///< Scratch

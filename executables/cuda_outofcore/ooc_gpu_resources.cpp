@@ -68,6 +68,8 @@ void GpuResources::create(const PreprocessResult& prep)
     activeCount.allocate(1);
     rasterAtomCount.allocate(1);
     missingCount.allocate(1);
+    nearSpheres.allocate(OOC_NEAR_CAPACITY);
+    nearCount.allocate(1);
     upload(lodAtoms, prep.lodAtoms);
     upload(lodInfo, prep.lodInfo);
     lodActiveCount.allocate(1);
@@ -87,6 +89,7 @@ std::size_t GpuResources::deviceBytes() const
            depthInfo.bytes() + filteredBlockIds.bytes() + filteredCount.bytes() + hizPassFlags.bytes() +
            rejected.bytes() + rejectedCount.bytes() + firstPhaseCount.bytes() +
            activeCount.bytes() + rasterAtomCount.bytes() + missingCount.bytes() +
+           nearSpheres.bytes() + nearCount.bytes() +
            lodActiveAtoms.bytes() + lodActiveInfo.bytes() +
            lodAtoms.bytes() + lodInfo.bytes() + lodActiveCount.bytes();
 }

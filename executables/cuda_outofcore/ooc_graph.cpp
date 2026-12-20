@@ -60,8 +60,10 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
                                              maxBlocks, [&](unsigned int size) {
             rasterizeBlocks(gpu, in.source, size, in.visibility, stream);
         });
+        drawn.insert(drawn.end(), blocks.begin(), blocks.end());
+        if (in.source.nearTiles)
+            drawn = capture(stream, graph, drawn, [&] { rasterizeNear(gpu, in.source, in.visibility, stream); });
         if (in.method == OocOcclusionMethod::HIZ_TWO_PHASE && in.hiz.texture != 0) {
-            drawn.insert(drawn.end(), blocks.begin(), blocks.end());
             const Nodes hizReady = capture(stream, graph, drawn, [&] {
                 beginSecondPhase(gpu, in.hiz, in.visibility, stream);
             });
@@ -69,6 +71,7 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
                             maxBlocks, [&](unsigned int size) {
                 testRejected(gpu, in.hiz, size, stream);
                 rasterizeBlocks(gpu, in.source, size, in.visibility, stream);
+                rasterizeNear(gpu, in.source, in.visibility, stream);
             });
         }
         check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");

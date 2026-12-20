@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "ooc_cuda.h"
+#include "outofcore/ooc_raster_constants.h"
 #include "outofcore/outofcore_types.h"
 #include "outofcore/preprocessor.h"
 
@@ -48,6 +49,10 @@ struct GpuResources
 
     /** Atoms of the resident filtered blocks, atoms that got a pixel, filtered blocks not resident. */
     DeviceBuffer<unsigned int> activeCount, rasterAtomCount, missingCount;
+
+    /** Spheres of this phase that cover many pixels, drawn by tiles after the others. */
+    DeviceBuffer<OocNearSphere> nearSpheres;
+    DeviceBuffer<unsigned int>  nearCount;
 
     // The always-resident LOD proxies and the ones of this frame
     DeviceBuffer<glm::vec4>    lodAtoms;

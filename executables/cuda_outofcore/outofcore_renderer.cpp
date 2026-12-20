@@ -249,6 +249,9 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.poolIds = m_streaming.getIdPool();
     source.slotMap = m_streaming.getSlotMap();
     source.atomsPerBlock = m_config.atomsPerBlock;
+    source.width = m_width;
+    source.height = m_height;
+    source.nearTiles = m_nearTiles;
     source.firstLod = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
     return source;
 }
@@ -263,6 +266,14 @@ void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
     // No frame kept the HiZ up to date with the other methods: rebuild it from the last picture.
     updateHiz(hizView(), m_visibility.get(), m_stream.get());
     resetTemporalState();
+}
+
+void OutOfCoreRenderer::setNearTiles(bool on)
+{
+    if (on == m_nearTiles) return;
+    waitIdle();
+    m_graphs.reset();  // they hold, or lack, the pass
+    m_nearTiles = on;
 }
 
 void OutOfCoreRenderer::updatePrefetch(Camera& camera)
@@ -406,7 +417,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
     nvtxRangePushA("Upload Constants");
     PF_PUSH_CUDA("Upload Constants");
-    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height), stream);
+    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles), stream);
     PF_POP();
     nvtxRangePop();
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
@@ -497,11 +508,13 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             resetDrawCounters(m_gpu, stream);
             const DrawSource source = drawSource();
             rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
+            rasterizeNear(m_gpu, source, m_visibility.get(), stream);
             rasterizeLod(m_gpu, source, lodCount, m_visibility.get(), stream);
             if (twoPhase && !reuseList && listBound > 0) {
                 beginSecondPhase(m_gpu, hiz, m_visibility.get(), stream);
                 testRejected(m_gpu, hiz, listBound, stream);
                 rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
+                rasterizeNear(m_gpu, source, m_visibility.get(), stream);
                 hizUpdated = true;
             }
         }
@@ -596,6 +609,8 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         m_rebuildScene = true;  // done at the start of the next frame
     } else if (name.rfind("occlusion=", 0) == 0) {
         setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
+    } else if (name == "near_tiles") {
+        setNearTiles(!m_nearTiles);
     } else if (name == "prefetch") {
         m_prefetchOn = !m_prefetchOn;
         if (!m_prefetchOn) m_streaming.setPrefetch({}, glm::vec3(0.0f));
@@ -624,6 +639,8 @@ void OutOfCoreRenderer::drawGui()
     int method = static_cast<int>(m_config.occlusionMethod);
     if (ImGui::Combo("Occlusion", &method, "none\0probabilistic\0probabilistic_overlap\0hiz\0hiz_probabilistic\0hiz_two_phase\0"))
         setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
+    bool nearTiles = m_nearTiles;
+    if (ImGui::Checkbox("Draw near spheres by tiles", &nearTiles)) setNearTiles(nearTiles);
     int hierarchy = static_cast<int>(m_config.hierarchy);
     if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
         m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);
