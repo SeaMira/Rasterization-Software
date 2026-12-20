@@ -414,7 +414,7 @@ El raster da cada esfera a un hilo, que recorre sus píxeles. Una esfera de más
 de 256 hilos por tile de 16×16 lee la lista entera, se queda con las que tocan su tile y cada hilo
 prueba su píxel. Sin esto, los frames con la cámara dentro de la molécula tardan unos 200 ms. Está
 encendido por defecto (GUI o `--toggle near_tiles`); apagado, el paso no se lanza. Si la lista se
-llena (65536), las que sobran se dibujan como las demás.
+llena (65536), las que sobran se dibujan como las demás. Los proxies LOD grandes siguen el mismo camino.
 
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 
