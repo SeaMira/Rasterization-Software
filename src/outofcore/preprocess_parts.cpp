@@ -287,7 +287,28 @@ struct PartAtoms {
     std::vector<uint8_t>   colors;
 };
 
-/** Reads the file of a part and deletes it. */
+/**
+ * Puts the atoms in the order of the scene. The threads write them in a different order every time,
+ * and ties in the BVH would give other blocks: the same scene must give the same file.
+ */
+void sortByIds(PartAtoms& part)
+{
+    std::vector<uint64_t> order(part.ids.size());  // the number of the atom, then where it is
+    for (std::size_t i = 0; i < order.size(); i++) order[i] = (static_cast<uint64_t>(part.ids[i]) << 32) | i;
+    std::sort(order.begin(), order.end());
+    const auto from = [&](std::size_t i) { return static_cast<uint32_t>(order[i]); };
+    {
+        std::vector<glm::vec4> atoms(order.size());
+        for (std::size_t i = 0; i < order.size(); i++) atoms[i] = part.atoms[from(i)];
+        part.atoms.swap(atoms);
+    }
+    std::vector<uint8_t> colors(order.size());
+    for (std::size_t i = 0; i < order.size(); i++) colors[i] = part.colors[from(i)];
+    part.colors.swap(colors);
+    for (std::size_t i = 0; i < order.size(); i++) part.ids[i] = static_cast<uint32_t>(order[i] >> 32);
+}
+
+/** Reads the file of a part, in the order of the scene, and deletes it. */
 PartAtoms loadPart(const std::string& path)
 {
     PartAtoms part;
@@ -310,6 +331,7 @@ PartAtoms loadPart(const std::string& path)
     }
     f.reset();
     PartFiles::remove(path);
+    sortByIds(part);
     return part;
 }
 

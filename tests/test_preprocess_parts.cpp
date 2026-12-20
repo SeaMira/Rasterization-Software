@@ -2,6 +2,8 @@
 #include <bit>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -176,6 +178,24 @@ TEST_CASE("the result is used again only for the same scene and settings") {
     // A damaged block file is not trusted either.
     std::filesystem::resize_file(smaller.blockFilePath, 1000);
     check(s.source(), ooc::preprocessInParts(s.source(), path, s.config, 700));
+}
+
+TEST_CASE("the same scene gives the same file every time") {
+    // Enough atoms for several threads, and molecules on top of each other so that there are ties.
+    Placed s;
+    s.placements.clear();
+    for (int i = 0; i < 400; ++i)
+        s.placements.push_back({0, glm::vec3(40.0f * (i / 2 % 20), 40.0f * (i / 40), 0.0f), glm::quat(1, 0, 0, 0)});
+    std::vector<char> first;
+    for (int run = 0; run < 3; ++run) {
+        TempDir dir;
+        const auto r = ooc::preprocessInParts(s.source(), dir.path.string(), s.config, 50000);
+        std::ifstream file(r.blockFilePath, std::ios::binary);
+        const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        if (run == 0) first = bytes;
+        CHECK(bytes.size() > 280000 * 21);
+        CHECK((bytes == first));
+    }
 }
 
 TEST_CASE("color table") {

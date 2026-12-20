@@ -20,14 +20,10 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [13](13-escala-mil-millones.md) | Out-of-core con más de mil millones de átomos | experimento; lo que faltaba, en la 19 |
 | [14](14-perfilador-propio.md) | Estudio para un perfilador propio, y tiempos del híbrido corregidos en los resúmenes de Nsight | hecho |
 | [15](15-marcas-del-perfilador.md) | Marcas del perfilador en los pipelines: apagado no deja rastro | hecho |
-<<<<<<< HEAD
 | [16](16-tiempo-de-gpu-por-pasada.md) | Tiempo de GPU por pasada, poses guardadas, y por qué snd y std van a dos velocidades | hecho |
-| [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho |
-=======
 | [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho, [PR #31](https://github.com/SeaMira/Rasterization-Software/pull/31) |
 | [18](18-proxies-enormes.md) | Out-of-core: los últimos cuadros lentos eran proxies enormes | hecho |
 | [19](19-preparar-por-partes.md) | Out-of-core: preparar escenas que no caben en RAM (3.803 millones de átomos) | hecho |
->>>>>>> fix/ooc-big-proxies
 
 ## Cómo leer las entradas
 
