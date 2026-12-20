@@ -10,6 +10,7 @@
 
 #include "binning_pipeline.cuh"
 #include "raster_kernels.cuh"
+#include "render/profiling_cuda.h"
 
 #define CUDA_LOG(call)                                                                  \
     do {                                                                                \

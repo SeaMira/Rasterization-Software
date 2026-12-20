@@ -207,7 +207,7 @@ protected:
 
         SDL_GL_MakeCurrent( m_window, m_glContext );
 
-        if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) 
+        if (!gladLoadGLLoader((GLADloadproc)PF_GL_LOADER(SDL_GL_GetProcAddress))) 
         {
             std::cerr << "Failed to initialize OpenGL loader!" << std::endl;
             exit(1);

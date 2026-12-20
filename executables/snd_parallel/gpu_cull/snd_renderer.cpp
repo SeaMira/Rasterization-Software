@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "algorithms/frustum_cull.h"
+#include "render/profiling.h"
 #include "utils/parallel/aux_functions.h"
 
 namespace snd
@@ -65,6 +66,7 @@ SndRenderer::SndRenderer(const SceneSettings& settings)
 {
     createShaders();
 
+    PF_MEMORY("counters");
     m_spheres.recreate();
     m_cylinders.recreate();
     m_colors.recreate();
@@ -131,6 +133,7 @@ void SndRenderer::setScene(const scene::SceneData& scene)
     m_cylinderCount = static_cast<int>(scene.cylinders.size());
     m_hasColors = !scene.colors.empty();
 
+    PF_MEMORY("scene");
     allocate(m_spheres, scene.spheres.size() * sizeof(glm::vec4), scene.spheres.data(), GL_DYNAMIC_DRAW);
     allocate(m_cylinders, scene.cylinders.size() * sizeof(CylinderIndex), scene.cylinders.data(), GL_STATIC_DRAW);
     allocate(m_colors, scene.colors.size() * sizeof(uint32_t), scene.colors.data(), GL_STATIC_DRAW);
@@ -169,6 +172,7 @@ void SndRenderer::resize(int width, int height)
     m_width = (std::max)(width, 1);
     m_height = (std::max)(height, 1);
 
+    PF_MEMORY("screen");
     m_color.recreate();
     setupTexture(m_color, GL_RGBA8, m_width, m_height);
     m_depth.recreate();

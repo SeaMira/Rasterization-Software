@@ -16,6 +16,7 @@
 #include <cuda_runtime.h>
 #include <cuda_gl_interop.h>
 
+#include "render/profiling_cuda.h"
 #include "utils/parallel/cuda_checks.h"
 
 namespace hybrid

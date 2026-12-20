@@ -1,5 +1,7 @@
 #include "vis/gl/cu/depth_downsample_cu.h"
 
+#include "render/profiling_cuda.h"
+
 
 
 DepthDownsampleCUDA::DepthDownsampleCUDA()

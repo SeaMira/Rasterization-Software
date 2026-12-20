@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include "render/profiling.h"
 #include "utils/parallel/aux_functions.h"
 #include "vis/gl/atomic64_support.h"
 
@@ -105,6 +106,7 @@ FstGpuCylindersRenderer::FstGpuCylindersRenderer(const SceneSettings& settings)
         m_pixelCountShader = std::make_unique<ComputeShader>((std::string(kShaderDir) + "pixel_count.compute").c_str(), "Pixel Count Shader");
     }
 
+    PF_MEMORY("counters");
     const GLuint zeros[4] = {0, 0, 0, 0};
     m_counters = GlObject(createBuffer(sizeof(zeros), zeros), GlObject::Kind::Buffer);
 
@@ -146,6 +148,7 @@ void FstGpuCylindersRenderer::setScene(const scene::SceneData& scene)
     if (sphereBytes > maxSsbo || cylinderBytes > maxSsbo)
         throw std::runtime_error("fst: the scene does not fit in one shader storage block");
 
+    PF_MEMORY("scene");
     releaseScene();
     m_sphereCount = static_cast<int>(sphereCount);
     m_cylinderCount = static_cast<int>(cylinderCount);
@@ -190,6 +193,7 @@ void FstGpuCylindersRenderer::createScreenResources()
 {
     const long long pixels = static_cast<long long>(m_width) * m_height;
 
+    PF_MEMORY("screen");
     m_color = GlObject(createTexture(GL_RGBA8, m_width, m_height), GlObject::Kind::Texture);
     m_viewDepth = GlObject(createTexture(GL_R32F, m_width, m_height), GlObject::Kind::Texture);
     m_entityId = GlObject(createTexture(GL_R32UI, m_width, m_height), GlObject::Kind::Texture);

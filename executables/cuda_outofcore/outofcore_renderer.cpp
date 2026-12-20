@@ -73,6 +73,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
               << " occlusion=" << methodName(m_config.occlusionMethod)
               << " hierarchy=" << hierarchyName(m_config.hierarchy) << std::endl;
 
+    PF_MEMORY("counters");
     m_one.allocate(1);
     m_one[0] = 1;
     m_syncCounts.allocate(2);
@@ -116,6 +117,7 @@ void OutOfCoreRenderer::discardFrames()
 
 void OutOfCoreRenderer::allocateFrameRecords()
 {
+    PF_MEMORY("counters");
     for (FrameRecord& frame : m_frames) {
         frame.counters.allocate(6);
         frame.filteredIds.allocate(static_cast<std::size_t>(m_totalBlocks));
@@ -164,6 +166,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
                            m_config.atomsPerBlock, m_config.maxRequestsPerFrame);
     if (hasColors) {
+        PF_MEMORY("scene");
         m_colors.allocate(atomCount);
         cudaCheck(cudaMemcpy(m_colors.get(), scene.colors.data(), atomCount * sizeof(uint32_t),
                              cudaMemcpyHostToDevice), "upload colors");
@@ -191,6 +194,8 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
 
     m_statsLog.configure(m_settings.oocStatsAccumulateFrames, m_settings.oocStatsCsvPath,
                          m_settings.sceneType, m_atomCount, m_totalBlocks, m_poolSlots);
+    PF_META("ooc_pool_slots", std::to_string(m_poolSlots));
+    PF_META("ooc_blocks", std::to_string(m_totalBlocks));
     m_frameId = 0;
     m_ready = true;
 }
@@ -206,6 +211,7 @@ void OutOfCoreRenderer::resize(int width, int height)
     resetTemporalState();
 
     // Before the first frame an "empty" view depth is just a very large distance.
+    PF_MEMORY("screen");
     m_targets.resize(m_width, m_height, 1.0e30f);
     m_visibility.allocate(static_cast<std::size_t>(m_width) * m_height);
     launchClearVisibility(m_visibility.get(), m_width, m_height, m_stream.get());
@@ -347,6 +353,13 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
         m_streaming.endFrame(record.filteredIds.get(), std::min(numFiltered, record.listCopied), record.eye);
         updateSettled(record, numFiltered, numMissing);
         m_lastFiltered = numFiltered;
+        PF_VALUE("ooc_blocks_wanted", numFiltered);
+        PF_VALUE("ooc_blocks_missing", numMissing);
+        PF_VALUE("ooc_blocks_resident", m_streaming.stats().blocksUploaded - m_streaming.stats().blocksEvicted);
+        PF_VALUE("ooc_uploaded_total", m_streaming.stats().blocksUploaded);
+        PF_VALUE("ooc_evicted_total", m_streaming.stats().blocksEvicted);
+        PF_VALUE("ooc_dropped_total", m_streaming.stats().blocksDropped);
+        PF_VALUE("ooc_prefetched_total", m_streaming.stats().blocksPrefetched);
     }
     if (record.streamed || record.lodCount > 0)
         drawn = record.counters[3];

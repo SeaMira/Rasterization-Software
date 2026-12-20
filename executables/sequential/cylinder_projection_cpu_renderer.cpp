@@ -101,6 +101,7 @@ void CpuRenderer::resize(int width, int height)
         return buffer;
     };
 
+    PF_MEMORY("screen");
     m_colorTex = makeTexture(GL_RGBA8);
     m_viewDepthTex = makeTexture(GL_R32F);
     m_entityIdTex = makeTexture(GL_R32UI);
