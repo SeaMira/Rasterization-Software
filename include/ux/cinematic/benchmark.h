@@ -144,6 +144,9 @@ class Benchmark
          * @return the current checkpoint ID.
          */
         int getCheckpointID() const;
+
+        /** @copydoc CameraControlledPath::pathPosition */
+        double getPathPosition() const { return m_camera_path.pathPosition(); }
     private:
         CameraController* m_camera_controller; ///< the camera controller to be used for the benchmark.
         CameraControlledPath m_camera_path; ///< the camera controlled path for the benchmark.
