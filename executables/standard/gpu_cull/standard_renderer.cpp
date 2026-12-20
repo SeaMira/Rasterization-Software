@@ -233,10 +233,13 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
 
     // Integer and float targets are cleared with their own typed commands. A draw buffer that
     // is not enabled ignores its clear.
-    glClearBufferfv(GL_COLOR, 0, clearColor);
-    glClearBufferfv(GL_DEPTH, 0, &clearDepth);
-    glClearBufferuiv(GL_COLOR, 1, noEntity);
-    if (options.auxiliaryTargets) glClearBufferfv(GL_COLOR, 2, farPlane);
+    {
+        PF_GL("Clear");
+        glClearBufferfv(GL_COLOR, 0, clearColor);
+        glClearBufferfv(GL_DEPTH, 0, &clearDepth);
+        glClearBufferuiv(GL_COLOR, 1, noEntity);
+        if (options.auxiliaryTargets) glClearBufferfv(GL_COLOR, 2, farPlane);
+    }
 
     Frustum frustum(camera);
     const glm::ivec2 screen(m_width, m_height);

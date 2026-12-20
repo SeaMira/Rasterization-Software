@@ -70,6 +70,7 @@ new executable that uses those classes gets them for free.
 | `--frames N` | **deterministic** mode: after the warm-up, time N frames whose camera poses are spread evenly over the whole benchmark path (the app's own path advances with the clock, so two runs would not draw the same poses); then exit |
 | `--seconds S` | real-time mode: the benchmark path plays as usual, time S seconds, exit |
 | `--path A,B` | with `--frames`: time only the part of the path from checkpoint A to B, which makes a slow camera |
+| `--checkpoints <file.csv>` | follow the poses of this file (saved with F8, see `docs/profiler.md`) instead of the path of the scene |
 | `--pose-step D` | with `--poses`: reach every checkpoint moving D checkpoints per frame, so the screenshot shows a moving camera (what occlusion culling with last frame's depth gets wrong) |
 | `--hold C` + `--hold-step D` | with `--frames`: time checkpoint C with a still camera, or alternating between C and C + D. Comparing both shows whether a still camera costs more than a moving one |
 | `--warmup W` | untimed frames before every screenshot and before timing (60) |

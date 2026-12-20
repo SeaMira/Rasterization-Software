@@ -66,6 +66,11 @@ add_unit_test(test_camera
     ${SRC}/ux/camera.cpp
 )
 
+add_unit_test(test_checkpoint_file
+    test_checkpoint_file.cpp
+    ${SRC}/ux/cinematic/checkpoint_file.cpp
+)
+
 add_unit_test(test_frustum_cull
     test_frustum_cull.cpp
     ${SRC}/algorithms/frustum_cull.cpp

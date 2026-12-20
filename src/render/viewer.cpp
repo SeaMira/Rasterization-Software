@@ -18,6 +18,7 @@
 #include "scene/scene_data.h"
 #include "scene/style.h"
 #include "utils/math_defines.h"
+#include "ux/cinematic/checkpoint_file.h"
 #include "ux/camera_controller.h"
 #include "ux/cinematic/benchmark.h"
 #include "ux/harness/harness.h"
@@ -97,8 +98,11 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 {
     const SceneSettings settings = SceneConfigLoader::loadDefault();
     scene::SceneData scene = scene::loadScene(settings);
+    if (const std::string file = harness::checkpointsPath(); !file.empty()) scene.checkpoints = loadCheckpoints(file);
 
     AppOpenGL window(info.title, settings.screenWidth, settings.screenHeight, true);
+    // Before the renderer, so that it ends after the last GPU work and with the context alive.
+    PF_SESSION(std::getenv("RS_PROFILE"), SDL_GL_GetProcAddress);
     Camera camera(settings.screenWidth, settings.screenHeight);
     camera.SetPosition(0.0f, 0.0f, 0.0f);
     CameraController cameraController(window, camera);
@@ -199,6 +203,16 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
         if (effects.ambientOcclusion) ImGui::SliderFloat("AO radius", &effects.aoRadius, 0.5f, 10.0f);
     });
 
+    // --- Saved poses ----------------------------------------------------------------
+    // Run any pipeline with --checkpoints <file> to follow them.
+    static constexpr const char* kCheckpointFile = "media/checkpoints.csv";
+    bool savePose = false;
+    std::string savedPoses;
+    window.addGuiSection("Saved poses", [&] {
+        savePose |= ImGui::Button("Save this pose (F8)");
+        if (!savedPoses.empty()) ImGui::TextUnformatted(savedPoses.c_str());
+    });
+
     // --- Picking -------------------------------------------------------------------
     // Left click outside the panel. The camera is driven by the held right button, so the
     // two gestures never overlap.
@@ -276,7 +290,11 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
     window.addGuiSection("Pipeline", [&] { renderer->drawGui(); });
 
-    PF_SESSION(std::getenv("RS_PROFILE"));
+    PF_META("pipeline", info.title);
+    PF_META("config", harness::configPath(""));
+    PF_META("resolution", std::to_string(width) + "x" + std::to_string(height));
+    PF_META("spheres", std::to_string(sphereCount));
+    PF_META("cylinders", std::to_string(cylinderCount));
     bool running = true;
     while (running)
     {
@@ -365,6 +383,14 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
         cameraController.cameraUpdate();
         benchmark.update();
+        PF_STEP(harness::timing(), benchmark.getPathPosition());
+        PF_POSE(camera.getPosition(), camera.getFront(), camera.getUp(), camera.getFov());
+        if (savePose || window.getInput().isKeyDown(Key::F8))
+        {
+            savePose = false;
+            const bool saved = appendCheckpoint(kCheckpointFile, {camera.getPosition(), camera.getPosition() + camera.getFront()});
+            savedPoses = saved ? "Saved in " + std::string(kCheckpointFile) : "Cannot write " + std::string(kCheckpointFile);
+        }
         stats = renderer->stats();
         profiler.updateProfiler(benchmark.getCheckpointID(), stats.visibleSpheres, stats.drawnSpheres,
                                 stats.visibleCylinders, stats.drawnCylinders);
