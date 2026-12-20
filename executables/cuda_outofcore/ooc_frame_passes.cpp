@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 #include <nvtx3/nvToolsExt.h>
 
@@ -30,6 +31,12 @@ struct Range
         nvtxRangePop();
     }
 };
+
+/**
+ * Pixels of the box of a sphere above which it is drawn by tiles. The smallest that one thread per
+ * sphere does not notice; between 256 and 4096 the frame times are alike.
+ */
+constexpr int kNearPixels = 1024;
 
 } // namespace
 
@@ -66,13 +73,14 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
     return cst;
 }
 
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height)
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles)
 {
     OocRasterConstants cst{};
     cst.view = camera.getView();
     cst.proj = camera.getProjection();
     cst.screenWidth  = width;
     cst.screenHeight = height;
+    cst.nearPixels = nearTiles ? kNearPixels : std::numeric_limits<int>::max();
     cst.farPlane  = camera.getFar();
 
     // ray(px, py) = rayStart + (px + 0.5) * dx + (py + 0.5) * dy, in camera space
@@ -215,6 +223,7 @@ void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream)
     cudaMemsetAsync(gpu.activeCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.rasterAtomCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.firstPhaseCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);
 }
 
 void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
@@ -224,7 +233,16 @@ void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned
     launchBlockRaster(source.pool, source.slotMap, gpu.filteredBlockIds.get(), gpu.firstPhaseCount.get(),
                       gpu.filteredCount.get(), gpu.blockAtomCounts.get(), bound,
                       static_cast<unsigned int>(source.atomsPerBlock), visibility,
-                      gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(), stream);
+                      gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(), stream);
+}
+
+void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned long long* visibility,
+                   cudaStream_t stream)
+{
+    if (!source.nearTiles) return;
+    Range range("Sphere Raster OOC near");
+    launchNearRaster(source.pool, gpu.nearSpheres.get(), gpu.nearCount.get(), source.width, source.height,
+                     visibility, gpu.rasterAtomCount.get(), stream);
 }
 
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
@@ -246,6 +264,7 @@ void beginSecondPhase(const GpuResources& gpu, const HizView& hiz, const unsigne
                       cudaStream_t stream)
 {
     updateHiz(hiz, visibility, stream);
+    cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemcpyAsync(gpu.firstPhaseCount.get(), gpu.filteredCount.get(), sizeof(unsigned int),
                     cudaMemcpyDeviceToDevice, stream);
 }

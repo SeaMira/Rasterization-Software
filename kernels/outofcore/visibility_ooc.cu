@@ -41,9 +41,14 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 
 // ─────────────────── Raster ───────────────────
 
-/** Writes one sphere into the visibility buffer. @return true if it owned a pixel when it was drawn. */
+/**
+ * Writes one sphere into the visibility buffer. One thread walks all of its pixels, so a sphere
+ * with many of them goes to @p nearSpheres instead (null: never).
+ * @return true if it owned a pixel when it was drawn.
+ */
 __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int index,
-                                             unsigned long long* visibility)
+                                             unsigned long long* visibility,
+                                             OocNearSphere* nearSpheres, unsigned int* nearCount)
 {
     const glm::vec3 pos = glm::vec3(atom);
     const rc::RayCamera cam = oocRasterCst.camera;
@@ -71,6 +76,20 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
     const int screenMinY = max(0, __float2int_rd(fmaf(minY, 0.5f, 0.5f) * H));
     const int screenMaxX = min(W, __float2int_ru(fmaf(maxX, 0.5f, 0.5f) * W));
     const int screenMaxY = min(H, __float2int_ru(fmaf(maxY, 0.5f, 0.5f) * H));
+
+    if (nearSpheres && (screenMaxX - screenMinX) * (screenMaxY - screenMinY) > oocRasterCst.nearPixels) {
+        const unsigned int slot = atomicAdd(nearCount, 1u);
+        if (slot < OOC_NEAR_CAPACITY) {
+            OocNearSphere s;
+            s.index = index;
+            s.xRange = static_cast<unsigned int>(screenMinX) | static_cast<unsigned int>(screenMaxX) << 16;
+            s.yRange = static_cast<unsigned int>(screenMinY) | static_cast<unsigned int>(screenMaxY) << 16;
+            // A little less than the exact value, so that rounding never hides a hit.
+            s.nearest = fmaxf(0.0f, -c.z - rad - 1e-4f * (fabsf(c.z) + rad));
+            nearSpheres[slot] = s;
+            return false;
+        }
+    }
 
     const unsigned int id = rc::makePrimitiveId(false, false, index);
 
@@ -102,6 +121,8 @@ __global__ void blockRasterKernel(
     const unsigned int* __restrict__ blockAtomCounts,
     unsigned int                     atomsPerBlock,
     unsigned long long* __restrict__ visibility,
+    OocNearSphere*      __restrict__ nearSpheres,
+    unsigned int*       __restrict__ nearCount,
     unsigned int*       __restrict__ rasterAtomCount,
     unsigned int*       __restrict__ activeCount,
     unsigned int*       __restrict__ missingCount)
@@ -124,23 +145,23 @@ __global__ void blockRasterKernel(
     if (i >= count) return;
 
     const unsigned int index = static_cast<unsigned int>(slot) * atomsPerBlock + i;
-    if (rasterSphere(pool[index], index, visibility)) atomicAdd(rasterAtomCount, 1u);
+    if (rasterSphere(pool[index], index, visibility, nearSpheres, nearCount)) atomicAdd(rasterAtomCount, 1u);
 }
 
 extern "C" void launchBlockRaster(
     const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
     unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
-    unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
+    OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     cudaStream_t stream)
 {
     if (entryBound == 0) return;
     blockRasterKernel<<<entryBound * ((atomsPerBlock + 255) / 256), 256, 0, stream>>>(
         d_pool, d_slotMap, d_filteredBlockIds, d_first, d_last, d_blockAtomCounts, atomsPerBlock,
-        d_visibility, d_rasterAtomCount, d_activeCount, d_missingCount);
+        d_visibility, d_nearSpheres, d_nearCount, d_rasterAtomCount, d_activeCount, d_missingCount);
 }
 
-/** The LOD proxies, whose index in the visibility buffer is firstLod + i. */
+/** The LOD proxies, whose index in the visibility buffer is firstLod + i. They are small on screen. */
 __global__ void lodRasterKernel(
     const glm::vec4*    __restrict__ atoms,
     unsigned int                     count,
@@ -151,7 +172,7 @@ __global__ void lodRasterKernel(
 {
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= min(*d_count, count)) return;
-    if (rasterSphere(atoms[idx], firstLod + idx, visibility)) atomicAdd(rasterAtomCount, 1u);
+    if (rasterSphere(atoms[idx], firstLod + idx, visibility, nullptr, nullptr)) atomicAdd(rasterAtomCount, 1u);
 }
 
 extern "C" void launchLodRaster(
@@ -161,6 +182,119 @@ extern "C" void launchLodRaster(
     if (count == 0) return;
     lodRasterKernel<<<(count + 255) / 256, 256, 0, stream>>>(
         d_atoms, count, d_count, firstLod, d_visibility, d_rasterAtomCount);
+}
+
+// ─────────────────── Near spheres, by tiles ───────────────────
+
+/**
+ * One thread group per screen tile, one thread per pixel. The group goes through the whole list
+ * of near spheres: its threads keep in shared memory the ones that touch the tile and are not
+ * behind everything drawn in it, and when a batch is full every thread tests it with its ray.
+ *
+ * The tiles of the binning pipeline do the same work, but there every (tile, sphere) pair is
+ * written, sorted and counted first. Here near spheres are few and cover most of the screen, so
+ * the pairs would be many and the list is short: each tile just reads it.
+ */
+__global__ void nearRasterKernel(
+    const glm::vec4*    __restrict__ pool,
+    OocNearSphere*      __restrict__ nearSpheres,
+    const unsigned int* __restrict__ nearCount,
+    unsigned long long* __restrict__ visibility,
+    unsigned int*       __restrict__ rasterAtomCount)
+{
+    constexpr unsigned int kThreads = OOC_NEAR_TILE * OOC_NEAR_TILE;
+    __shared__ glm::vec4 shSphere[2 * kThreads];  // center, effective radius
+    __shared__ float shNearest[2 * kThreads];
+    __shared__ unsigned int shEntry[2 * kThreads];
+    __shared__ unsigned int shIndex[2 * kThreads];
+    __shared__ unsigned int shCount;
+    __shared__ unsigned int shFar;  // encoded depth of the farthest pixel of the tile
+
+    const unsigned int total = min(*nearCount, OOC_NEAR_CAPACITY);
+    if (total == 0) return;
+
+    const unsigned int thread = threadIdx.y * OOC_NEAR_TILE + threadIdx.x;
+    const unsigned int x0 = blockIdx.x * OOC_NEAR_TILE, y0 = blockIdx.y * OOC_NEAR_TILE;
+    const unsigned int px = x0 + threadIdx.x, py = y0 + threadIdx.y;
+    const unsigned int W = oocRasterCst.screenWidth, H = oocRasterCst.screenHeight;
+    const bool onScreen = px < W && py < H;
+    const rc::RayCamera cam = oocRasterCst.camera;
+    const glm::vec3 rd = rc::primaryRay(cam, px, py);
+
+    // A pixel outside the screen has depth 0: nothing improves it.
+    const unsigned long long before = onScreen ? visibility[py * W + px] : 0ull;
+    unsigned long long word = before;
+    unsigned int winner = 0;
+
+    if (thread == 0) {
+        shCount = 0;
+        shFar = 0;
+    }
+    __syncthreads();
+    atomicMax(&shFar, static_cast<unsigned int>(word >> 32));
+    __syncthreads();
+
+    for (unsigned int base = 0; base < total; base += kThreads) {
+        const unsigned int entry = base + thread;
+        if (entry < total) {
+            const OocNearSphere s = nearSpheres[entry];
+            if ((s.xRange & 0xFFFFu) < x0 + OOC_NEAR_TILE && (s.xRange >> 16) > x0 &&
+                (s.yRange & 0xFFFFu) < y0 + OOC_NEAR_TILE && (s.yRange >> 16) > y0 &&
+                rc::encodeDepth(s.nearest) <= shFar) {
+                const unsigned int index = s.index & ~OOC_NEAR_DRAWN;
+                const glm::vec4 atom = pool[index];
+                const unsigned int k = atomicAdd(&shCount, 1u);
+                shSphere[k] = glm::vec4(glm::vec3(atom), rc::effectiveSphereRadius(cam, glm::vec3(atom), atom.w));
+                shNearest[k] = s.nearest;
+                shEntry[k] = entry;
+                shIndex[k] = index;
+            }
+        }
+        __syncthreads();
+        const unsigned int count = shCount;
+        if (count <= kThreads && base + kThreads < total) {
+            __syncthreads();  // nobody adds before everybody has read the count
+            continue;
+        }
+
+        for (unsigned int k = 0; k < count; k++) {
+            if (rc::encodeDepth(shNearest[k]) > static_cast<unsigned int>(word >> 32)) continue;
+            const glm::vec4 sphere = shSphere[k];
+            const rc::Hit hit = rc::intersectSphere(cam.position, rd, glm::vec3(sphere), sphere.w);
+            if (!hit.valid) continue;
+            const unsigned long long candidate =
+                rc::packVisibility(rc::viewDepth(cam, rd, hit.t), rc::makePrimitiveId(false, false, shIndex[k]));
+            if (candidate < word) {
+                word = candidate;
+                winner = shEntry[k];
+            }
+        }
+        __syncthreads();
+        if (thread == 0) {
+            shCount = 0;
+            shFar = 0;
+        }
+        __syncthreads();
+        atomicMax(&shFar, static_cast<unsigned int>(word >> 32));
+        __syncthreads();
+    }
+
+    // Atomic because the LOD proxies may be drawn at the same time.
+    if (word < before && word < atomicMin(&visibility[py * W + px], word) &&
+        !(nearSpheres[winner].index & OOC_NEAR_DRAWN) &&
+        !(atomicOr(&nearSpheres[winner].index, OOC_NEAR_DRAWN) & OOC_NEAR_DRAWN))
+        atomicAdd(rasterAtomCount, 1u);
+}
+
+extern "C" void launchNearRaster(
+    const glm::vec4* d_pool, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    unsigned int width, unsigned int height, unsigned long long* d_visibility,
+    unsigned int* d_rasterAtomCount, cudaStream_t stream)
+{
+    const dim3 block(OOC_NEAR_TILE, OOC_NEAR_TILE);
+    const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
+    nearRasterKernel<<<grid, block, 0, stream>>>(d_pool, d_nearSpheres, d_nearCount, d_visibility,
+                                                 d_rasterAtomCount);
 }
 
 // ─────────────────── Resolve ───────────────────

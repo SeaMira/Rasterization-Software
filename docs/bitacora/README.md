@@ -20,6 +20,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [14](14-perfilador-propio.md) | Estudio para un perfilador propio, y tiempos del híbrido corregidos en los resúmenes de Nsight | hecho |
 | [15](15-marcas-del-perfilador.md) | Marcas del perfilador en los pipelines: apagado no deja rastro | hecho |
 | [16](16-tiempo-de-gpu-por-pasada.md) | Tiempo de GPU por pasada, poses guardadas, y por qué snd y std van a dos velocidades | hecho |
+| [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho |
 
 ## Cómo leer las entradas
 
