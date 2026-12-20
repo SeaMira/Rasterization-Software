@@ -1,4 +1,4 @@
-# 18. Memoria y uso de la GPU de cada pipeline
+# 19. Memoria y uso de la GPU de cada pipeline
 
 **Fecha:** 19 de diciembre de 2026. **Estado:** hecho. Todos los números son **medidos** salvo donde se indica.
 **Equipo:** RTX 5070 Ti (16 GB), Windows 10, 1024×1024, sin vsync.
