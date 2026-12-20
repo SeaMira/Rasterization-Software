@@ -52,20 +52,25 @@ Arriba a la izquierda se ve entera; abajo a la derecha, desde dentro de un ribos
 |---|---|---|
 | Átomos | 1.093 millones | **3.803 millones** |
 | Partes | 64 | 128 |
-| Tiempo total | 118 s | **626 s** (10,4 min) |
-| · partir el espacio | 3,6 s | 13,7 s |
-| · repartir los átomos | 10,4 s | 34,4 s |
-| · construir los BVH | 80,2 s | 313,1 s |
-| · escribir los bloques | 19,9 s | 255,3 s |
-| RAM del programa en el peor momento | sin medir | **2,0 GB** |
+| Tiempo total | 139 s | **506 s** (8,4 min) |
+| · partir el espacio | 3,6 s | 13,9 s |
+| · repartir los átomos | 24,4 s | 39,8 s |
+| · construir los BVH | 84,1 s | 327,2 s |
+| · escribir los bloques | 23,0 s | 113,4 s |
+| RAM del programa en el peor momento | 2,0 GB | **3,0 GB** |
 | Archivo de bloques | 21,4 GB | 74,6 GB |
 | Estructuras en RAM | 245 MB | 839 MB |
-| Disco en el peor momento | sin medir | 74,6 GB, lo mismo que el archivo final |
-| Segundo arranque: leer el índice | | 0,31 s |
+| Disco en el peor momento | 21,7 GB | 75,4 GB |
+| Segundo arranque: leer el índice | | menos de 1 s |
 
-Partir, repartir y construir crecen casi igual que el número de átomos (3,5 veces más). Escribir los bloques crece 13 veces. Lo
-más probable es que el disco ya no pueda esconder la escritura en la caché de Windows, pero **no está comprobado**. Durante
-parte de esa prueba la máquina también hacía otras cosas.
+El tiempo crece casi igual que el número de átomos (3,5 veces más). Los temporales casi no añaden disco, porque cada uno se borra
+antes de escribir sus bloques. Dos pasadas de la misma escena variaron bastante: la célula tardó 626 s la primera vez, con 255 s
+de escritura de bloques, y la máquina hacía otras cosas a la vez.
+
+**La misma escena da siempre el mismo archivo.** Al principio no era así: los hilos escribían los átomos de cada parte en un
+orden distinto cada vez, y los empates del BVH daban otros bloques. La imagen llegaba a cambiar en 66 píxeles entre
+dos preparaciones. Ahora cada parte se ordena por número de átomo al leerla, mientras se construye la anterior. Para
+una investigación importa: los resultados se pueden repetir. Una prueba lo comprueba.
 
 ## Resultados: volar
 
@@ -74,13 +79,15 @@ El mismo tipo de recorrido de 12.000 cuadros, una pasada por escena:
 | Átomos | mediana por tramo (ms) | mediana | media | p95 | más de 16,7 ms | cuadros con huecos por tramo | bloques que faltan (media) |
 |---|---|---|---|---|---|---|---|
 | 19,5 millones (copias) | 0,97 / 1,04 / 1,02 / 1,22 / 1,07 | 1,03 | 1,11 | 1,94 | 0 | 0 / 0 / 0 / 0 / 0 % | 0 |
-| 1.093 millones (copias) | 1,51 / 1,43 / 1,27 / 1,58 / 1,36 | 1,41 | 1,51 | 3,07 | 1 | 15 / 18 / 21 / 4 / 0 % | 2,3 |
-| **3.803 millones (célula)** | 2,23 / 1,44 / 1,62 / 1,54 / 1,53 | **1,64** | 2,01 | 5,45 | 5 | 64 / 100 / 41 / 91 / 0 % | **1.443** |
+| 1.093 millones (copias) | 1,52 / 1,43 / 1,25 / 1,58 / 1,36 | 1,42 | 1,53 | 3,06 | 8 | 15 / 10 / 21 / 5 / 0 % | 1,4 |
+| **3.803 millones (célula)** | 2,30 / 1,70 / 1,63 / 1,70 / 1,51 | **1,71** | 2,00 | 5,10 | 1 | 53 / 100 / 31 / 92 / 0 % | **936** |
 
-* **La velocidad aguanta**: 195 veces más átomos y el cuadro típico tarda 1,6 veces más, unos 600 fps. El más lento de los
-  12.000 tardó 39 ms.
-* **Los bloques no llegan a tiempo.** En la célula, en casi todos los cuadros del recorrido falta algo. Se cargaron 108.000
-  bloques en unos 24 s: 4.500 por segundo, cerca de 50 MB/s. Un NVMe puede dar mucho más. Hoy **un solo hilo** lee los bloques
+* **La velocidad aguanta**: 195 veces más átomos y el cuadro típico tarda 1,7 veces más, unos 580 fps. El más lento de los
+  12.000 tardó 49 ms.
+* Los cuadros de más de 16,7 ms cambian de una pasada a otra: 1 y 8 con las copias, 5 y 1 con la célula. Es el resto sin explicar
+  de la [entrada 18](18-proxies-enormes.md).
+* **Los bloques no llegan a tiempo.** En la célula, en casi todos los cuadros del recorrido falta algo. Se cargaron 164.000
+  bloques en unos 24 s: 6.800 por segundo, cerca de 70 MB/s. Un NVMe puede dar mucho más. Hoy **un solo hilo** lee los bloques
   de uno en uno, y ese es el sospechoso principal.
 * Ese recorrido cruza toda la célula en 24 s porque va a más de 500 fps. Con la cámara quieta se completa la imagen.
 
