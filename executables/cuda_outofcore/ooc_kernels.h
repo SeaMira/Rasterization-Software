@@ -102,16 +102,18 @@ extern "C" void launchBlockRaster(
     OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     cudaStream_t stream);
 
-/** Draws the spheres that launchBlockRaster() left in the list of near spheres. */
+/** Draws the spheres that launchBlockRaster() and launchLodRaster() left in the list of near spheres. */
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod,
+    OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
 /** @p count sizes the launch; the kernel stops at min(*d_count, count). */
 extern "C" void launchLodRaster(
     const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int firstLod,
-    unsigned long long* d_visibility, unsigned int* d_rasterAtomCount, cudaStream_t stream);
+    unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
+    unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
 /** Indices below @p firstLod are atoms of the pool, the others LOD proxies. */
 extern "C" void launchResolveOoc(

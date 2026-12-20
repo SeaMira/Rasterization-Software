@@ -43,7 +43,7 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 
 /**
  * Writes one sphere into the visibility buffer. One thread walks all of its pixels, so a sphere
- * with many of them goes to @p nearSpheres instead (null: never).
+ * with many of them goes to @p nearSpheres instead.
  * @return true if it owned a pixel when it was drawn.
  */
 __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int index,
@@ -77,7 +77,7 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
     const int screenMaxX = min(W, __float2int_ru(fmaf(maxX, 0.5f, 0.5f) * W));
     const int screenMaxY = min(H, __float2int_ru(fmaf(maxY, 0.5f, 0.5f) * H));
 
-    if (nearSpheres && (screenMaxX - screenMinX) * (screenMaxY - screenMinY) > oocRasterCst.nearPixels) {
+    if ((screenMaxX - screenMinX) * (screenMaxY - screenMinY) > oocRasterCst.nearPixels) {
         const unsigned int slot = atomicAdd(nearCount, 1u);
         if (slot < OOC_NEAR_CAPACITY) {
             OocNearSphere s;
@@ -161,27 +161,30 @@ extern "C" void launchBlockRaster(
         d_visibility, d_nearSpheres, d_nearCount, d_rasterAtomCount, d_activeCount, d_missingCount);
 }
 
-/** The LOD proxies, whose index in the visibility buffer is firstLod + i. They are small on screen. */
+/** The LOD proxies, whose index in the visibility buffer is firstLod + i. Most are small on screen. */
 __global__ void lodRasterKernel(
     const glm::vec4*    __restrict__ atoms,
     unsigned int                     count,
     const unsigned int* __restrict__ d_count,
     unsigned int                     firstLod,
     unsigned long long* __restrict__ visibility,
+    OocNearSphere*      __restrict__ nearSpheres,
+    unsigned int*       __restrict__ nearCount,
     unsigned int*       __restrict__ rasterAtomCount)
 {
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= min(*d_count, count)) return;
-    if (rasterSphere(atoms[idx], firstLod + idx, visibility, nullptr, nullptr)) atomicAdd(rasterAtomCount, 1u);
+    if (rasterSphere(atoms[idx], firstLod + idx, visibility, nearSpheres, nearCount)) atomicAdd(rasterAtomCount, 1u);
 }
 
 extern "C" void launchLodRaster(
     const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int firstLod,
-    unsigned long long* d_visibility, unsigned int* d_rasterAtomCount, cudaStream_t stream)
+    unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
+    unsigned int* d_rasterAtomCount, cudaStream_t stream)
 {
     if (count == 0) return;
     lodRasterKernel<<<(count + 255) / 256, 256, 0, stream>>>(
-        d_atoms, count, d_count, firstLod, d_visibility, d_rasterAtomCount);
+        d_atoms, count, d_count, firstLod, d_visibility, d_nearSpheres, d_nearCount, d_rasterAtomCount);
 }
 
 // ─────────────────── Near spheres, by tiles ───────────────────
@@ -197,6 +200,8 @@ extern "C" void launchLodRaster(
  */
 __global__ void nearRasterKernel(
     const glm::vec4*    __restrict__ pool,
+    const glm::vec4*    __restrict__ lodAtoms,
+    unsigned int                     firstLod,
     OocNearSphere*      __restrict__ nearSpheres,
     const unsigned int* __restrict__ nearCount,
     unsigned long long* __restrict__ visibility,
@@ -242,7 +247,7 @@ __global__ void nearRasterKernel(
                 (s.yRange & 0xFFFFu) < y0 + OOC_NEAR_TILE && (s.yRange >> 16) > y0 &&
                 rc::encodeDepth(s.nearest) <= shFar) {
                 const unsigned int index = s.index & ~OOC_NEAR_DRAWN;
-                const glm::vec4 atom = pool[index];
+                const glm::vec4 atom = index >= firstLod ? lodAtoms[index - firstLod] : pool[index];
                 const unsigned int k = atomicAdd(&shCount, 1u);
                 shSphere[k] = glm::vec4(glm::vec3(atom), rc::effectiveSphereRadius(cam, glm::vec3(atom), atom.w));
                 shNearest[k] = s.nearest;
@@ -279,7 +284,6 @@ __global__ void nearRasterKernel(
         __syncthreads();
     }
 
-    // Atomic because the LOD proxies may be drawn at the same time.
     if (word < before && word < atomicMin(&visibility[py * W + px], word) &&
         !(nearSpheres[winner].index & OOC_NEAR_DRAWN) &&
         !(atomicOr(&nearSpheres[winner].index, OOC_NEAR_DRAWN) & OOC_NEAR_DRAWN))
@@ -287,14 +291,14 @@ __global__ void nearRasterKernel(
 }
 
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream)
 {
     const dim3 block(OOC_NEAR_TILE, OOC_NEAR_TILE);
     const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
-    nearRasterKernel<<<grid, block, 0, stream>>>(d_pool, d_nearSpheres, d_nearCount, d_visibility,
-                                                 d_rasterAtomCount);
+    nearRasterKernel<<<grid, block, 0, stream>>>(d_pool, d_lodAtoms, firstLod, d_nearSpheres, d_nearCount,
+                                                 d_visibility, d_rasterAtomCount);
 }
 
 // ─────────────────── Resolve ───────────────────

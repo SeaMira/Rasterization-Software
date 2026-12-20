@@ -508,8 +508,8 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             resetDrawCounters(m_gpu, stream);
             const DrawSource source = drawSource();
             rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
-            rasterizeNear(m_gpu, source, m_visibility.get(), stream);
             rasterizeLod(m_gpu, source, lodCount, m_visibility.get(), stream);
+            rasterizeNear(m_gpu, source, m_visibility.get(), stream);
             if (twoPhase && !reuseList && listBound > 0) {
                 beginSecondPhase(m_gpu, hiz, m_visibility.get(), stream);
                 testRejected(m_gpu, hiz, listBound, stream);
