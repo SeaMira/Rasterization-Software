@@ -19,6 +19,8 @@
 #define PF_FRAME() ((void)0)
 #define PF_STEP(measured, pathPosition) ((void)0)
 #define PF_POSE(position, front, up, fovY) ((void)0)
+#define PF_MD_FRAME(frame) ((void)0)
+#define PF_CAPTURE() ((void)0)
 #define PF_CPU(name) ((void)0)
 #define PF_GL(name) ((void)0)
 #define PF_CUDA(name) ((void)0)

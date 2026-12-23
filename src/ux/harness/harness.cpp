@@ -22,6 +22,12 @@ struct State {
     std::string frameCsv;
     std::string toggles;
     std::string checkpointsFile;
+    std::string route;
+    std::string curve;
+    std::string recordRoute;
+    std::string capture;
+    std::function<double(double)> lengthAt;    // with positionAt: constant speed along the path
+    std::function<double(double)> positionAt;
     long totalFrames = 0;
     std::vector<long> poses{0};
     long frames = 0;
@@ -83,6 +89,10 @@ State parse()
     s.frameCsv = option(args, "frame-csv");
     s.toggles = option(args, "toggle");
     s.checkpointsFile = option(args, "checkpoints");
+    s.route = option(args, "route");
+    s.curve = option(args, "curve");
+    s.recordRoute = option(args, "record-route");
+    s.capture = option(args, "capture");
     s.frames = std::atol(option(args, "frames").c_str());
     s.seconds = std::atof(option(args, "seconds").c_str());
     const std::string hold = option(args, "hold");
@@ -154,6 +164,26 @@ std::string configPath(const std::string& fallback)
 
 std::string checkpointsPath() { return state().checkpointsFile; }
 
+std::string routePath() { return state().route; }
+
+std::string curveName() { return state().curve; }
+
+std::string recordRoutePath() { return state().recordRoute; }
+
+bool captures(const std::string& kind)
+{
+    const std::string& list = state().capture;
+    if (list.empty()) return kind == "color";
+    return ("," + list + ",").find("," + kind + ",") != std::string::npos;
+}
+
+void setPathLength(std::function<double(double)> distance, std::function<double(double)> position)
+{
+    State& s = state();
+    s.lengthAt = distance && position ? std::move(distance) : nullptr;
+    s.positionAt = s.lengthAt ? std::move(position) : nullptr;
+}
+
 bool timing() { return !state().active || state().stage == Stage::Timed; }
 
 bool disableVsync() { return state().active && state().vsyncOff; }
@@ -182,8 +212,14 @@ bool cameraPose(std::size_t checkpointCount, std::size_t& index, float& progress
             s.realtimeReset = true;
         } else {
             const double last = s.pathLast >= 0.0 ? std::min<double>(s.pathLast, segments) : segments;
-            position = s.hold >= 0.0 ? s.hold + (s.frame % 2) * s.holdStep
-                                     : s.pathFirst + s.frame * (last - s.pathFirst) / s.frames;
+            if (s.hold >= 0.0) {
+                position = s.hold + (s.frame % 2) * s.holdStep;
+            } else if (s.positionAt) {
+                const double first = s.lengthAt(s.pathFirst);
+                position = s.positionAt(first + s.frame * (s.lengthAt(last) - first) / s.frames);
+            } else {
+                position = s.pathFirst + s.frame * (last - s.pathFirst) / s.frames;
+            }
         }
     }
 
@@ -199,6 +235,36 @@ bool screenshotDue(std::string& path)
     if (!s.active || s.stage != Stage::Shots || s.frame + 1 < s.warmup) return false;
     path = shotPath(s);
     return true;
+}
+
+std::string siblingPath(const std::string& path, const std::string& suffix, const std::string& extension)
+{
+    const std::size_t slash = path.find_last_of("/\\");
+    const std::size_t dot = path.find_last_of('.');
+    const bool hasExtension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    return (hasExtension ? path.substr(0, dot) : path) + suffix + extension;
+}
+
+bool saveNpy(const std::string& path, const void* values, int width, int height, const char* type, bool bottomUp)
+{
+    // Version 1.0 of the format: magic, length of the header, a Python dict padded to 64 bytes.
+    std::string header = std::string("{'descr': '") + type + "', 'fortran_order': False, 'shape': (" +
+                         std::to_string(height) + ", " + std::to_string(width) + "), }";
+    header.append(63 - (10 + header.size()) % 64, ' ');
+    header += '\n';
+    std::ofstream file(path, std::ios::binary);
+    file.write("\x93NUMPY\x01\x00", 8);
+    const std::uint16_t length = static_cast<std::uint16_t>(header.size());
+    const char little[2] = {static_cast<char>(length & 0xFF), static_cast<char>(length >> 8)};
+    file.write(little, 2);
+    file << header;
+    const std::size_t row = static_cast<std::size_t>(width) * 4;
+    for (int y = 0; y < height; ++y)
+        file.write(static_cast<const char*>(values) + row * static_cast<std::size_t>(bottomUp ? height - 1 - y : y),
+                   static_cast<std::streamsize>(row));
+    file.close();
+    if (!file) std::cerr << "[harness] Could not save " << path << std::endl;
+    return static_cast<bool>(file);
 }
 
 bool saveBmp(const std::string& path, const unsigned char* rgba, int width, int height, bool bottomUp)

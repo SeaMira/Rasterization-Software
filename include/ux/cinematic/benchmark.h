@@ -147,6 +147,12 @@ class Benchmark
 
         /** @copydoc CameraControlledPath::pathPosition */
         double getPathPosition() const { return m_camera_path.pathPosition(); }
+
+        /** @brief Joins the checkpoints with this curve; empty for straight lines. */
+        void setCurve(CameraControlledPath::Curve curve) { m_camera_path.setCurve(std::move(curve)); }
+
+        /** @brief Frame of the molecular dynamics that the curve asks for, or -1. */
+        long long mdFrame() const { return m_camera_path.mdFrame(); }
     private:
         CameraController* m_camera_controller; ///< the camera controller to be used for the benchmark.
         CameraControlledPath m_camera_path; ///< the camera controlled path for the benchmark.
