@@ -1,6 +1,8 @@
 #include "outofcore_renderer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <numeric>
@@ -26,7 +28,13 @@ namespace
 /** The prefetch looks this many frames ahead (a block takes 2 to 4 frames to arrive)... */
 constexpr float kPrefetchFrames = 12.0f;
 /** ...and is computed again every so many frames. */
-constexpr uint64_t kPrefetchEvery = 4;
+constexpr uint64_t kPrefetchEvery = 2;
+/** The views at the sides are turned this part of the field of view, so that they touch this one. */
+constexpr float kSideTurn = 0.9f;
+/** Change of the direction of the camera in a frame (radians) above which it is turning. */
+constexpr float kTurning = 1e-4f;
+/** How far the side is looked for while it turns. */
+constexpr float kFarFrames = 100.0f;
 
 const char* methodName(OocOcclusionMethod method)
 {
@@ -131,6 +139,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_graphs.reset();  // it points into the buffers released below
     m_statsLog.flush();
     m_ready = false;
+    m_prefetch.stop();  // it reads the hierarchy
     m_streaming.destroy();
     m_gpu.destroy();
     m_palette.reset();
@@ -148,17 +157,29 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
         std::cerr << "[OOC] setScene: " << scene.colors.size() << " colors for " << scene.spheres.size()
                   << " atoms; the colors are ignored." << std::endl;
 
+    m_disks = findDataDisks();
+    m_chosenDisk = loadChosenDisk();
+    const DataPlace place = placeData(m_settings.oocDataDir, m_chosenDisk, m_disks, dataBytes(atomCount));
+    m_dataDir = place.folder;
+    m_dataDisk = place.disk;
+    std::cout << "[OOC] Block file in " << m_dataDir;
+    if (place.disk >= 0)
+        std::cout << " (" << m_disks[place.disk].name << " " << diskKindName(m_disks[place.disk].kind) << ")";
+    std::cout << ", " << place.reason << std::endl;
+    if (place.disk >= 0 && m_disks[place.disk].kind == DiskKind::Mechanical)
+        std::cout << "[OOC] A mechanical disk is too slow for a scene larger than the block pool." << std::endl;
+
     PreprocessResult prep;
     if (!scene.placements.empty()) {
         if (m_config.hierarchy == OocHierarchy::OCTREE)
             std::cerr << "[OOC] scenes with placements always use the BVH." << std::endl;
         const PlacedAtoms source(scene.spheres, scene.colors, scene.molecules, scene.placements);
-        prep = preprocessInParts(source, m_settings.oocDataDir, m_config,
+        prep = preprocessInParts(source, m_dataDir, m_config,
                                  static_cast<uint64_t>(std::max(1, m_settings.oocAtomsPerPart)));
     } else {
         if (atomCount > 0x7FFFFFFFu)
             throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
-        prep = preprocess(scene.spheres.data(), static_cast<uint32_t>(atomCount), m_settings.oocDataDir,
+        prep = preprocess(scene.spheres.data(), static_cast<uint32_t>(atomCount), m_dataDir,
                           m_config, m_verbose, hasColors ? scene.colors.data() : nullptr);
     }
     if (prep.blocks.empty())
@@ -167,8 +188,9 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_totalBlocks = static_cast<int>(prep.blocks.size());
     m_treeDepth   = prep.treeDepth;
     m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
-    // The visibility buffer has 30 bits for the position in the pool and the LOD proxies after it.
-    if (static_cast<std::size_t>(m_poolSlots) * m_config.atomsPerBlock + prep.lodAtoms.size() >= (std::size_t(1) << 30))
+    // The visibility buffer has 30 bits for the position in the pool and, after it, the LOD proxies of
+    // the frame and those of the scene (stand-ins).
+    if (static_cast<std::size_t>(m_poolSlots) * m_config.atomsPerBlock + 2 * prep.lodAtoms.size() + 1 >= (std::size_t(1) << 30))
         throw std::runtime_error("[OOC] the block pool is too large (max_block_pool_slots): 2^30 atoms at most");
 
     m_gpu.create(prep);
@@ -183,6 +205,8 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     allocateFrameRecords();
     m_nodes = std::move(prep.octreeNodes);
     m_blockIndex = std::move(prep.blockIndexBuffer);
+    m_blocks = std::move(prep.blocks);
+    m_prefetch.start(m_nodes, m_blockIndex, m_blocks);
     m_hasLastPose = false;
 
     // One-time setup sync so that cudaMemGetInfo sees every allocation.
@@ -268,6 +292,8 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.height = m_height;
     source.nearTiles = m_nearTiles;
     source.firstLod = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
+    source.standIns = m_standIns;
+    source.firstStandIn = source.firstLod + static_cast<unsigned int>(m_gpu.maxLodActiveAtoms);
     return source;
 }
 
@@ -291,15 +317,53 @@ void OutOfCoreRenderer::setNearTiles(bool on)
     m_nearTiles = on;
 }
 
+void OutOfCoreRenderer::setStandIns(bool on)
+{
+    if (on == m_standIns) return;
+    waitIdle();
+    m_graphs.reset();  // they hold whether the raster has them
+    m_standIns = on;
+}
+
+void OutOfCoreRenderer::chooseDataDisk(const std::string& name)
+{
+    m_diskMessage.clear();
+    const std::vector<DataDisk> disks = findDataDisks();
+    const int disk = findDisk(disks, name);
+    if (disk >= 0 && !hasRoom(disks[disk], dataBytes(m_atomCount))) {
+        m_diskMessage = "No room in " + disks[disk].name + " for this scene: it needs " +
+                        std::to_string(dataBytes(m_atomCount) / 1000000000 + 1) + " GB. Nothing was changed.";
+        std::cerr << "[OOC] " << m_diskMessage << std::endl;
+        return;
+    }
+    m_previousDisk = m_chosenDisk;
+    saveChosenDisk(name);
+    m_diskChanged = true;
+    m_rebuildScene = true;  // done at the start of the next frame
+}
+
 void OutOfCoreRenderer::updatePrefetch(Camera& camera)
 {
     const CameraPose pose{camera.getPosition(), camera.getFront(), camera.getUp()};
-    if (m_prefetchOn && m_hasLastPose && m_frameId % kPrefetchEvery == 0) {
-        const CameraPose ahead = extrapolate(m_lastPose, pose, kPrefetchFrames);
-        m_inView.clear();
-        blocksInView(m_nodes, m_blockIndex, camera.getProjection() * viewMatrix(ahead),
-                     OOC_DEFAULT_LOD_AREA_THRESHOLD, m_inView);
-        m_streaming.setPrefetch(m_inView, ahead.position);
+    if (m_prefetchOn) {
+        if (m_prefetch.take(m_prefetchLists)) m_streaming.setPrefetch(m_prefetchLists.ahead, m_prefetchLists.side);
+        if (m_hasLastPose && m_frameId % kPrefetchEvery == 0) {
+            PrefetchWorker::Request request;
+            request.projection = camera.getProjection();
+            request.ahead = extrapolate(m_lastPose, pose, kPrefetchFrames);
+            // A fast turn asks for thousands of blocks at once, too late for the disk. While the camera
+            // turns, the side is the one it turns to; otherwise the four sides, one each time.
+            request.withSide = m_aroundOn;
+            const float sideTurn = kSideTurn * camera.getFov();
+            const float step = glm::length(pose.front - m_lastPose.front);
+            const bool turning = step > kTurning;
+            request.side = turning
+                ? extrapolate(m_lastPose, pose, std::min(kFarFrames, std::tan(glm::radians(sideTurn)) / step))
+                : turned(pose, m_nextSide, sideTurn);
+            request.sideBlocks = static_cast<std::size_t>(m_poolSlots) / 8;
+            request.lodAreaThreshold = OOC_DEFAULT_LOD_AREA_THRESHOLD;
+            if (m_prefetch.request(request) && !turning) m_nextSide = (m_nextSide + 1) % 4;
+        }
     }
     m_lastPose = pose;
     m_hasLastPose = true;
@@ -403,10 +467,22 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     m_hasLastStart = true;
     if (!m_targets.valid()) return;
 
-    // The hierarchy was changed in the GUI: preprocess the scene again (blocks until done).
+    // The hierarchy or the disk was changed in the GUI: preprocess the scene again (blocks until done).
     if (m_rebuildScene && m_scene) {
         m_rebuildScene = false;
-        setScene(*m_scene);
+        try {
+            setScene(*m_scene);
+            m_diskMessage.clear();
+        } catch (const std::exception& e) {
+            if (!m_diskChanged) throw;
+            // A disk that cannot be written: back to the one before.
+            m_diskMessage = e.what();
+            std::cerr << m_diskMessage << std::endl;
+            saveChosenDisk(m_previousDisk);
+            m_diskChanged = false;
+            setScene(*m_scene);
+        }
+        m_diskChanged = false;
     }
 
     nvtxRangePushA("OOC Frame");
@@ -562,7 +638,8 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
         const DrawSource source = drawSource();
         launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, m_gpu.lodActiveAtoms.get(),
-                         m_gpu.lodActiveInfo.get(), source.firstLod, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+                         m_gpu.lodActiveInfo.get(), source.firstLod, m_gpu.lodAtoms.get(), m_gpu.lodInfo.get(),
+                         source.firstStandIn, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
         // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
         m_streaming.markFrameEnd(stream);
@@ -633,9 +710,16 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
     } else if (name == "near_tiles") {
         setNearTiles(!m_nearTiles);
+    } else if (name.rfind("disk=", 0) == 0) {
+        if (m_settings.oocDataDir != "auto") return false;
+        chooseDataDisk(name.substr(5));  // "disk=auto" goes back to the automatic choice
+    } else if (name == "stand_ins") {
+        setStandIns(!m_standIns);
     } else if (name == "prefetch") {
         m_prefetchOn = !m_prefetchOn;
-        if (!m_prefetchOn) m_streaming.setPrefetch({}, glm::vec3(0.0f));
+        if (!m_prefetchOn) m_streaming.setPrefetch({}, {});
+    } else if (name == "prefetch_around") {
+        m_aroundOn = !m_aroundOn;
     } else if (name == "stream_priorities") {
         m_streaming.setPriorities(!m_streaming.priorities());
     } else {
@@ -645,6 +729,42 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
 }
 
 // ───────────────────────── gui ─────────────────────────
+
+void OutOfCoreRenderer::drawDiskGui()
+{
+    constexpr double GB = 1e9;
+    if (m_settings.oocDataDir != "auto" || m_disks.empty()) {
+        ImGui::TextWrapped("Data in %s (outofcore.data_dir)", m_dataDir.c_str());
+        return;
+    }
+    const auto label = [&](const DataDisk& d) {
+        char text[96];
+        std::snprintf(text, sizeof(text), "%s %s, %.0f GB free", d.name.c_str(), diskKindName(d.kind), d.freeBytes / GB);
+        return std::string(text);
+    };
+    const std::string& chosen = m_chosenDisk;
+    const std::string now = m_dataDisk >= 0 ? label(m_disks[m_dataDisk]) : m_dataDir;
+    if (ImGui::BeginCombo("Disk", (chosen.empty() ? "Automatic: " + now : now).c_str())) {
+        // Another disk prepares the scene again there, unless it already did.
+        if (ImGui::Selectable("Automatic (the fastest with room)", chosen.empty()) && !chosen.empty()) chooseDataDisk("");
+        for (const DataDisk& d : m_disks)
+            if (ImGui::Selectable(label(d).c_str(), d.name == chosen) && d.name != chosen) chooseDataDisk(d.name);
+        ImGui::EndCombo();
+    }
+    if (!m_diskMessage.empty()) ImGui::TextWrapped("%s", m_diskMessage.c_str());
+    for (int i = 0; i < static_cast<int>(m_disks.size()); i++) {
+        DataDisk& d = m_disks[i];
+        if (i == m_dataDisk || d.usedBytes == 0) continue;
+        ImGui::PushID(i);
+        ImGui::Text("%s still has %.1f GB of this program", d.name.c_str(), d.usedBytes / GB);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) {
+            removeDataFiles(d.folder);
+            d.usedBytes = dataFilesBytes(d.folder);
+        }
+        ImGui::PopID();
+    }
+}
 
 void OutOfCoreRenderer::drawGui()
 {
@@ -663,16 +783,22 @@ void OutOfCoreRenderer::drawGui()
         setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
     bool nearTiles = m_nearTiles;
     if (ImGui::Checkbox("Draw near spheres by tiles", &nearTiles)) setNearTiles(nearTiles);
+    bool standIns = m_standIns;
+    if (ImGui::Checkbox("Draw a sphere until a block arrives", &standIns)) setStandIns(standIns);
     int hierarchy = static_cast<int>(m_config.hierarchy);
     if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
         m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);
         m_rebuildScene = true;  // done at the start of the next frame
     }
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
+    drawDiskGui();
     bool priorities = m_streaming.priorities();
     if (ImGui::Checkbox("Load the nearest blocks first", &priorities)) m_streaming.setPriorities(priorities);
     if (ImGui::Checkbox("Load what the camera is about to see", &m_prefetchOn) && !m_prefetchOn)
-        m_streaming.setPrefetch({}, glm::vec3(0.0f));
+        m_streaming.setPrefetch({}, {});
+    ImGui::BeginDisabled(!m_prefetchOn);
+    ImGui::Checkbox("Load what is around the view", &m_aroundOn);
+    ImGui::EndDisabled();
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();
         ImGui::Text("Uploaded %llu, evicted %llu, dropped %llu",

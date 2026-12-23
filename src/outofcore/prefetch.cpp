@@ -55,6 +55,19 @@ CameraPose extrapolate(const CameraPose& previous, const CameraPose& current, fl
     return next;
 }
 
+CameraPose turned(const CameraPose& pose, int side, float degrees)
+{
+    const glm::vec3 right = glm::normalize(glm::cross(pose.front, pose.up));
+    const glm::vec3 up = glm::cross(right, pose.front);
+    const glm::vec3 to = side == 0 ? right : side == 1 ? -right : side == 2 ? up : -up;
+    const float angle = glm::radians(degrees);
+    CameraPose next = pose;
+    next.front = glm::normalize(std::cos(angle) * pose.front + std::sin(angle) * to);
+    // Turning up or down moves the up direction too, or it would end parallel to the front.
+    next.up = side < 2 ? up : glm::normalize(glm::cross(right, next.front));
+    return next;
+}
+
 glm::mat4 viewMatrix(const CameraPose& pose)
 {
     return glm::lookAt(pose.position, pose.position + pose.front, pose.up);

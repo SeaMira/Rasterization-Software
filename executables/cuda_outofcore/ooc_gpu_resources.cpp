@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ooc_kernels.h"
+#include "outofcore/stand_ins.h"
 #include "render/profiling.h"
 
 namespace ooc
@@ -74,6 +75,7 @@ void GpuResources::create(const PreprocessResult& prep)
     nearCount.allocate(1);
     upload(lodAtoms, prep.lodAtoms);
     upload(lodInfo, prep.lodInfo);
+    upload(standIn, standInProxies(prep.octreeNodes, prep.blockIndexBuffer, numBlocks));
     lodActiveCount.allocate(1);
 }
 
@@ -93,7 +95,7 @@ std::size_t GpuResources::deviceBytes() const
            activeCount.bytes() + rasterAtomCount.bytes() + missingCount.bytes() +
            nearSpheres.bytes() + nearCount.bytes() +
            lodActiveAtoms.bytes() + lodActiveInfo.bytes() +
-           lodAtoms.bytes() + lodInfo.bytes() + lodActiveCount.bytes();
+           lodAtoms.bytes() + lodInfo.bytes() + standIn.bytes() + lodActiveCount.bytes();
 }
 
 } // namespace ooc

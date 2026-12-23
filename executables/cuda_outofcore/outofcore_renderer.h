@@ -31,6 +31,8 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "ooc_cuda.h"
 #include "ooc_frame_passes.h"
@@ -38,8 +40,10 @@
 #include "ooc_graph.h"
 #include "ooc_stats_log.h"
 #include "ooc_targets.h"
+#include "outofcore/data_disk.h"
 #include "outofcore/outofcore_types.h"
 #include "outofcore/prefetch.h"
+#include "outofcore/prefetch_worker.h"
 #include "outofcore/streaming_manager.h"
 #include "render/renderer.h"
 #include "utils/scene_config_loader.h"
@@ -129,6 +133,10 @@ private:
     void setOcclusionMethod(OocOcclusionMethod method);
     /** Near spheres by screen tiles, or each by one thread like the others. */
     void setNearTiles(bool on);
+    void setStandIns(bool on);
+    /** Moves the block file to the disk @p name (empty: automatic) and prepares the scene again there. */
+    void chooseDataDisk(const std::string& name);
+    void drawDiskGui();
     /** Tells the streaming which blocks the moving camera will need soon. */
     void updatePrefetch(Camera& camera);
     /** Loads blocks until the pool is full or holds the whole scene (outofcore.preload). Blocks. */
@@ -166,9 +174,21 @@ private:
     // Prefetch: host copy of the hierarchy and the last camera
     bool m_prefetchOn = true;
     bool m_nearTiles = true;
+    std::vector<DataDisk> m_disks;
+    std::string m_dataDir;       ///< Folder of the block file
+    int m_dataDisk = -1;         ///< Its disk in m_disks, -1 when the configuration names a folder
+    bool m_diskChanged = false;  ///< m_rebuildScene is because of a new disk
+    std::string m_chosenDisk;    ///< By hand; empty: automatic
+    std::string m_previousDisk;  ///< To go back to when the new one fails
+    std::string m_diskMessage;
+    bool m_aroundOn = true;      ///< Load what is just outside the view when there is nothing more urgent
+    int m_nextSide = 0;
+    bool m_standIns = true;  ///< Draw the proxy of a block until the block arrives
     std::vector<OocOctreeNode> m_nodes;
     std::vector<uint32_t> m_blockIndex;
-    std::vector<uint32_t> m_inView;          ///< Scratch
+    std::vector<OocBlockMetadata> m_blocks;
+    PrefetchWorker::Result m_prefetchLists;
+    PrefetchWorker m_prefetch;  ///< After the arrays it reads, so that it stops before they go
     CameraPose m_lastPose;
     bool m_hasLastPose = false;
 

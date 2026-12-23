@@ -1,12 +1,16 @@
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <set>
+#include <thread>
 #include <vector>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "doctest/doctest.h"
 #include "outofcore/prefetch.h"
+#include "outofcore/prefetch_worker.h"
 #include "outofcore/preprocessor.h"
 #include "synthetic_atoms.h"
 #include "temp_dir.h"
@@ -37,6 +41,64 @@ TEST_CASE("extrapolate follows the motion of the camera")
     // Turning around completely must not give a null direction.
     b.front = -a.front;
     CHECK(glm::length(ooc::extrapolate(a, b, 1.0f).front) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("turned looks to the four sides")
+{
+    const ooc::CameraPose pose;  // looks to -z with y up
+    const glm::vec3 to[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+    for (int side = 0; side < 4; side++) {
+        const ooc::CameraPose quarter = ooc::turned(pose, side, 90.0f);
+        CHECK(glm::distance(quarter.front, to[side]) < 1e-5f);
+        for (float degrees : {40.0f, 90.0f}) {
+            const ooc::CameraPose t = ooc::turned(pose, side, degrees);
+            CHECK(glm::degrees(std::acos(glm::dot(t.front, pose.front))) == doctest::Approx(degrees));
+            CHECK(std::abs(glm::dot(t.front, t.up)) < 1e-5f);
+            CHECK(t.position == pose.position);
+        }
+    }
+}
+
+TEST_CASE("the worker returns the blocks in order and only once per request")
+{
+    TempDir dir;
+    std::vector<glm::vec4> atoms;
+    for (int i = 0; i < 8000; i++) atoms.emplace_back(2.0f * (i % 20), 2.0f * ((i / 20) % 20), 2.0f * (i / 400), 0.5f);
+    OocConfig config;
+    config.atomsPerBlock = 32;
+    const ooc::PreprocessResult r = ooc::preprocess(atoms.data(), 8000, dir.path.string(), config);
+
+    ooc::PrefetchWorker worker;
+    ooc::PrefetchWorker::Request request;
+    ooc::PrefetchWorker::Result result;
+    CHECK_FALSE(worker.request(request));  // not started
+    worker.start(r.octreeNodes, r.blockIndexBuffer, r.blocks);
+    CHECK_FALSE(worker.take(result));
+    request.projection = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 1000.0f);
+    request.ahead.position = glm::vec3(19.0f, 19.0f, 80.0f);
+    request.side = ooc::turned(request.ahead, 0, 10.0f);
+    request.withSide = true;
+    request.sideBlocks = 10;
+    for (int turn = 0; turn < 3; turn++) {
+        REQUIRE(worker.request(request));
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        bool taken = false;
+        while (!(taken = worker.take(result)) && std::chrono::steady_clock::now() < limit) std::this_thread::yield();
+        REQUIRE(taken);
+        CHECK_FALSE(worker.take(result));
+
+        std::vector<uint32_t> expected;
+        ooc::blocksInView(r.octreeNodes, r.blockIndexBuffer, request.projection * ooc::viewMatrix(request.ahead), 0.0f, expected);
+        CHECK(std::set<uint32_t>(expected.begin(), expected.end()) == std::set<uint32_t>(result.ahead.begin(), result.ahead.end()));
+        CHECK(result.ahead.size() == expected.size());
+        CHECK(result.side.size() == 10);
+        for (const auto& ids : {result.ahead, result.side})
+            CHECK(std::is_sorted(ids.begin(), ids.end(), [&](uint32_t a, uint32_t b) {
+                return ooc::blockPriorityKey(r.blocks[a], request.ahead.position) < ooc::blockPriorityKey(r.blocks[b], request.ahead.position);
+            }));
+    }
+    worker.request(request);
+    worker.stop();  // in the middle of the work
 }
 
 TEST_CASE("blocksInView finds every block with a corner in view, once")

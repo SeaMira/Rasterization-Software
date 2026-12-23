@@ -43,7 +43,9 @@ struct DrawSource
     int width = 0;   ///< Of the screen
     int height = 0;
     bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
-    unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i has the index firstLod + i
+    unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i of the frame has the index firstLod + i
+    bool standIns = true;            ///< Draw the proxy of a block that is not in the pool yet
+    unsigned int firstStandIn = 0;   ///< Proxy i of the scene has the index firstStandIn + i
 };
 
 /** Constants of the culling kernels for @p camera (uploaded with uploadOocConstants). */

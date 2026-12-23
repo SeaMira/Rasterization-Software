@@ -231,7 +231,8 @@ void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned
 {
     Range range("Sphere Raster OOC");
     launchBlockRaster(source.pool, source.slotMap, gpu.filteredBlockIds.get(), gpu.firstPhaseCount.get(),
-                      gpu.filteredCount.get(), gpu.blockAtomCounts.get(), bound,
+                      gpu.filteredCount.get(), gpu.blockAtomCounts.get(),
+                      gpu.lodAtoms.get(), source.standIns ? gpu.standIn.get() : nullptr, source.firstStandIn, bound,
                       static_cast<unsigned int>(source.atomsPerBlock), visibility,
                       gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(), stream);
 }
@@ -241,7 +242,7 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
 {
     if (!source.nearTiles) return;
     Range range("Sphere Raster OOC near");
-    launchNearRaster(source.pool, gpu.lodActiveAtoms.get(), source.firstLod, gpu.nearSpheres.get(),
+    launchNearRaster(source.pool, gpu.lodActiveAtoms.get(), source.firstLod, gpu.lodAtoms.get(), source.firstStandIn, gpu.nearSpheres.get(),
                      gpu.nearCount.get(), source.width, source.height, visibility, gpu.rasterAtomCount.get(), stream);
 }
 

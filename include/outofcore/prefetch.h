@@ -26,6 +26,9 @@ struct CameraPose {
 /** Where the camera will be @p frames later if it keeps moving as from @p previous to @p current. */
 CameraPose extrapolate(const CameraPose& previous, const CameraPose& current, float frames);
 
+/** @p pose turned @p degrees to its right (0), left (1), up (2) or down (3). */
+CameraPose turned(const CameraPose& pose, int side, float degrees);
+
 glm::mat4 viewMatrix(const CameraPose& pose);
 
 /**

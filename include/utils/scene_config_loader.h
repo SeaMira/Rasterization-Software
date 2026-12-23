@@ -103,7 +103,7 @@ struct SceneSettings
     int oocMaxOctreeDepth      = 10;
     int oocBlocksPerLeaf       = 4;
     int oocMaxBlockPoolSlots   = 2048;
-    int oocMaxRequestsPerFrame = 256;
+    int oocMaxRequestsPerFrame = 1024;
     float oocVisibilityThreshold = 0.01f;
     // "none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"
     std::string oocOcclusionMethod = "none";
@@ -111,10 +111,10 @@ struct SceneSettings
     std::string oocHierarchy = "bvh";
     // Fill the pool before the first frame instead of loading blocks as they are seen
     bool oocPreload = false;
-    /** Folder of the block file, relative to the build directory. It should be on an SSD. */
-    std::string oocDataDir = "ooc_data";
+    /** Where the block file goes: "auto" (the fastest disk with room), a disk ("S:") or a folder. */
+    std::string oocDataDir = "auto";
     /** Blocks read from the disk at the same time. */
-    int oocIoThreads = 8;
+    int oocIoThreads = 32;
     /** Scenes with placements are prepared in parts of at most this many atoms (about 50 B of RAM each). */
     int oocAtomsPerPart = 32 << 20;
 

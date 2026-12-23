@@ -10,6 +10,7 @@
 #include "doctest/doctest.h"
 #include "outofcore/block_file_io.h"
 #include "outofcore/preprocess_parts.h"
+#include "outofcore/stand_ins.h"
 #include "synthetic_atoms.h"
 #include "temp_dir.h"
 
@@ -178,6 +179,26 @@ TEST_CASE("the result is used again only for the same scene and settings") {
     // A damaged block file is not trusted either.
     std::filesystem::resize_file(smaller.blockFilePath, 1000);
     check(s.source(), ooc::preprocessInParts(s.source(), path, s.config, 700));
+}
+
+TEST_CASE("every block has a proxy of its own to stand for it") {
+    const Placed s;
+    TempDir dir;
+    const auto r = ooc::preprocessInParts(s.source(), dir.path.string(), s.config, 700);
+    const auto standIn = ooc::standInProxies(r.octreeNodes, r.blockIndexBuffer, r.blocks.size());
+    REQUIRE(standIn.size() == r.blocks.size());
+    std::vector<int> used(r.lodAtoms.size(), 0);
+    for (size_t b = 0; b < standIn.size(); ++b) {
+        REQUIRE(standIn[b] < r.lodAtoms.size());
+        CHECK(glm::vec3(r.lodAtoms[standIn[b]]) == r.blocks[b].center);
+        used[standIn[b]]++;
+    }
+    CHECK(*std::max_element(used.begin(), used.end()) == 1);
+
+    OocOctreeNode leaf{};
+    leaf.childBaseIndex = -1;
+    leaf.blockRangeEnd = 2;
+    CHECK(ooc::standInProxies({leaf}, {0, 1}, 2) == std::vector<uint32_t>(2, ooc::OOC_NO_STAND_IN));
 }
 
 TEST_CASE("the same scene gives the same file every time") {
