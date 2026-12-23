@@ -28,6 +28,7 @@ static constexpr int OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS  = 2048;
 static constexpr int OOC_DEFAULT_MAX_REQUESTS_PER_FRAME = 256;
 static constexpr float OOC_DEFAULT_VISIBILITY_THRESHOLD = 0.01f;
 static constexpr int   OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE = 64;
+static constexpr int   OOC_DEFAULT_IO_THREADS         = 8;      ///< Blocks read from the disk at the same time
 static constexpr float OOC_DEFAULT_LOD_AREA_THRESHOLD = 0.005f; ///< Projected area fraction below which LOD is used
 
 /**
@@ -40,8 +41,14 @@ static constexpr uint64_t OOC_BLOCK_FILE_MAGIC = 0x4F4F43424C4B4454ULL;
  * other versions, so an old file is rebuilt instead of being misread.
  *   1: per block [aabb, count, atoms]
  *   2: per block [aabb, count, atoms, original atom indices]
+ *   3: per block [aabb, count, atoms, original atom indices, color table entries (1 byte each)]
  */
-static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 2;
+static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 3;
+
+/** Bytes of a block of @p atoms atoms in the block file. */
+constexpr uint64_t oocBlockFileBytes(uint64_t atoms) {
+    return 6 * sizeof(float) + sizeof(uint32_t) + atoms * (4 * sizeof(float) + sizeof(uint32_t) + 1);
+}
 
 /**
  * Per-atom info word of the lists the rasterizer draws.
@@ -94,6 +101,7 @@ struct OocConfig {
     int   blocksPerLeaf       = OOC_DEFAULT_BLOCKS_PER_LEAF;
     int   maxBlockPoolSlots   = OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS;
     int   maxRequestsPerFrame = OOC_DEFAULT_MAX_REQUESTS_PER_FRAME;
+    int   ioThreads       = OOC_DEFAULT_IO_THREADS;
     float visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     OocOcclusionMethod occlusionMethod = OocOcclusionMethod::NONE;
     OocHierarchy       hierarchy       = OocHierarchy::BVH;

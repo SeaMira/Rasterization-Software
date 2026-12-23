@@ -80,11 +80,14 @@ void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream);
 void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
                      unsigned long long* visibility, cudaStream_t stream);
 
-/** Rasterizes by tiles the spheres rasterizeBlocks() left; does nothing without source.nearTiles. */
+/** Rasterizes by tiles the spheres rasterizeBlocks() and rasterizeLod() left; does nothing without source.nearTiles. */
 void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned long long* visibility,
                    cudaStream_t stream);
 
-/** Rasterizes the LOD proxies, which are always resident. @p bound sizes the launch. */
+/**
+ * Rasterizes the LOD proxies, which are always resident. @p bound sizes the launch. The ones that
+ * cover many pixels are left for rasterizeNear().
+ */
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
                   unsigned long long* visibility, cudaStream_t stream);
 

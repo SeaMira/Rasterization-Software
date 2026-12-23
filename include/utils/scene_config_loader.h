@@ -12,7 +12,8 @@
 /** True for the scene types SceneSettings::sceneType may hold. */
 inline bool isKnownSceneType(const std::string& type)
 {
-    return type == "LOADED_SCENE" || type == "GRID_SCENE" || type == "PACKAGE_SCENE";
+    return type == "LOADED_SCENE" || type == "GRID_SCENE" || type == "PACKAGE_SCENE" ||
+           type == "ASSEMBLY_SCENE";
 }
 
 /** True for the view.color_mode values ViewSettings::colorMode may hold. */
@@ -53,12 +54,14 @@ struct ViewSettings
 struct SceneSettings
 {
     // Scene type and file
-    std::string sceneType = "LOADED_SCENE";  // "LOADED_SCENE", "GRID_SCENE", "PACKAGE_SCENE"
+    std::string sceneType = "LOADED_SCENE";  // "LOADED_SCENE", "GRID_SCENE", "PACKAGE_SCENE", "ASSEMBLY_SCENE"
     std::string sceneFile = "1AGA.mmtf";
     int sphereCount = 552008;
     int cylinderCount = 519767;
     /** "merge_all" (default), "first" or a frame index. See assets/config/README.md. */
     std::string frameMode = "merge_all";
+    /** Places the scene as a lattice of copies. Only the out-of-core pipeline draws more than 100 M atoms. */
+    int copiesX = 1, copiesY = 1, copiesZ = 1;
 
     // Grid settings
     int gridWidth = 10;
@@ -108,6 +111,12 @@ struct SceneSettings
     std::string oocHierarchy = "bvh";
     // Fill the pool before the first frame instead of loading blocks as they are seen
     bool oocPreload = false;
+    /** Folder of the block file, relative to the build directory. It should be on an SSD. */
+    std::string oocDataDir = "ooc_data";
+    /** Blocks read from the disk at the same time. */
+    int oocIoThreads = 8;
+    /** Scenes with placements are prepared in parts of at most this many atoms (about 50 B of RAM each). */
+    int oocAtomsPerPart = 32 << 20;
 
     /** If > 0, accumulate OOC metrics over this many frames, then append one CSV row. */
     int oocStatsAccumulateFrames = 0;

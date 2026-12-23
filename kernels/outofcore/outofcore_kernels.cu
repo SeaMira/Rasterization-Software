@@ -209,8 +209,10 @@ extern "C" void launchOctreeFrustumCullLevelIndirect(
 __device__ inline float computeNodeAreaFraction(glm::vec3 bmin, glm::vec3 bmax) {
     float sw = static_cast<float>(oocCst.screenWidth);
     float sh = static_cast<float>(oocCst.screenHeight);
-    glm::vec2 smin(sw, sh), smax(0.0f, 0.0f);
+    glm::vec2 smin(INFINITY), smax(-INFINITY);
 
+    // The corners are not clamped to the screen: a near node with only an edge in view would pass for a
+    // far one, and its proxies are huge on screen.
     for (int i = 0; i < 8; i++) {
         glm::vec3 corner;
         corner.x = (i & 1) ? bmax.x : bmin.x;
@@ -220,8 +222,8 @@ __device__ inline float computeNodeAreaFraction(glm::vec3 bmin, glm::vec3 bmax) 
         // A node that reaches the camera plane is near, whatever the rest of it covers.
         if (clip.w <= 0.1f) return 1.0f;
         float iw = 1.0f / clip.w;
-        float sx = fminf(fmaxf((clip.x * iw * 0.5f + 0.5f) * sw, 0.0f), sw);
-        float sy = fminf(fmaxf((clip.y * iw * 0.5f + 0.5f) * sh, 0.0f), sh);
+        float sx = (clip.x * iw * 0.5f + 0.5f) * sw;
+        float sy = (clip.y * iw * 0.5f + 0.5f) * sh;
         smin.x = fminf(smin.x, sx); smin.y = fminf(smin.y, sy);
         smax.x = fmaxf(smax.x, sx); smax.y = fmaxf(smax.y, sy);
     }

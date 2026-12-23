@@ -1,10 +1,12 @@
 /**
  * @file async_block_loader.cpp
- * @brief Disk I/O thread of the out-of-core streaming pipeline.
+ * @brief Disk I/O threads of the out-of-core streaming pipeline.
  */
 
 #include "outofcore/async_block_loader.h"
 
+#include <algorithm>
+#include <functional>
 #include <iostream>
 
 namespace ooc {
@@ -16,41 +18,47 @@ AsyncBlockLoader::~AsyncBlockLoader()
 
 bool AsyncBlockLoader::start(const std::string& blockFilePath,
                              const std::vector<OocBlockMetadata>& blockMeta,
-                             glm::vec4* ring, uint32_t* ringIds,
-                             uint32_t chunkCount, uint32_t atomsPerChunk)
+                             glm::vec4* ring, uint32_t* ringIds, uint8_t* ringColors,
+                             uint32_t chunkCount, uint32_t atomsPerChunk, int threads)
 {
     stop();
-    if (!m_reader.open(blockFilePath))
-        return false;
+    for (int t = 0; t < std::max(1, threads); t++) {
+        m_readers.push_back(std::make_unique<BlockFileReader>());
+        if (!m_readers.back()->open(blockFilePath)) {
+            m_readers.clear();
+            return false;
+        }
+    }
 
     m_blockMeta     = &blockMeta;
     m_ring          = ring;
     m_ringIds       = ringIds;
+    m_ringColors    = ringColors;
     m_chunkCount    = chunkCount;
     m_atomsPerChunk = atomsPerChunk;
 
     m_queue.clear();
-    m_completed.clear();
+    m_reading.clear();
     m_pending.assign(blockMeta.size(), 0);
     m_filled   = 0;
+    m_taken    = 0;
     m_released = 0;
     m_stop     = false;
 
-    m_thread = std::thread(&AsyncBlockLoader::run, this);
+    for (auto& reader : m_readers) m_threads.emplace_back(&AsyncBlockLoader::run, this, std::ref(*reader));
     return true;
 }
 
 void AsyncBlockLoader::stop()
 {
-    if (m_thread.joinable()) {
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_stop = true;
-        }
-        m_wake.notify_all();
-        m_thread.join();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stop = true;
     }
-    m_reader.close();
+    m_wake.notify_all();
+    for (std::thread& t : m_threads) t.join();
+    m_threads.clear();
+    m_readers.clear();
 }
 
 void AsyncBlockLoader::request(const uint32_t* blockIds, std::size_t count)
@@ -64,16 +72,17 @@ void AsyncBlockLoader::request(const uint32_t* blockIds, std::size_t count)
                 m_queue.push_back(id);
         }
     }
-    m_wake.notify_one();
+    m_wake.notify_all();
 }
 
 void AsyncBlockLoader::takeCompleted(std::vector<LoadedBlock>& out, std::size_t maxCount)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     out.clear();
-    while (!m_completed.empty() && out.size() < maxCount) {
-        out.push_back(m_completed.front());
-        m_completed.pop_front();
+    while (!m_reading.empty() && m_reading.front().done && out.size() < maxCount) {
+        out.push_back(m_reading.front().block);
+        m_reading.pop_front();
+        m_taken++;
     }
 }
 
@@ -86,10 +95,10 @@ void AsyncBlockLoader::release(const std::vector<LoadedBlock>& blocks)
             m_pending[b.blockId] = 0;
         m_released += blocks.size();
     }
-    m_wake.notify_one();
+    m_wake.notify_all();
 }
 
-void AsyncBlockLoader::run()
+void AsyncBlockLoader::run(BlockFileReader& reader)
 {
     std::unique_lock<std::mutex> lock(m_mutex);
     for (;;) {
@@ -103,21 +112,25 @@ void AsyncBlockLoader::run()
         if (m_pending[id]) continue;
         m_pending[id] = 1;
 
-        const uint32_t chunk = static_cast<uint32_t>(m_filled % m_chunkCount);
-        m_filled++;
+        const uint64_t ticket = m_filled++;
+        const uint32_t chunk = static_cast<uint32_t>(ticket % m_chunkCount);
+        m_reading.push_back({{id, 0, chunk}});
 
         lock.unlock();
         const OocBlockMetadata& meta = (*m_blockMeta)[id];
         uint32_t count = 0;
         if (meta.atomCount <= m_atomsPerChunk) {
             const std::size_t first = static_cast<std::size_t>(chunk) * m_atomsPerChunk;
-            count = m_reader.readBlockDirect(meta, m_ring + first, m_ringIds + first);
+            count = reader.readBlockDirect(meta, m_ring + first, m_ringIds + first, m_ringColors + first);
         }
         if (count == 0)
             std::cerr << "[OOC] Failed to read block " << id << std::endl;
         lock.lock();
 
-        m_completed.push_back({ id, count, chunk });
+        // Not taken yet: only finished blocks leave the queue.
+        Reading& mine = m_reading[static_cast<std::size_t>(ticket - m_taken)];
+        mine.block.atomCount = count;
+        mine.done = true;
     }
 }
 

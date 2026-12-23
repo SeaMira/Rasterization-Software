@@ -1,0 +1,195 @@
+diff --git a/executables/cuda_outofcore/ooc_frame_passes.cpp b/executables/cuda_outofcore/ooc_frame_passes.cpp
+index c5c6031..4862800 100644
+--- a/executables/cuda_outofcore/ooc_frame_passes.cpp
++++ b/executables/cuda_outofcore/ooc_frame_passes.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <iostream>
+ #include <limits>
+ 
+@@ -68,7 +69,7 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
+     cst.occlusionMethod = static_cast<int>(config.occlusionMethod);
+     cst.nearPlane       = camera.getNear();
+     cst.farPlane        = camera.getFar();
+-    cst.lodAreaThreshold = OOC_DEFAULT_LOD_AREA_THRESHOLD;
++    cst.lodAreaThreshold = std::getenv("OOC_LOD") ? float(std::atof(std::getenv("OOC_LOD"))) : OOC_DEFAULT_LOD_AREA_THRESHOLD;
+     cst.lodTotalAtoms    = gpu.lodTotalAtoms;
+     return cst;
+ }
+diff --git a/executables/cuda_outofcore/outofcore_renderer.cpp b/executables/cuda_outofcore/outofcore_renderer.cpp
+index 9b1e605..8a8843a 100644
+--- a/executables/cuda_outofcore/outofcore_renderer.cpp
++++ b/executables/cuda_outofcore/outofcore_renderer.cpp
+@@ -16,8 +16,32 @@
+ #include "outofcore/replicate.h"
+ #include "render/profiling.h"
+ 
++#include <chrono>
++extern "C" void diagRead(unsigned int*, cudaStream_t);
++extern "C" void diagZero(cudaStream_t);
+ namespace ooc
+ {
++namespace diag {
++using Clock = std::chrono::steady_clock;
++struct Rec { cudaEvent_t e[6]; unsigned int* gpu; double cpu[8]; unsigned int lod, vis, filt, miss; int frame; bool used; };
++static Rec recs[8]; static Rec* cur = nullptr; static FILE* f = nullptr; static Clock::time_point t;
++static void init() {
++    if (f) return;
++    f = fopen("diag.csv", "w");
++    fprintf(f, "frame,total,wait,prefetch,launchcull,retire2,uploads,launchdraw,map_resolve,gcull,gupload,gdraw,gresolve,lod,vis,filtered,missing,pmax,psum,pbig,near\n");
++    for (Rec& r : recs) { for (auto& e : r.e) cudaEventCreate(&e); cudaHostAlloc(&r.gpu, 16, 0); r.used = false; }
++}
++static void lap(int k) { const auto n = Clock::now(); cur->cpu[k] = std::chrono::duration<double, std::milli>(n - t).count(); t = n; }
++static void flush(Rec& r) {
++    if (!r.used) return;
++    for (auto& e : r.e) if (cudaEventSynchronize(e)) return;
++    float g[4] = {}; for (int i = 0; i < 4; i++) cudaEventElapsedTime(&g[i], r.e[i], r.e[i + 1]);
++    double tot = 0; for (double c : r.cpu) tot += c;
++    fprintf(f, "%d,%.3f", r.frame, tot); for (int i = 0; i < 7; i++) fprintf(f, ",%.3f", r.cpu[i]);
++    fprintf(f, ",%.3f,%.3f,%.3f,%.3f,%u,%u,%u,%u,%u,%u,%u,%u\n", g[0], g[1], g[2], g[3], r.lod, r.vis, r.filt, r.miss, r.gpu[0], r.gpu[1], r.gpu[2], r.gpu[3]);
++    r.used = false;
++}
++}
+ 
+ namespace
+ {
+@@ -363,6 +387,9 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
+     m_stats.visibleCylinders = 0;
+     m_stats.drawnCylinders = 0;
+ 
++    for (diag::Rec& r : diag::recs) if (r.used && r.frame == static_cast<int>(record.frameId)) {
++        r.lod = record.lodCount; r.vis = record.numVisible; r.filt = numFiltered; r.miss = numMissing;
++    }
+     m_statsLog.addFrame(record.numVisible, numFiltered, numMissing, drawn, record.frameMs, record.frameId);
+ }
+ 
+@@ -394,12 +421,22 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+         setScene(*m_scene);
+     }
+ 
++    diag::init();
++    diag::t = start;
+     nvtxRangePushA("OOC Frame");
+     PF_PUSH_CUDA("OOC Frame");
+     const cudaStream_t stream = m_stream.get();
+ 
+     // Make room for this frame; a frame that finished earlier feeds the LRU and the statistics.
+     consumeFinishedFrames(m_frameCount == kFramesInFlight);
++    diag::cur = &diag::recs[m_frameId % 8];
++    diag::flush(*diag::cur);
++    diag::t = start;
++    for (double& c : diag::cur->cpu) c = 0;
++    diag::cur->frame = static_cast<int>(m_frameId); diag::cur->used = true;
++    diag::lap(0);
++    diagZero(stream);
++    cudaEventRecord(diag::cur->e[0], stream);
+     FrameRecord& record = m_frames[(m_frameFirst + m_frameCount) % kFramesInFlight];
+     record.streamed = false;
+     record.graph = false;
+@@ -431,6 +468,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+ 
+     if (drawSpheres) {
+         updatePrefetch(camera);
++        diag::lap(1);
+         uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
+                                              m_visibilityThreshold), stream);
+ 
+@@ -457,15 +495,21 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+                 // The list already holds both phases: the second one has nothing to add.
+                 cudaMemsetAsync(m_gpu.rejectedCount.get(), 0, sizeof(unsigned int), stream);
+             }
+-            // The host work below overlaps with the culling on the GPU.
++            cudaEventRecord(diag::cur->e[1], stream);
++            diag::lap(2);
+             consumeFinishedFrames(false);
++            diag::lap(3);
+             nvtxRangePushA("Stream Uploads");
+             PF_PUSH_CUDA("Stream Uploads");
+             m_streaming.beginUploads();
+             PF_POP();
+             nvtxRangePop();
+             m_streaming.publishUploads(stream);
++            cudaEventRecord(diag::cur->e[2], stream);
++            diag::lap(4);
+             m_graphs.launchDraw(stream);
++            cudaEventRecord(diag::cur->e[3], stream);
++            diag::lap(5);
+             hizUpdated = twoPhase;
+             // Upper bounds: the real counts are read back with the frame.
+             listBound = static_cast<unsigned int>(m_gpu.maxBlocks);
+@@ -576,7 +620,11 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+         cudaMemcpyAsync(&record.counters[4], m_gpu.visibleBlockCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+         cudaMemcpyAsync(&record.counters[5], m_gpu.lodActiveCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+     }
++    diagRead(diag::cur->gpu, stream);
++    cudaEventRecord(diag::cur->e[4], stream);
++    cudaEventRecord(diag::cur->e[5], stream);
+     record.done.record(stream);
++    diag::lap(6);
+     m_frameCount++;
+ 
+     if (m_verbose && record.frameId % 60 == 0 && !graphFrame) {
+diff --git a/kernels/outofcore/visibility_ooc.cu b/kernels/outofcore/visibility_ooc.cu
+index 9ac9af4..11442ae 100644
+--- a/kernels/outofcore/visibility_ooc.cu
++++ b/kernels/outofcore/visibility_ooc.cu
+@@ -19,6 +19,9 @@
+ #include "common/sphere_slopes.cuh"
+ 
+ static __constant__ OocRasterConstants oocRasterCst;
++__device__ unsigned int diagProxy[4];  // max pixels of a proxy box, sum, count > 1024, near spheres
++extern "C" void diagRead(unsigned int* h, cudaStream_t s) { cudaMemcpyFromSymbolAsync(h, diagProxy, 16, 0, cudaMemcpyDeviceToHost, s); }
++extern "C" void diagZero(cudaStream_t s) { static unsigned int z[4] = {}; cudaMemcpyToSymbolAsync(diagProxy, z, 16, 0, cudaMemcpyHostToDevice, s); }
+ 
+ static_assert(OOC_DEFAULT_ATOM_RGB ==
+               (0x00u | (unsigned)(0.8f * 255.0f) | ((unsigned)(0.1f * 255.0f) << 8) |
+@@ -91,6 +94,10 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
+         }
+     }
+ 
++    if (!nearSpheres) {
++        const unsigned int px = (screenMaxX - screenMinX) * (screenMaxY - screenMinY);
++        atomicMax(&diagProxy[0], px); atomicAdd(&diagProxy[1], px); if (px > 1024) atomicAdd(&diagProxy[2], 1u);
++    }
+     const unsigned int id = rc::makePrimitiveId(false, false, index);
+ 
+     bool wrote = false;
+@@ -217,6 +224,7 @@ __global__ void nearRasterKernel(
+ 
+     const unsigned int total = min(*nearCount, OOC_NEAR_CAPACITY);
+     if (total == 0) return;
++    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0 && threadIdx.y == 0) atomicAdd(&diagProxy[3], total);
+ 
+     const unsigned int thread = threadIdx.y * OOC_NEAR_TILE + threadIdx.x;
+     const unsigned int x0 = blockIdx.x * OOC_NEAR_TILE, y0 = blockIdx.y * OOC_NEAR_TILE;
+diff --git a/src/outofcore/replicate.cpp b/src/outofcore/replicate.cpp
+index 357beb9..8cf15a8 100644
+--- a/src/outofcore/replicate.cpp
++++ b/src/outofcore/replicate.cpp
+@@ -56,6 +56,10 @@ bool replicateFile(PreprocessResult& prep, const std::vector<glm::vec3>& shifts)
+     header.numBlocks = static_cast<uint32_t>(prep.blocks.size() * shifts.size());
+     header.sceneMin = prep.sceneMin;
+     header.sceneMax = prep.sceneMax;
++    prep.blockFilePath += ".copies";
++    const std::size_t want = sizeof(header) + (fileBytes - sizeof(header)) * shifts.size();
++    std::error_code ec;
++    if (std::getenv("OOC_KEEP_FILE") && std::filesystem::file_size(prep.blockFilePath, ec) == want && !ec) return true;
+     f = std::fopen(prep.blockFilePath.c_str(), "wb");
+     if (!f) return false;
+     bool ok = std::fwrite(&header, sizeof(header), 1, f) == 1;
+diff --git a/src/ux/harness/harness.cpp b/src/ux/harness/harness.cpp
+index b8c842f..c8d85f2 100644
+--- a/src/ux/harness/harness.cpp
++++ b/src/ux/harness/harness.cpp
+@@ -163,7 +163,7 @@ bool cameraPose(std::size_t checkpointCount, std::size_t& index, float& progress
+     if (s.stage == Stage::Shots) {
+         long pose = s.poses[s.shot];
+         if (pose < 0) pose += static_cast<long>(checkpointCount);
+-        position = static_cast<double>(std::clamp(pose, 0L, segments));
++        position = pose >= 10000 ? pose / 10000.0 : static_cast<double>(std::clamp(pose, 0L, segments));
+         // The last frame, the one that is saved, is exactly at the pose.
+         position = std::clamp(position - static_cast<double>(s.warmup - 1 - s.frame) * s.poseStep,
+                               0.0, static_cast<double>(segments));

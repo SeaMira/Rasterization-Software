@@ -98,6 +98,8 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 {
     const SceneSettings settings = SceneConfigLoader::loadDefault();
     scene::SceneData scene = scene::loadScene(settings);
+    const bool placed = !scene.placements.empty();
+    if (placed && !info.placements) scene::expandPlacements(scene);
     if (const std::string file = harness::checkpointsPath(); !file.empty()) scene.checkpoints = loadCheckpoints(file);
 
     // Before the window loads OpenGL: its compute shaders are then compiled to record by SM.
@@ -107,6 +109,7 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     PF_SESSION(std::getenv("RS_PROFILE"), SDL_GL_GetProcAddress);
     Camera camera(settings.screenWidth, settings.screenHeight);
     camera.SetPosition(0.0f, 0.0f, 0.0f);
+    if (placed) camera.setFar(1.0e6f);  // these scenes are far longer than the default
     CameraController cameraController(window, camera);
 
     // Pipelines build their shaders and buffers for one occlusion mode, so switching it
@@ -131,7 +134,7 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
     int sphereCount = static_cast<int>(styled.spheres.size());
     int cylinderCount = static_cast<int>(styled.cylinders.size());
-    std::cout << info.title << ": " << sphereCount << " spheres, " << cylinderCount << " cylinders" << std::endl;
+    std::cout << info.title << ": " << scene::atomCount(styled) << " spheres, " << cylinderCount << " cylinders" << std::endl;
 
     Benchmark benchmark(cameraController, scene.checkpoints);
     std::filesystem::create_directories(info.csvDirectory);
@@ -228,7 +231,16 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
         if (!pickStatus.empty()) ImGui::TextUnformatted(pickStatus.c_str());
         const uint32_t atoms = static_cast<uint32_t>(styled.spheres.size());
         const uint32_t entities = atoms + static_cast<uint32_t>(styled.cylinders.size());
-        if (selected == NO_ENTITY || selected >= entities)
+        uint32_t atom = 0;
+        glm::vec3 position(0.0f);
+        if (selected != NO_ENTITY && scene::placedAtom(styled, selected, atom, position))
+        {
+            ImGui::Text("Atom %u", selected);
+            ImGui::Text("Element: %s", elementName(styled, atom).c_str());
+            ImGui::Text("Position: %.3f %.3f %.3f", position.x, position.y, position.z);
+            ImGui::Text("Radius: %.3f", styled.spheres[atom].w);
+        }
+        else if (selected == NO_ENTITY || selected >= entities)
         {
             ImGui::TextUnformatted("Nothing selected.");
         }

@@ -75,7 +75,10 @@ include/outofcore/
   bvh_builder.h          – BVH con SAH sobre átomos que define los bloques (jerarquía "bvh")
   parallel_for.h         – Pool de hilos pequeño para el preprocesado
   preprocessor.h         – Pipeline de preprocesamiento completo
-  async_block_loader.h   – Hilo de E/S + anillo de staging pinned
+  preprocess_parts.h     – Lo mismo para escenas que no caben en RAM
+  atom_source.h          – De dónde salen los átomos, por rangos (moléculas colocadas)
+  color_table.h          – Paleta de hasta 256 colores
+  async_block_loader.h   – Hilos de E/S + anillo de staging pinned
   streaming_manager.h    – LRU, copy stream, eventos y prioridades
   prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
 
@@ -84,7 +87,10 @@ src/outofcore/
   octree_builder.cpp     – Construcción recursiva del octree
   bvh_builder.cpp        – SAH por bins sobre átomos y colapso a nodos de 8 hijos
   preprocessor.cpp       – Orden de átomos (BVH o Morton) → bloques → jerarquía → LOD
-  async_block_loader.cpp – Lectura de disco en un hilo dedicado
+  preprocess_parts.cpp   – Reparto en partes, un BVH por parte, árbol que las une, índice
+  preprocess_internal.h  – Lo que comparten los dos: escritura de bloques y proxies
+  atom_source.cpp, color_table.cpp
+  async_block_loader.cpp – Lectura de disco en varios hilos dedicados
   streaming_manager.cpp  – Gestión del pool con LRU
   prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
 
@@ -125,9 +131,10 @@ el benchmark y el profiler son del viewer.
   archivo, así que esa elección del combo se pierde.
 - **`updateSpheres`** devuelve `false`: el octree depende de las posiciones, así
   que no hay reproducción de trayectorias.
-- **Colores.** Si `scene.colors` no está vacío se sube un arreglo `uint32` por
-  átomo (4 B/átomo, residente en GPU) y el resolve lo indexa con el índice
-  original del átomo. Los proxies LOD llevan el color medio de su bloque.
+- **Colores.** Cada átomo lleva **1 byte** dentro de su bloque: su posición en una paleta
+  de 256 colores. Ese byte viaja con el bloque, así que la GPU solo guarda los colores del
+  pool. Si la escena tiene más de 256 colores distintos se redondean a 3-3-2 bits. Los
+  proxies LOD llevan el color medio de su bloque.
 - **`entityId`** (solo con `auxiliaryTargets`): índice original de la esfera;
   `NO_ENTITY` para los proxies LOD (no son un único átomo) y donde no hay nada.
   `viewDepth` es la distancia al plano de la cámara. Ambos se escriben solo si
@@ -176,6 +183,28 @@ pasa a los que quedan (`r` crece con `sqrt(n/kept)`). Antes era el radio medio d
 y las moléculas lejanas desaparecían. Solo los nodos internos guardan proxies (el recorrido
 nunca dibuja los de una hoja).
 
+## Escenas que no caben en RAM (`preprocess_parts`)
+
+Una escena `ASSEMBLY_SCENE`, o una con `scene.copies_x/y/z`, se describe como moléculas y el
+sitio de cada una. Los átomos nunca están todos en RAM:
+
+1. Se cuentan los átomos en una rejilla de 128³ y se parte el espacio con SAH hasta que cada
+   parte tiene como mucho `outofcore.atoms_per_part` átomos (32 Mi por defecto).
+2. Cada átomo se escribe en el archivo temporal de su parte (21 bytes por átomo).
+3. Por cada parte: se lee, se construye su BVH y se añaden sus bloques al archivo. La parte
+   siguiente se lee mientras tanto.
+4. Un árbol de hasta 8 hijos une las partes, con sus propios proxies.
+
+El resultado son `parts_blocks.bin` y `parts_index.bin` en `outofcore.data_dir`. Si la escena y los
+parámetros son los mismos, el arranque siguiente lee el índice y no prepara nada.
+
+- **Disco**: unos 21 bytes por átomo. El archivo temporal de una parte se borra antes de
+  escribir sus bloques, así que el total casi no crece. Se comprueba el espacio antes de empezar. Conviene un SSD.
+- **Límite**: 2³² − 2 átomos, porque el número de átomo tiene 32 bits.
+- Siempre usa `bvh`; `outofcore.hierarchy` no tiene efecto aquí.
+
+Las cifras están en `docs/bitacora/20-preparar-por-partes.md`.
+
 ## Pasos siguientes (no implementados)
 
 El diseño deja listo lo que necesitan dos pasos futuros:
@@ -210,16 +239,17 @@ El diseño deja listo lo que necesitan dos pasos futuros:
   atomCount  (uint32)
   atoms[atomCount]           (vec4 cada uno: x, y, z, radius)
   originalIndices[atomCount] (uint32: posición del átomo en la escena original)
+  colors[atomCount]          (uint8: posición en la paleta)
 
 [Block 1]
   ...
 ```
 
-`version` es `OOC_BLOCK_FILE_VERSION` (hoy 2; la 1 no tenía los índices
-originales). El formato no cambia con la jerarquía: solo cambia qué átomos hay en cada
+`version` es `OOC_BLOCK_FILE_VERSION` (hoy 3; la 1 no tenía los índices
+originales y la 2 no tenía los colores). El formato no cambia con la jerarquía: solo cambia qué átomos hay en cada
 bloque y en qué orden están los bloques. `BlockFileReader::open` rechaza otras versiones, así que un archivo
 viejo nunca se lee mal. El preprocesado reescribe el archivo en cada arranque o
-`setScene`.
+`setScene`, salvo el de las escenas por partes, que se reutiliza.
 
 ## Compilación
 
@@ -266,8 +296,8 @@ En Visual Studio: **Propiedades → Depuración → Entorno** → `OOC_VERBOSE=1
 
 El frame de render nunca espera al disco.
 
-1. **Hilo de E/S** (`AsyncBlockLoader`): lee los bloques pedidos directamente a
-   un anillo de staging pinned (`cudaHostAlloc`, `2 × max_requests_per_frame`
+1. **Hilos de E/S** (`AsyncBlockLoader`, `outofcore.io_threads`, 8 por defecto): leen a la
+   vez los bloques pedidos a un anillo de staging pinned (`cudaHostAlloc`, `3 × max_requests_per_frame`
    chunks). Cada frame los requests nuevos reemplazan a los que aún no han
    empezado, así que no se lee lo que ya dejó de ser visible.
 2. **Copy stream**: `beginUploads()` copia en una sola transferencia los bloques
@@ -384,7 +414,7 @@ El raster da cada esfera a un hilo, que recorre sus píxeles. Una esfera de más
 de 256 hilos por tile de 16×16 lee la lista entera, se queda con las que tocan su tile y cada hilo
 prueba su píxel. Sin esto, los frames con la cámara dentro de la molécula tardan unos 200 ms. Está
 encendido por defecto (GUI o `--toggle near_tiles`); apagado, el paso no se lanza. Si la lista se
-llena (65536), las que sobran se dibujan como las demás.
+llena (65536), las que sobran se dibujan como las demás. Los proxies LOD grandes siguen el mismo camino.
 
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 

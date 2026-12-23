@@ -147,6 +147,9 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.sphereCount = parseInt(sceneSection, "sphere_count", settings.sphereCount);
         settings.cylinderCount = parseInt(sceneSection, "cylinder_count", settings.cylinderCount);
         settings.frameMode = parseString(sceneSection, "frame_mode", settings.frameMode);
+        settings.copiesX = parseInt(sceneSection, "copies_x", settings.copiesX);
+        settings.copiesY = parseInt(sceneSection, "copies_y", settings.copiesY);
+        settings.copiesZ = parseInt(sceneSection, "copies_z", settings.copiesZ);
     }
 
     // Fail here, with the offending file named, rather than render a different scene.
@@ -154,7 +157,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
     {
         if (!isKnownSceneType(settings.sceneType))
             throw std::runtime_error("Unknown scene.type '" + settings.sceneType +
-                                     "' (expected LOADED_SCENE, GRID_SCENE or PACKAGE_SCENE)");
+                                     "' (expected LOADED_SCENE, GRID_SCENE, PACKAGE_SCENE or ASSEMBLY_SCENE)");
         parseFrameMode(settings.frameMode);
     }
     catch (const std::runtime_error& e)
@@ -265,6 +268,9 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocOcclusionMethod     = parseString(oocSection, "occlusion_method", settings.oocOcclusionMethod);
         settings.oocHierarchy           = parseString(oocSection, "hierarchy", settings.oocHierarchy);
         settings.oocPreload             = parseBool(oocSection, "preload", settings.oocPreload);
+        settings.oocDataDir             = parseString(oocSection, "data_dir", settings.oocDataDir);
+        settings.oocIoThreads           = parseInt(oocSection, "io_threads", settings.oocIoThreads);
+        settings.oocAtomsPerPart        = parseInt(oocSection, "atoms_per_part", settings.oocAtomsPerPart);
         settings.oocStatsAccumulateFrames = parseInt(oocSection, "stats_accumulate_frames", settings.oocStatsAccumulateFrames);
         settings.oocStatsCsvPath          = parseString(oocSection, "stats_csv_path", settings.oocStatsCsvPath);
         settings.oocPreprocessStatsCsvPath = parseString(oocSection, "preprocess_stats_csv_path", settings.oocPreprocessStatsCsvPath);

@@ -1,6 +1,6 @@
 /**
  * @file async_block_loader.h
- * @brief Dedicated disk I/O thread that loads blocks into a staging ring.
+ * @brief Dedicated disk I/O threads that load blocks into a staging ring.
  *
  * The render thread only posts requests and collects finished blocks; neither
  * call waits for the disk.
@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -32,9 +33,10 @@ struct LoadedBlock {
 };
 
 /**
- * One producer (the I/O thread) and one consumer (the render thread) over a
- * ring of fixed-size chunks. Chunks are filled, taken and released in the same
- * FIFO order, so the blocks of one takeCompleted() call occupy consecutive
+ * Several producers (the I/O threads) and one consumer (the render thread) over a
+ * ring of fixed-size chunks. The threads read at the same time, because a solid state
+ * disk serves many small reads together much faster than one after another. Chunks are
+ * handed out, taken and released in the same FIFO order whatever read ends first, so the blocks of one takeCompleted() call occupy consecutive
  * chunks (modulo the ring size).
  */
 class AsyncBlockLoader {
@@ -46,20 +48,23 @@ public:
     AsyncBlockLoader& operator=(const AsyncBlockLoader&) = delete;
 
     /**
-     * Open the block file and start the I/O thread.
+     * Open the block file, once per thread, and start the I/O threads.
      *
      * @param blockFilePath  Binary block file.
      * @param blockMeta      Per-block metadata; must outlive the loader.
      * @param ring           Host buffer of chunkCount * atomsPerChunk vec4s.
      * @param ringIds        Host buffer of chunkCount * atomsPerChunk original atom indices.
+     * @param ringColors     Host buffer of chunkCount * atomsPerChunk color table entries.
      * @param chunkCount     Number of chunks in the ring.
      * @param atomsPerChunk  Capacity of one chunk.
+     * @param threads        Reads at the same time (at least 1).
      */
     bool start(const std::string& blockFilePath,
                const std::vector<OocBlockMetadata>& blockMeta,
-               glm::vec4* ring, uint32_t* ringIds, uint32_t chunkCount, uint32_t atomsPerChunk);
+               glm::vec4* ring, uint32_t* ringIds, uint8_t* ringColors, uint32_t chunkCount, uint32_t atomsPerChunk,
+               int threads);
 
-    /** Stop and join the I/O thread. Safe to call twice. */
+    /** Stop and join the I/O threads. Safe to call twice. */
     void stop();
 
     /**
@@ -68,31 +73,37 @@ public:
      */
     void request(const uint32_t* blockIds, std::size_t count);
 
-    /** Move up to `maxCount` finished blocks into `out`, oldest first. */
+    /** Move up to `maxCount` finished blocks into `out`, oldest first, up to the first one still being read. */
     void takeCompleted(std::vector<LoadedBlock>& out, std::size_t maxCount);
 
-    /** Give the chunks of previously taken blocks back to the I/O thread. */
+    /** Give the chunks of previously taken blocks back to the I/O threads. */
     void release(const std::vector<LoadedBlock>& blocks);
 
 private:
-    void run();
+    struct Reading {
+        LoadedBlock block;
+        bool        done = false;
+    };
+    void run(BlockFileReader& reader);
 
-    BlockFileReader                      m_reader;
+    std::vector<std::unique_ptr<BlockFileReader>> m_readers;  ///< One per thread
     const std::vector<OocBlockMetadata>* m_blockMeta = nullptr;
     glm::vec4*                           m_ring = nullptr;
     uint32_t*                            m_ringIds = nullptr;
+    uint8_t*                             m_ringColors = nullptr;
     uint32_t                             m_chunkCount = 0;
     uint32_t                             m_atomsPerChunk = 0;
 
-    std::thread             m_thread;
+    std::vector<std::thread> m_threads;
     std::mutex              m_mutex;
     std::condition_variable m_wake;
 
     // All members below are guarded by m_mutex.
     std::deque<uint32_t>    m_queue;
-    std::deque<LoadedBlock> m_completed;
+    std::deque<Reading>     m_reading;  ///< Started and not taken yet, in the order of the ring
+    uint64_t                m_taken = 0;  ///< Blocks ever moved out of m_reading
     std::vector<uint8_t>    m_pending;  ///< Per block: being read or not yet released.
-    uint64_t                m_filled = 0;    ///< Chunks ever handed to the I/O thread.
+    uint64_t                m_filled = 0;    ///< Chunks ever handed to the I/O threads.
     uint64_t                m_released = 0;  ///< Chunks ever returned.
     bool                    m_stop = false;
 };

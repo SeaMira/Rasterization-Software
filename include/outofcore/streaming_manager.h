@@ -75,13 +75,15 @@ public:
      * @param blockMeta            Per-block metadata from preprocessing.
      * @param atomsPerBlock        Capacity of one slot.
      * @param maxRequestsPerFrame  Upper bound of blocks uploaded per frame.
+     * @param ioThreads            Blocks read from the disk at the same time.
      */
     void initialize(int numSlots,
                     int totalBlocks,
                     const std::string& blockFilePath,
                     const std::vector<OocBlockMetadata>& blockMeta,
                     int atomsPerBlock,
-                    int maxRequestsPerFrame);
+                    int maxRequestsPerFrame,
+                    int ioThreads);
 
     /** Stops the I/O thread and frees everything. The render stream must be idle. */
     void destroy();
@@ -117,6 +119,8 @@ public:
     glm::vec4* getAtomPool() const { return m_d_atomPool; }
     /** Original scene index of each pooled atom, parallel to getAtomPool(). */
     uint32_t*  getIdPool()   const { return m_d_idPool; }
+    /** Color table entry of each pooled atom, parallel to getAtomPool(). */
+    uint8_t*   getColorPool() const { return m_d_colorPool; }
     int32_t*   getSlotMap()  const { return m_d_slotMap; }
 
     int getNumSlots() const { return m_numSlots; }
@@ -155,9 +159,11 @@ private:
     // Device
     glm::vec4*    m_d_atomPool    = nullptr;
     uint32_t*     m_d_idPool      = nullptr;
+    uint8_t*      m_d_colorPool   = nullptr;
     int32_t*      m_d_slotMap     = nullptr;  ///< block id -> slot, -1 if absent
     glm::vec4*    m_d_staging     = nullptr;
     uint32_t*     m_d_stagingIds  = nullptr;
+    uint8_t*      m_d_stagingColors = nullptr;
     unsigned int* m_d_slotOffsets = nullptr;
     int32_t*      m_d_slotIds     = nullptr;
     unsigned int* m_d_atomCounts  = nullptr;
@@ -167,6 +173,7 @@ private:
     // Pinned host
     glm::vec4*    m_h_ring        = nullptr;  ///< Filled by the I/O thread
     uint32_t*     m_h_ringIds     = nullptr;
+    uint8_t*      m_h_ringColors  = nullptr;
     uint32_t      m_ringChunks    = 0;
 
     static constexpr int kUploadSets = 2;

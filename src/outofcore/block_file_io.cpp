@@ -9,6 +9,7 @@
 
 #include "outofcore/block_file_io.h"
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <iostream>
 
@@ -21,7 +22,8 @@ bool writeBlockFile(const std::string& path,
                     glm::vec3 sceneMax,
                     int atomsPerBlock,
                     std::vector<OocBlockMetadata>& blocks,
-                    const uint32_t* originalIndices)
+                    const uint32_t* originalIndices,
+                    const uint8_t* colors)
 {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) {
@@ -44,6 +46,7 @@ bool writeBlockFile(const std::string& path,
 
     uint64_t offset = sizeof(header);
     std::vector<uint32_t> ids(apb);
+    const std::vector<uint8_t> noColors(colors ? 0 : apb, uint8_t(0));
 
     for (uint32_t b = 0; b < numBlocks; b++) {
         uint32_t start = b * apb;
@@ -75,9 +78,9 @@ bool writeBlockFile(const std::string& path,
         for (uint32_t i = 0; i < count; i++)
             ids[i] = originalIndices ? originalIndices[start + i] : start + i;
         fwrite(ids.data(), sizeof(uint32_t), count, f);
+        fwrite(colors ? colors + start : noColors.data(), 1, count, f);
 
-        offset += 2 * sizeof(glm::vec3) + sizeof(uint32_t)
-                + static_cast<uint64_t>(count) * (sizeof(glm::vec4) + sizeof(uint32_t));
+        offset += oocBlockFileBytes(count);
     }
 
     fclose(f);
@@ -134,6 +137,7 @@ bool BlockFileReader::open(const std::string& path) {
         std::cerr << "[OOC] BlockFileReader: failed to open " << path << std::endl;
         return false;
     }
+    setvbuf(m_file, nullptr, _IONBF, 0);  // the reads are whole blocks, at random places
 
     OocBlockFileHeader header{};
     if (fread(&header, sizeof(header), 1, m_file) != 1 || header.magic != OOC_BLOCK_FILE_MAGIC) {
@@ -156,7 +160,8 @@ void BlockFileReader::close() {
 
 uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
                                            glm::vec4* outBuffer,
-                                           uint32_t* outOriginalIndices)
+                                           uint32_t* outOriginalIndices,
+                                           uint8_t* outColors)
 {
     if (!m_file) return 0;
 
@@ -166,16 +171,19 @@ uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
     fseeko(m_file, static_cast<off_t>(meta.fileOffset), SEEK_SET);
 #endif
 
-    glm::vec3 aabbMin, aabbMax;
-    uint32_t count;
-    if (fread(&aabbMin, sizeof(glm::vec3), 1, m_file) != 1) return 0;
-    if (fread(&aabbMax, sizeof(glm::vec3), 1, m_file) != 1) return 0;
-    if (fread(&count,   sizeof(uint32_t),  1, m_file) != 1) return 0;
+    m_scratch.resize(static_cast<size_t>(oocBlockFileBytes(meta.atomCount)));
+    if (fread(m_scratch.data(), 1, m_scratch.size(), m_file) != m_scratch.size()) return 0;
 
+    const unsigned char* from = m_scratch.data() + 2 * sizeof(glm::vec3);  // the box is in the metadata
+    uint32_t count;
+    std::memcpy(&count, from, sizeof(count));
     if (count != meta.atomCount) return 0;
-    if (fread(outBuffer, sizeof(glm::vec4), count, m_file) != count) return 0;
-    if (outOriginalIndices &&
-        fread(outOriginalIndices, sizeof(uint32_t), count, m_file) != count) return 0;
+    from += sizeof(count);
+    std::memcpy(outBuffer, from, count * sizeof(glm::vec4));
+    from += count * sizeof(glm::vec4);
+    if (outOriginalIndices) std::memcpy(outOriginalIndices, from, count * sizeof(uint32_t));
+    from += count * sizeof(uint32_t);
+    if (outColors) std::memcpy(outColors, from, count);
     return count;
 }
 

@@ -6,9 +6,10 @@ Missing keys take the defaults declared in `include/utils/scene_config_loader.h`
 
 | Key | Values | Default |
 |---|---|---|
-| `type` | `LOADED_SCENE`, `GRID_SCENE`, `PACKAGE_SCENE` | `LOADED_SCENE` |
+| `type` | `LOADED_SCENE`, `GRID_SCENE`, `PACKAGE_SCENE`, `ASSEMBLY_SCENE` | `LOADED_SCENE` |
 | `file` | molecule file under `assets/molecules` | `1AGA.mmtf` |
 | `sphere_count`, `cylinder_count` | maximum atoms and bonds | `552008`, `519767` |
+| `copies_x`, `copies_y`, `copies_z` | place the scene as a lattice of that many copies | `1` |
 | `frame_mode` | `merge_all`, `first`, or a zero-based frame index | `merge_all` |
 
 An unknown `type` or `frame_mode` stops the program with an error.
@@ -22,6 +23,32 @@ Only affects `LOADED_SCENE`.
   It is the default because the thesis benchmarks were measured this way.
 - `first` loads only the first frame. This is the correct choice for visualization.
 - A number loads that frame only; it is an error if the file does not have it.
+
+### Assemblies
+
+`ASSEMBLY_SCENE` reads a text file with molecules and where each one goes:
+
+```
+# comment
+molecule 4V6X.cif.gz
+place 0 100.0 0.0 0.0
+place 0 700.0 0.0 0.0  0.7071 0 0.7071 0
+```
+
+`molecule` loads a file of the same folder; they are numbered from 0. `place` puts the center of a
+molecule at `x y z`, turned by the optional quaternion `w x y z`. Every placed atom is an atom of its
+own. The out-of-core pipeline draws up to 2^32 - 2 of them without having them all in RAM; the others
+expand the scene in memory and stop above 100 million.
+
+## outofcore (disk)
+
+`atoms_per_part` only affects scenes with placements.
+
+| Key | Values | Default |
+|---|---|---|
+| `io_threads` | blocks read from the disk at the same time, 1 to 64 | `8` |
+| `data_dir` | folder of the block file, relative to the build folder; use an SSD with about 21 bytes free per atom | `ooc_data` |
+| `atoms_per_part` | atoms prepared at once; more is more RAM | `33554432` |
 
 ## view (optional)
 
