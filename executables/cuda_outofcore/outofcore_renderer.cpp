@@ -291,6 +291,7 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.width = m_width;
     source.height = m_height;
     source.nearTiles = m_nearTiles;
+    source.depthFirst = m_depthFirst;
     source.firstLod = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
     source.standIns = m_standIns;
     source.firstStandIn = source.firstLod + static_cast<unsigned int>(m_gpu.maxLodActiveAtoms);
@@ -315,6 +316,14 @@ void OutOfCoreRenderer::setNearTiles(bool on)
     waitIdle();
     m_graphs.reset();  // they hold, or lack, the pass
     m_nearTiles = on;
+}
+
+void OutOfCoreRenderer::setDepthFirst(bool on)
+{
+    if (on == m_depthFirst) return;
+    waitIdle();
+    m_graphs.reset();  // they hold one of the two kernels
+    m_depthFirst = on;
 }
 
 void OutOfCoreRenderer::setStandIns(bool on)
@@ -515,7 +524,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
     nvtxRangePushA("Upload Constants");
     PF_PUSH_CUDA("Upload Constants");
-    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles), stream);
+    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox), stream);
     PF_POP();
     nvtxRangePop();
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
@@ -738,6 +747,10 @@ std::vector<render::Param> OutOfCoreRenderer::params()
         .enabled = [this] { return !m_graphFailed; };
     flag("near_tiles", "Átomos cercanos por zonas", "Reparte por zonas de la pantalla los átomos que se ven muy grandes.",
          [this] { return m_nearTiles; }, [this](bool on) { setNearTiles(on); });
+    flag("exact_box", "Probar solo los píxeles de la esfera", "Ajusta el rectángulo de cada átomo a los píxeles que de verdad puede cubrir.",
+         [this] { return m_exactBox; }, [this](bool on) { m_exactBox = on; });
+    flag("depth_first", "Mirar la profundidad antes del rayo", "Se salta el cálculo en los píxeles donde ya hay algo más cerca.",
+         [this] { return m_depthFirst; }, [this](bool on) { setDepthFirst(on); });
     flag("stand_ins", "Esfera mientras llega el bloque", "Dibuja una esfera en lugar de un bloque que todavía se está leyendo.",
          [this] { return m_standIns; }, [this](bool on) { setStandIns(on); });
     flag("stream_priorities", "Leer primero lo más cercano", "Pide al disco antes los bloques más cercanos a la cámara.",

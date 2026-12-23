@@ -430,6 +430,15 @@ prueba su píxel. Sin esto, los frames con la cámara dentro de la molécula tar
 encendido por defecto (GUI o `--toggle near_tiles`); apagado, el paso no se lanza. Si la lista se
 llena (65536), las que sobran se dibujan como las demás. Los proxies LOD grandes siguen el mismo camino.
 
+### Menos píxeles por esfera (`exact_box`, `depth_first`)
+
+Con `exact_box` el raster recorre solo los píxeles cuyo centro puede caer dentro de la esfera, más un margen
+para el redondeo del rayo que depende de la resolución (`oocExactBoxPad()`). La caja se calcula en la cámara
+que tienen los rayos (`rayView`), no con la matriz de vista: lejos del origen no coinciden. Con `depth_first`
+cada píxel se lee antes de calcular su rayo y se salta si ya hay algo más cerca que toda la esfera. Los dos están
+encendidos por defecto (GUI o `--toggle`). No cambian la imagen; ganan en escenas densas y `depth_first` pierde un poco
+en las que casi no se tapan (`docs/bitacora/33-caja-exacta-y-profundidad.md`).
+
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 
 | Método | Qué hace | Exacto con la cámara en movimiento |
