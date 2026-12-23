@@ -58,7 +58,8 @@ void StreamingManager::initialize(int numSlots,
                                   const std::string& blockFilePath,
                                   const std::vector<OocBlockMetadata>& blockMeta,
                                   int atomsPerBlock,
-                                  int maxRequestsPerFrame)
+                                  int maxRequestsPerFrame,
+                                  int ioThreads)
 {
     destroy();
 
@@ -137,7 +138,7 @@ void StreamingManager::initialize(int numSlots,
     m_speculative.assign(totalBlocks, 0);
 
     if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_h_ringColors, m_ringChunks,
-                        static_cast<uint32_t>(atomsPerBlock)))
+                        static_cast<uint32_t>(atomsPerBlock), ioThreads))
         std::cerr << "[OOC] StreamingManager: I/O thread not started." << std::endl;
 
     std::cout << "[OOC] StreamingManager: " << numSlots << " slots, "

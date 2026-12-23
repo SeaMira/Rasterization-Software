@@ -56,6 +56,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_config.blocksPerLeaf       = settings.oocBlocksPerLeaf;
     m_config.maxBlockPoolSlots   = std::max(1, settings.oocMaxBlockPoolSlots);
     m_config.maxRequestsPerFrame = std::max(1, settings.oocMaxRequestsPerFrame);
+    m_config.ioThreads           = std::clamp(settings.oocIoThreads, 1, 64);
     m_config.visibilityThreshold = settings.oocVisibilityThreshold;
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
     m_config.hierarchy           = parseHierarchy(settings.oocHierarchy);
@@ -68,6 +69,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
               << " blocksPerLeaf=" << m_config.blocksPerLeaf
               << " poolSlots=" << m_config.maxBlockPoolSlots
               << " maxReq=" << m_config.maxRequestsPerFrame
+              << " ioThreads=" << m_config.ioThreads
               << " visThreshold=" << m_config.visibilityThreshold
               << " occlusion=" << methodName(m_config.occlusionMethod)
               << " hierarchy=" << hierarchyName(m_config.hierarchy) << std::endl;
@@ -171,7 +173,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
 
     m_gpu.create(prep);
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
-                           m_config.atomsPerBlock, m_config.maxRequestsPerFrame);
+                           m_config.atomsPerBlock, m_config.maxRequestsPerFrame, m_config.ioThreads);
     if (!prep.palette.empty()) {
         PF_MEMORY("scene");
         m_palette.allocate(prep.palette.size());

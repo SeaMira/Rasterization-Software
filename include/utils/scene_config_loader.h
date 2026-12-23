@@ -113,6 +113,8 @@ struct SceneSettings
     bool oocPreload = false;
     /** Folder of the block file, relative to the build directory. It should be on an SSD. */
     std::string oocDataDir = "ooc_data";
+    /** Blocks read from the disk at the same time. */
+    int oocIoThreads = 8;
     /** Scenes with placements are prepared in parts of at most this many atoms (about 50 B of RAM each). */
     int oocAtomsPerPart = 32 << 20;
 
