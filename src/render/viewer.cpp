@@ -102,6 +102,8 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     if (placed && !info.placements) scene::expandPlacements(scene);
     if (const std::string file = harness::checkpointsPath(); !file.empty()) scene.checkpoints = loadCheckpoints(file);
 
+    // Before the window loads OpenGL: its compute shaders are then compiled to record by SM.
+    PF_SM_RECORD(std::getenv("RS_PROFILE_SM"));
     AppOpenGL window(info.title, settings.screenWidth, settings.screenHeight, true);
     // Before the renderer, so that it ends after the last GPU work and with the context alive.
     PF_SESSION(std::getenv("RS_PROFILE"), SDL_GL_GetProcAddress);

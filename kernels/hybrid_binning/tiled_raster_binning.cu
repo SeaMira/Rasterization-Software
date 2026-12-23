@@ -11,6 +11,7 @@
 #include <glm/glm.hpp>
 
 #include "raster_kernels.cuh"
+#include "render/profiling_sm.cuh"
 
 extern __constant__ HybridConstants hybridCst;
 
@@ -32,6 +33,7 @@ __global__ void expandWorkGroupsKernel(
     unsigned int* __restrict__ d_wgEntityCount,
     unsigned int* __restrict__ d_wgTotalCount)
 {
+    PF_SM_KERNEL();
     const unsigned int runIdx = blockIdx.x * blockDim.x + threadIdx.x;
     if (runIdx >= *d_numRuns) return;
 
@@ -62,6 +64,7 @@ __global__ void tiledSphereRasterWGKernel(
     const unsigned int* __restrict__ d_wgTotalCount,
     unsigned long long* __restrict__ visibility)
 {
+    PF_SM_KERNEL();
     __shared__ glm::vec4 shSphere[SHARED_BATCH_SIZE];  // center, effective radius
     __shared__ unsigned int shId[SHARED_BATCH_SIZE];
 
@@ -121,6 +124,7 @@ __global__ void tiledCylinderRasterWGKernel(
     const unsigned int* __restrict__ d_wgTotalCount,
     unsigned long long* __restrict__ visibility)
 {
+    PF_SM_KERNEL();
     __shared__ glm::vec4 shPa[SHARED_BATCH_SIZE];  // endpoint A, effective radius
     __shared__ glm::vec4 shPb[SHARED_BATCH_SIZE];
     __shared__ unsigned int shId[SHARED_BATCH_SIZE];

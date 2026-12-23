@@ -5,6 +5,11 @@ command of the real build: as it is, and after blanking every line that holds a 
 object files must be equal byte by byte. A third compilation, with marks that call a function,
 must differ: that shows that the comparison would notice a mark that leaves something behind.
 
+nvcc names what is in an anonymous namespace after its own process, and after a hash of the text of
+the file, when it builds relocatable device code. A .cu file with one never compiles twice to the
+same bytes, and blanking a line changes the names. For those files the device code (cuobjdump -sass)
+is compared with those names left out, and a mark for the CPU in them is reported as not proven.
+
 Only compiles; no GPU is needed. Run it after verification/build.ps1:
 
     python verification/check_profiler_off.py [--preset ninja-release]
@@ -25,7 +30,13 @@ TREE = ["include", "src", "executables", "kernels"]
 MARK = re.compile(rb"^[ \t]*PF_[A-Z_]+\(.*\);[ \t]*$", re.M)
 ANY_MARK = re.compile(rb"\bPF_[A-Z_]+\(")
 LOADER = re.compile(rb"\bPF_GL_LOADER(\(\w+\))")  # Not a statement: it gives back its argument.
-HEADER = "include/render/profiling.h"
+# Their empty marks become calls in the control compilation.
+DEVICE_MARKS = {b"PF_SM_KERNEL"}  # Every other mark is code of the CPU.
+# The process and the hash, and the lengths that C++ writes before names, which depend on them.
+PROCESS_NAMES = [(re.compile(rb"_cu_[0-9a-f]{8}_\d*"), b"_cu_"), (re.compile(rb"__nv_static_\d+__"), b"__nv_static__"),
+                 (re.compile(rb"\d+_GLOBAL__N__"), b"_GLOBAL__N__")]
+HEADERS = {"include/render/profiling.h": b"\nvoid pfCheckProbe();\n",
+           "include/render/profiling_sm.cuh": b"\n__device__ void pfCheckProbe();\n"}
 
 
 def developer_environment():
@@ -47,7 +58,7 @@ def marked_files():
             if path.suffix in (".cpp", ".h", ".cu", ".cuh"):
                 text = LOADER.sub(rb"\1", path.read_bytes().replace(b"\r\n", b"\n"))
                 name = path.relative_to(REPO).as_posix()
-                if name == HEADER or not ANY_MARK.search(text):
+                if name in HEADERS or not ANY_MARK.search(text):
                     continue
                 if len(ANY_MARK.findall(text)) != len(MARK.findall(text)):
                     sys.exit(f"{name}: every mark must be alone on its line")
@@ -56,13 +67,13 @@ def marked_files():
 
 
 def sources_to_compile(commands, marked):
-    """The marked .cpp files, and for each marked header the .cpp files that include it."""
-    units = [f for f in marked if f.endswith(".cpp")]
+    """The marked .cpp and .cu files, and for each marked header the files that include it."""
+    units = [f for f in marked if f.endswith((".cpp", ".cu"))]
     missing = [f for f in units if f not in commands]
     for f in missing:
         print(f"not in this build, skipped: {f}")
     groups = [[f] for f in units if f in commands]
-    for header in (f for f in marked if f.endswith(".h")):
+    for header in (f for f in marked if f.endswith((".h", ".cuh"))):
         include = f'#include "{header.removeprefix("include/")}"'.encode()
         users = [f for f in commands if include in (REPO / f).read_bytes()]
         if not users:
@@ -104,6 +115,26 @@ def compile_all(units, commands, tree, out, env):
         return dict(pool.map(one, units))
 
 
+def device_code(objects, commands, folder):
+    """SASS of each object, without the names that depend on the process of nvcc and on the text."""
+    def one(item):
+        unit, data = item
+        cuobjdump = Path(commands[unit].split()[0]).with_name("cuobjdump.exe")
+        file = folder / (unit.replace("/", "_") + f".{os.getpid()}.{id(data)}.obj")
+        file.write_bytes(data)
+        done = subprocess.run([cuobjdump, "-sass", file], capture_output=True)
+        file.unlink()
+        if done.returncode:
+            sys.exit(f"{unit}: cuobjdump failed\n{done.stderr.decode(errors='replace')}")
+        text = done.stdout
+        for pattern, replacement in PROCESS_NAMES:
+            text = pattern.sub(replacement, text)
+        return unit, text
+
+    with ThreadPoolExecutor(max(1, (os.cpu_count() or 4) // 2)) as pool:
+        return dict(pool.map(one, objects.items()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--preset", default="ninja-release")
@@ -127,6 +158,9 @@ def main():
         for name in TREE:
             shutil.copytree(REPO / name, tree / name)
         original = compile_all(units, commands, tree, Path(folder) / "original", env)
+        cuda = [unit for unit in units if "nvcc" in commands[unit].split()[0]]
+        again = compile_all(cuda, commands, tree, Path(folder) / "again", env)
+        unstable = [unit for unit in cuda if again[unit] != original[unit]]
 
         # Blank lines instead of none: the line numbers of the rest do not move.
         for name in marked:
@@ -137,16 +171,26 @@ def main():
         shutil.rmtree(tree)
         for name in TREE:
             shutil.copytree(REPO / name, tree / name)
-        header = tree / HEADER
-        header.write_bytes(header.read_bytes().replace(b"((void)0)", b"pfCheckProbe()") + b"\nvoid pfCheckProbe();\n")
+        for name, declaration in HEADERS.items():
+            header = tree / name
+            header.write_bytes(header.read_bytes().replace(b"((void)0)", b"pfCheckProbe()") + declaration)
         control = compile_all(units, commands, tree, Path(folder) / "control", env)
 
+        # Their device code, and nothing else, is what can be compared.
+        for objects in (original, stripped, control):
+            objects.update(device_code({unit: objects[unit] for unit in unstable}, commands, Path(folder)))
+
+    unproven = [unit for unit in unstable
+                if set(re.findall(rb"\b(PF_[A-Z_]+)\(", (REPO / unit).read_bytes())) - DEVICE_MARKS]
     noticed = {unit for unit in units if original[unit] != control[unit]}
     for unit in units:
         print(f"{'equal' if original[unit] == stripped[unit] else 'DIFFERENT':9} "
-              f"control {'noticed' if unit in noticed else '-':7} {len(original[unit]):>8} bytes  {unit}")
+              f"control {'noticed' if unit in noticed else '-':7} {len(original[unit]):>8} bytes  {unit}"
+              + ("  (device code only)" if unit in unstable else ""))
+    for unit in unproven:
+        print(f"not proven: {unit} has marks for the CPU, and nvcc never compiles it twice the same")
     # A file that only includes a marked header may generate no code from it, but some user must.
-    failed = original != stripped or any(noticed.isdisjoint(group) for group in groups)
+    failed = original != stripped or any(noticed.isdisjoint(group) for group in groups) or bool(unproven)
     print(f"{sum(marked.values())} marks in {len(marked)} files: "
           + ("FAILED" if failed else "OFF leaves no trace in the object files"))
     return failed
