@@ -24,7 +24,8 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [17](17-esferas-cercanas-por-tiles.md) | Out-of-core: esferas cercanas dibujadas por tiles, sin cuadros de 200 ms | hecho, [PR #31](https://github.com/SeaMira/Rasterization-Software/pull/31) |
 | [18](18-proxies-enormes.md) | Out-of-core: los últimos cuadros lentos eran proxies enormes | hecho |
 | [19](19-memoria-y-uso-de-la-gpu.md) | Memoria y uso de la GPU de cada pipeline: sin fugas, y una GPU "al 99 %" que usa el 8 % | hecho |
-| [20](20-preparar-por-partes.md) | Out-of-core: preparar escenas que no caben en RAM (3.803 millones de átomos) | hecho |
+| [20](20-preparar-por-partes.md) | Out-of-core: preparar escenas que no caben en RAM (3.803 millones de átomos) | hecho, [PR #35](https://github.com/SeaMira/Rasterization-Software/pull/35) |
+| [21](21-leer-con-varios-hilos.md) | Out-of-core: leer el disco con varios hilos, 20 veces menos bloques por llegar | hecho |
 
 ## Cómo leer las entradas
 

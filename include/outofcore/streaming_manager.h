@@ -75,13 +75,15 @@ public:
      * @param blockMeta            Per-block metadata from preprocessing.
      * @param atomsPerBlock        Capacity of one slot.
      * @param maxRequestsPerFrame  Upper bound of blocks uploaded per frame.
+     * @param ioThreads            Blocks read from the disk at the same time.
      */
     void initialize(int numSlots,
                     int totalBlocks,
                     const std::string& blockFilePath,
                     const std::vector<OocBlockMetadata>& blockMeta,
                     int atomsPerBlock,
-                    int maxRequestsPerFrame);
+                    int maxRequestsPerFrame,
+                    int ioThreads);
 
     /** Stops the I/O thread and frees everything. The render stream must be idle. */
     void destroy();

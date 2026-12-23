@@ -73,8 +73,8 @@ public:
     bool isOpen() const { return m_file != nullptr; }
 
     /**
-     * Read a block's atoms directly into a caller-owned buffer.
-     * No heap allocation — writes directly to outBuffer.
+     * Read a block into caller-owned buffers, with a single read of the file.
+     * Not thread-safe: every thread needs its own reader.
      * @param meta      Block metadata (file offset, atom count).
      * @param outBuffer Pre-allocated buffer (must hold at least meta.atomCount vec4s).
      * @param outOriginalIndices Pre-allocated buffer for meta.atomCount original
@@ -88,6 +88,7 @@ public:
 
 private:
     FILE* m_file = nullptr;
+    std::vector<unsigned char> m_scratch;  ///< The last block as it is in the file
 };
 
 } // namespace ooc

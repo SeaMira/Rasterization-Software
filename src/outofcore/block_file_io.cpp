@@ -9,6 +9,7 @@
 
 #include "outofcore/block_file_io.h"
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <iostream>
 
@@ -136,6 +137,7 @@ bool BlockFileReader::open(const std::string& path) {
         std::cerr << "[OOC] BlockFileReader: failed to open " << path << std::endl;
         return false;
     }
+    setvbuf(m_file, nullptr, _IONBF, 0);  // the reads are whole blocks, at random places
 
     OocBlockFileHeader header{};
     if (fread(&header, sizeof(header), 1, m_file) != 1 || header.magic != OOC_BLOCK_FILE_MAGIC) {
@@ -169,20 +171,19 @@ uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
     fseeko(m_file, static_cast<off_t>(meta.fileOffset), SEEK_SET);
 #endif
 
-    glm::vec3 aabbMin, aabbMax;
-    uint32_t count;
-    if (fread(&aabbMin, sizeof(glm::vec3), 1, m_file) != 1) return 0;
-    if (fread(&aabbMax, sizeof(glm::vec3), 1, m_file) != 1) return 0;
-    if (fread(&count,   sizeof(uint32_t),  1, m_file) != 1) return 0;
+    m_scratch.resize(static_cast<size_t>(oocBlockFileBytes(meta.atomCount)));
+    if (fread(m_scratch.data(), 1, m_scratch.size(), m_file) != m_scratch.size()) return 0;
 
+    const unsigned char* from = m_scratch.data() + 2 * sizeof(glm::vec3);  // the box is in the metadata
+    uint32_t count;
+    std::memcpy(&count, from, sizeof(count));
     if (count != meta.atomCount) return 0;
-    if (fread(outBuffer, sizeof(glm::vec4), count, m_file) != count) return 0;
-    if (outOriginalIndices) {
-        if (fread(outOriginalIndices, sizeof(uint32_t), count, m_file) != count) return 0;
-    } else if (outColors && fseek(m_file, static_cast<long>(count * sizeof(uint32_t)), SEEK_CUR) != 0) {
-        return 0;
-    }
-    if (outColors && fread(outColors, 1, count, m_file) != count) return 0;
+    from += sizeof(count);
+    std::memcpy(outBuffer, from, count * sizeof(glm::vec4));
+    from += count * sizeof(glm::vec4);
+    if (outOriginalIndices) std::memcpy(outOriginalIndices, from, count * sizeof(uint32_t));
+    from += count * sizeof(uint32_t);
+    if (outColors) std::memcpy(outColors, from, count);
     return count;
 }
 

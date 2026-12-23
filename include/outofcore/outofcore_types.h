@@ -28,6 +28,7 @@ static constexpr int OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS  = 2048;
 static constexpr int OOC_DEFAULT_MAX_REQUESTS_PER_FRAME = 256;
 static constexpr float OOC_DEFAULT_VISIBILITY_THRESHOLD = 0.01f;
 static constexpr int   OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE = 64;
+static constexpr int   OOC_DEFAULT_IO_THREADS         = 8;      ///< Blocks read from the disk at the same time
 static constexpr float OOC_DEFAULT_LOD_AREA_THRESHOLD = 0.005f; ///< Projected area fraction below which LOD is used
 
 /**
@@ -100,6 +101,7 @@ struct OocConfig {
     int   blocksPerLeaf       = OOC_DEFAULT_BLOCKS_PER_LEAF;
     int   maxBlockPoolSlots   = OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS;
     int   maxRequestsPerFrame = OOC_DEFAULT_MAX_REQUESTS_PER_FRAME;
+    int   ioThreads       = OOC_DEFAULT_IO_THREADS;
     float visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     OocOcclusionMethod occlusionMethod = OocOcclusionMethod::NONE;
     OocHierarchy       hierarchy       = OocHierarchy::BVH;

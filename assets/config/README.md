@@ -40,10 +40,13 @@ molecule at `x y z`, turned by the optional quaternion `w x y z`. Every placed a
 own. The out-of-core pipeline draws up to 2^32 - 2 of them without having them all in RAM; the others
 expand the scene in memory and stop above 100 million.
 
-## outofcore (scenes with placements)
+## outofcore (disk)
+
+`atoms_per_part` only affects scenes with placements.
 
 | Key | Values | Default |
 |---|---|---|
+| `io_threads` | blocks read from the disk at the same time, 1 to 64 | `8` |
 | `data_dir` | folder of the block file, relative to the build folder; use an SSD with about 21 bytes free per atom | `ooc_data` |
 | `atoms_per_part` | atoms prepared at once; more is more RAM | `33554432` |
 

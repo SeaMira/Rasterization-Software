@@ -121,7 +121,7 @@ mayor en las vistas lejanas, porque lo lejano son esferas que representan bloque
 
 ## Lo siguiente
 
-1. **Leer con varios hilos o con lectura asíncrona.** Es lo que más se notaría: menos huecos en escenas densas.
+1. ~~**Leer con varios hilos.**~~ **Hecho** en la [entrada 21](21-leer-con-varios-hilos.md): faltan 20 veces menos bloques.
 2. Escribir los bloques de una parte mientras se construye la siguiente. Hoy son dos pasos seguidos.
 
 ## Cómo repetirlo

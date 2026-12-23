@@ -40,6 +40,12 @@ add_unit_test(test_preprocessor
     ${SRC}/outofcore/block_file_io.cpp
 )
 
+add_unit_test(test_async_block_loader
+    test_async_block_loader.cpp
+    ${SRC}/outofcore/async_block_loader.cpp
+    ${SRC}/outofcore/block_file_io.cpp
+)
+
 add_unit_test(test_bvh_builder
     test_bvh_builder.cpp
     ${SRC}/outofcore/preprocessor.cpp

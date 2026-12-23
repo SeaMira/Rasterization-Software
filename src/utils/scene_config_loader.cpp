@@ -269,6 +269,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocHierarchy           = parseString(oocSection, "hierarchy", settings.oocHierarchy);
         settings.oocPreload             = parseBool(oocSection, "preload", settings.oocPreload);
         settings.oocDataDir             = parseString(oocSection, "data_dir", settings.oocDataDir);
+        settings.oocIoThreads           = parseInt(oocSection, "io_threads", settings.oocIoThreads);
         settings.oocAtomsPerPart        = parseInt(oocSection, "atoms_per_part", settings.oocAtomsPerPart);
         settings.oocStatsAccumulateFrames = parseInt(oocSection, "stats_accumulate_frames", settings.oocStatsAccumulateFrames);
         settings.oocStatsCsvPath          = parseString(oocSection, "stats_csv_path", settings.oocStatsCsvPath);

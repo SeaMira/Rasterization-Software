@@ -78,7 +78,7 @@ include/outofcore/
   preprocess_parts.h     – Lo mismo para escenas que no caben en RAM
   atom_source.h          – De dónde salen los átomos, por rangos (moléculas colocadas)
   color_table.h          – Paleta de hasta 256 colores
-  async_block_loader.h   – Hilo de E/S + anillo de staging pinned
+  async_block_loader.h   – Hilos de E/S + anillo de staging pinned
   streaming_manager.h    – LRU, copy stream, eventos y prioridades
   prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
 
@@ -90,7 +90,7 @@ src/outofcore/
   preprocess_parts.cpp   – Reparto en partes, un BVH por parte, árbol que las une, índice
   preprocess_internal.h  – Lo que comparten los dos: escritura de bloques y proxies
   atom_source.cpp, color_table.cpp
-  async_block_loader.cpp – Lectura de disco en un hilo dedicado
+  async_block_loader.cpp – Lectura de disco en varios hilos dedicados
   streaming_manager.cpp  – Gestión del pool con LRU
   prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
 
@@ -296,8 +296,8 @@ En Visual Studio: **Propiedades → Depuración → Entorno** → `OOC_VERBOSE=1
 
 El frame de render nunca espera al disco.
 
-1. **Hilo de E/S** (`AsyncBlockLoader`): lee los bloques pedidos directamente a
-   un anillo de staging pinned (`cudaHostAlloc`, `2 × max_requests_per_frame`
+1. **Hilos de E/S** (`AsyncBlockLoader`, `outofcore.io_threads`, 8 por defecto): leen a la
+   vez los bloques pedidos a un anillo de staging pinned (`cudaHostAlloc`, `3 × max_requests_per_frame`
    chunks). Cada frame los requests nuevos reemplazan a los que aún no han
    empezado, así que no se lee lo que ya dejó de ser visible.
 2. **Copy stream**: `beginUploads()` copia en una sola transferencia los bloques
