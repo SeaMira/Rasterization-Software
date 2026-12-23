@@ -71,18 +71,44 @@ apenas baja. El relleno evita el parpadeo del fondo; no sustituye a los átomos.
 **Escenas normales**: igual de rápidas. Tres pasadas intercaladas de 2.000 cuadros, mediana: rejilla 1,050 ms antes y ahora; VIH
 0,953 ms antes y ahora.
 
-### Pausas aisladas, sin explicar
+### Pausas aisladas: no las causa esta versión
 
-En algunos cuadros sueltos el programa se para. Pasa en las dos versiones y cada vez en un sitio distinto del recorrido:
+En algunos cuadros sueltos el programa se para. En las primeras pasadas, con otros programas ocupando entre el 27 y el 77 % del
+procesador, pasaba en las dos versiones y cada vez en un sitio distinto:
 
 | | pasadas | cuadro más lento de cada pasada (ms) |
 |---|---|---|
 | antes | 5 | entre 134 y 1.007 |
 | ahora | 8 | 92, 170, 435, 485, 513, 593, 1.014 y 4.171 |
 
-Otros programas ocupaban entre el 27 y el 77 % del procesador. Como la versión anterior también las tiene, lo más probable es que vengan
-de fuera, pero **no está demostrado**, y la peor (4,2 s, una vez en ocho pasadas) salió con la versión nueva. Habría que repetirlo con el
-equipo libre.
+Como la peor salió con la versión nueva, se buscó la causa el mismo día con 13 pasadas más y cronómetros dentro del programa
+(`23-material/pausas`). El equipo estaba más tranquilo, y el cuadro más lento de cada pasada quedó **entre 33 y 143 ms**.
+
+**¿Dónde se para?**
+
+1. *¿Se para el equipo entero?* No. Un programa vigilante que solo se despierta cada milisegundo no notó casi nada (7 pasadas).
+2. *¿Es nuestro código en el procesador?* Casi nunca. El hilo que dibuja está esperando a que la GPU termine el cuadro. No espera ni al
+   cerrojo de los hilos de lectura ni a la precarga, que eran los sospechosos.
+3. *¿Tarda la GPU en nuestro trabajo?* Tampoco. En 24 de los 26 cuadros en los que la GPU tardó más de 30 ms, casi todo ese tiempo es un
+   **hueco entre un cuadro y el siguiente**, en el que nuestra cola de CUDA no ejecuta nada. Nuestros pasos suman unos 3 ms.
+   En los otros 2, el tiempo se fue en el tramo de la prueba de visibilidad.
+4. *¿Usa la GPU otro programa en ese momento?* No se vio ninguno que la usara más de 2 ms durante una pausa.
+
+O sea: el trabajo está enviado, la GPU está libre y aun así tarda en empezar. Eso apunta al sistema de ventanas o al controlador
+gráfico. Si es así, tiene que pasar también en versiones que no leen del disco, y pasa:
+
+| Tres pasadas de cada uno | duración de la pasada | cuadros de más de 16,7 ms | más lento (ms) |
+|---|---|---|---|
+| out-of-core, VIH (todo cargado) | 19–25 s | 2 / 2 / 156 | 39 / 27 / 60 |
+| híbrido (CUDA), VIH | 7–9 s | 0 / 0 / 39 | 6 / 3 / 67 |
+| OpenGL estándar, sin CUDA, rejilla | 17–18 s | 10 / 35 / 0 | 42 / 49 / 7 |
+
+**Conclusión**: las pausas no vienen de esta versión ni de leer del disco; las tiene hasta OpenGL estándar. Aparecen por rachas:
+una pasada sale limpia y la siguiente no.
+
+**Lo que no se sabe**: qué pieza de Windows o del controlador las causa. Y la pausa de 4,2 s no se ha repetido en 13 pasadas, así que
+su causa concreta sigue sin demostrarse. Al publicar tiempos conviene usar la mediana y el p95 y repetir pasadas; el máximo de
+una sola pasada no dice nada del programa.
 
 ## Elegir el disco
 
