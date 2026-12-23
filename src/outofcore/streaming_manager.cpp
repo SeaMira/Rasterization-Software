@@ -24,8 +24,8 @@
     } while (0)
 
 extern "C" void launchScatterStagingToPool(
-    const glm::vec4* d_staging, const uint32_t* d_stagingIds,
-    glm::vec4* d_atomPool, uint32_t* d_idPool,
+    const glm::vec4* d_staging, const uint32_t* d_stagingIds, const uint8_t* d_stagingColors,
+    glm::vec4* d_atomPool, uint32_t* d_idPool, uint8_t* d_colorPool,
     const unsigned int* d_slotOffsets, const int32_t* d_slotIds,
     const unsigned int* d_atomCounts, unsigned int numUploads,
     int atomsPerBlock, cudaStream_t stream);
@@ -81,6 +81,8 @@ void StreamingManager::initialize(int numSlots,
         OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, atomPoolBytes));
         OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
         OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_colorPool, slotAtoms));
+        OOC_CUDA_CHECK(cudaMemset(m_d_colorPool, 0, slotAtoms));
         OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
         OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
     }
@@ -88,6 +90,7 @@ void StreamingManager::initialize(int numSlots,
     PF_MEMORY("staging");
     OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     stagingAtoms * sizeof(glm::vec4)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingIds,  stagingAtoms * sizeof(uint32_t)));
+    OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingColors, stagingAtoms));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotOffsets, mr * sizeof(unsigned int)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotIds,     mr * sizeof(int32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_atomCounts,  mr * sizeof(unsigned int)));
@@ -98,6 +101,7 @@ void StreamingManager::initialize(int numSlots,
     const size_t ringAtoms = static_cast<size_t>(m_ringChunks) * atomsPerBlock;
     OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ring,    ringAtoms * sizeof(glm::vec4), cudaHostAllocDefault));
     OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringIds, ringAtoms * sizeof(uint32_t),  cudaHostAllocDefault));
+    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringColors, ringAtoms, cudaHostAllocDefault));
     for (UploadSet& s : m_sets) {
         OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotOffsets, mr * sizeof(unsigned int), cudaHostAllocDefault));
         OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotIds,     mr * sizeof(int32_t), cudaHostAllocDefault));
@@ -132,14 +136,14 @@ void StreamingManager::initialize(int numSlots,
     m_prefetch.clear();
     m_speculative.assign(totalBlocks, 0);
 
-    if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_ringChunks,
+    if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_h_ringColors, m_ringChunks,
                         static_cast<uint32_t>(atomsPerBlock)))
         std::cerr << "[OOC] StreamingManager: I/O thread not started." << std::endl;
 
     std::cout << "[OOC] StreamingManager: " << numSlots << " slots, "
               << totalBlocks << " blocks, pool = "
               << (atomPoolBytes / (1024 * 1024)) << " MB, staging ring = "
-              << (m_ringChunks * (blockBytes + atomsPerBlock * sizeof(uint32_t)) / (1024 * 1024))
+              << (m_ringChunks * (blockBytes + atomsPerBlock * (sizeof(uint32_t) + 1)) / (1024 * 1024))
               << " MB." << std::endl;
 }
 
@@ -148,7 +152,7 @@ size_t StreamingManager::deviceMemoryBytes() const
     if (m_numSlots <= 0 || m_totalBlocks <= 0)
         return 0;
 
-    const size_t atomBytes = sizeof(glm::vec4) + sizeof(uint32_t);
+    const size_t atomBytes = sizeof(glm::vec4) + sizeof(uint32_t) + 1;
     const size_t blockBytes = static_cast<size_t>(m_atomsPerBlock) * atomBytes;
     const size_t mr = static_cast<size_t>(m_maxRequestsPerFrame);
     const size_t pool = static_cast<size_t>(m_numSlots) * blockBytes +
@@ -181,9 +185,11 @@ void StreamingManager::freeEverything()
     auto freeHost   = [](auto*& p) { if (p) { cudaFreeHost(p); p = nullptr; } };
     freeDevice(m_d_atomPool);
     freeDevice(m_d_idPool);
+    freeDevice(m_d_colorPool);
     freeDevice(m_d_slotMap);
     freeDevice(m_d_staging);
     freeDevice(m_d_stagingIds);
+    freeDevice(m_d_stagingColors);
     freeDevice(m_d_slotOffsets);
     freeDevice(m_d_slotIds);
     freeDevice(m_d_atomCounts);
@@ -191,6 +197,7 @@ void StreamingManager::freeEverything()
     freeDevice(m_d_mapSlots);
     freeHost(m_h_ring);
     freeHost(m_h_ringIds);
+    freeHost(m_h_ringColors);
     for (UploadSet& s : m_sets) {
         freeHost(s.h_slotOffsets);
         freeHost(s.h_slotIds);
@@ -308,12 +315,16 @@ void StreamingManager::beginUploads()
     OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds, m_h_ringIds + first * apb,
                                    head * apb * sizeof(uint32_t),
                                    cudaMemcpyHostToDevice, m_copyStream));
+    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingColors, m_h_ringColors + first * apb, head * apb,
+                                   cudaMemcpyHostToDevice, m_copyStream));
     if (tail > 0) {
         OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_staging + head * apb, m_h_ring,
                                        tail * apb * sizeof(glm::vec4),
                                        cudaMemcpyHostToDevice, m_copyStream));
         OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds + head * apb, m_h_ringIds,
                                        tail * apb * sizeof(uint32_t),
+                                       cudaMemcpyHostToDevice, m_copyStream));
+        OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingColors + head * apb, m_h_ringColors, tail * apb,
                                        cudaMemcpyHostToDevice, m_copyStream));
     }
 
@@ -332,7 +343,7 @@ void StreamingManager::beginUploads()
     if (m_frameEndRecorded)
         OOC_CUDA_CHECK(cudaStreamWaitEvent(m_copyStream, m_frameEnd, 0));
     launchScatterStagingToPool(
-        m_d_staging, m_d_stagingIds, m_d_atomPool, m_d_idPool,
+        m_d_staging, m_d_stagingIds, m_d_stagingColors, m_d_atomPool, m_d_idPool, m_d_colorPool,
         m_d_slotOffsets, m_d_slotIds, m_d_atomCounts, numUploads,
         m_atomsPerBlock, m_copyStream);
 

@@ -12,6 +12,8 @@
 #include <nvtx3/nvToolsExt.h>
 
 #include "ooc_kernels.h"
+#include "outofcore/atom_source.h"
+#include "outofcore/preprocess_parts.h"
 #include "outofcore/preprocessor.h"
 #include "render/profiling.h"
 
@@ -20,9 +22,6 @@ namespace ooc
 
 namespace
 {
-
-/** Where the block file is written (relative to the working directory). */
-constexpr const char* kBlockDirectory = "ooc_data";
 
 /** The prefetch looks this many frames ahead (a block takes 2 to 4 frames to arrive)... */
 constexpr float kPrefetchFrames = 12.0f;
@@ -132,26 +131,34 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_ready = false;
     m_streaming.destroy();
     m_gpu.destroy();
-    m_colors.reset();
+    m_palette.reset();
     m_stats = {};
     resetTemporalState();
 
-    const std::size_t atomCount = scene.spheres.size();
-    m_atomCount = static_cast<int>(atomCount);
+    const uint64_t atomCount = scene::atomCount(scene);
+    m_atomCount = atomCount;
     m_scene = &scene;
     std::cout << "[OOC] setScene: preprocessing " << atomCount << " atoms (" << hierarchyName(m_config.hierarchy)
               << ", block file, LOD); rendering resumes when it finishes." << std::endl;
     if (atomCount == 0) return;
-    if (atomCount > 0x7FFFFFFFu)
-        throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
-
-    const bool hasColors = scene.colors.size() == atomCount;
+    const bool hasColors = scene.colors.size() == scene.spheres.size();
     if (!scene.colors.empty() && !hasColors)
-        std::cerr << "[OOC] setScene: " << scene.colors.size() << " colors for " << atomCount
+        std::cerr << "[OOC] setScene: " << scene.colors.size() << " colors for " << scene.spheres.size()
                   << " atoms; the colors are ignored." << std::endl;
 
-    PreprocessResult prep = preprocess(scene.spheres.data(), static_cast<uint32_t>(atomCount), kBlockDirectory,
-                                       m_config, m_verbose, hasColors ? scene.colors.data() : nullptr);
+    PreprocessResult prep;
+    if (!scene.placements.empty()) {
+        if (m_config.hierarchy == OocHierarchy::OCTREE)
+            std::cerr << "[OOC] scenes with placements always use the BVH." << std::endl;
+        const PlacedAtoms source(scene.spheres, scene.colors, scene.molecules, scene.placements);
+        prep = preprocessInParts(source, m_settings.oocDataDir, m_config,
+                                 static_cast<uint64_t>(std::max(1, m_settings.oocAtomsPerPart)));
+    } else {
+        if (atomCount > 0x7FFFFFFFu)
+            throw std::runtime_error("[OOC] more than 2^31 atoms are not supported");
+        prep = preprocess(scene.spheres.data(), static_cast<uint32_t>(atomCount), m_settings.oocDataDir,
+                          m_config, m_verbose, hasColors ? scene.colors.data() : nullptr);
+    }
     if (prep.blocks.empty())
         throw std::runtime_error("[OOC] preprocessing produced no blocks");
 
@@ -165,10 +172,10 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     m_gpu.create(prep);
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
                            m_config.atomsPerBlock, m_config.maxRequestsPerFrame);
-    if (hasColors) {
+    if (!prep.palette.empty()) {
         PF_MEMORY("scene");
-        m_colors.allocate(atomCount);
-        cudaCheck(cudaMemcpy(m_colors.get(), scene.colors.data(), atomCount * sizeof(uint32_t),
+        m_palette.allocate(prep.palette.size());
+        cudaCheck(cudaMemcpy(m_palette.get(), prep.palette.data(), prep.palette.size() * sizeof(uint32_t),
                              cudaMemcpyHostToDevice), "upload colors");
     }
     allocateFrameRecords();
@@ -179,7 +186,7 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     // One-time setup sync so that cudaMemGetInfo sees every allocation.
     cudaCheck(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
     VramEstimate vram;
-    vram.pipelineBytes   = m_gpu.deviceBytes() + m_colors.bytes();
+    vram.pipelineBytes   = m_gpu.deviceBytes() + m_palette.bytes();
     vram.streamingBytes  = m_streaming.deviceMemoryBytes();
     vram.visibilityBytes = m_visibility.bytes();
     vram.hizBytes        = (m_useHiz && m_hiz) ? static_cast<std::size_t>(m_hizWidth) * m_hizHeight * sizeof(float) : 0;
@@ -553,7 +560,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
         const DrawSource source = drawSource();
         launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, m_gpu.lodActiveAtoms.get(),
-                         m_gpu.lodActiveInfo.get(), source.firstLod, m_colors.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+                         m_gpu.lodActiveInfo.get(), source.firstLod, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
         // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
         m_streaming.markFrameEnd(stream);

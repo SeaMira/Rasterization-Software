@@ -35,6 +35,7 @@ add_unit_test(test_preprocessor
     test_preprocessor.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
@@ -43,6 +44,18 @@ add_unit_test(test_bvh_builder
     test_bvh_builder.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/color_table.cpp
+    ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_file_io.cpp
+)
+
+add_unit_test(test_preprocess_parts
+    test_preprocess_parts.cpp
+    ${SRC}/outofcore/preprocess_parts.cpp
+    ${SRC}/outofcore/atom_source.cpp
+    ${SRC}/outofcore/preprocessor.cpp
+    ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
@@ -52,6 +65,7 @@ add_unit_test(test_prefetch
     ${SRC}/outofcore/prefetch.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
@@ -119,6 +133,8 @@ if(WIN32)
         bench/ooc_preprocess_bench.cpp
         ${SRC}/outofcore/preprocessor.cpp
         ${SRC}/outofcore/octree_builder.cpp
+        ${SRC}/outofcore/color_table.cpp
+    ${SRC}/outofcore/color_table.cpp
         ${SRC}/outofcore/bvh_builder.cpp
         ${SRC}/outofcore/block_file_io.cpp
     )

@@ -119,7 +119,7 @@ extern "C" void launchLodRaster(
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility, const glm::vec4* d_pool, const unsigned int* d_poolIds,
     const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstLod,
-    const unsigned int* d_colors, unsigned int width, unsigned int height,
+    const unsigned char* d_poolColors, const unsigned int* d_palette, unsigned int width, unsigned int height,
     cudaSurfaceObject_t colorImage, cudaSurfaceObject_t viewDepthImage,
     cudaSurfaceObject_t entityImage, bool auxiliary, cudaStream_t stream);
 

@@ -31,7 +31,7 @@ struct VramEstimate
 
 /** Appends one row (header first if the file is new). Does nothing for an empty path. */
 void appendPreprocessAndVramCsv(const std::string& csvPath, const std::string& sceneType,
-                                int atomCount, const PreprocessResult& prep, const VramEstimate& vram);
+                                uint64_t atomCount, const PreprocessResult& prep, const VramEstimate& vram);
 
 /** Accumulates frame statistics and appends one CSV row per batch of frames. */
 class StatsBatchWriter
@@ -39,7 +39,7 @@ class StatsBatchWriter
 public:
     /** @param batchSize frames per row; 0 disables the writer. */
     void configure(int batchSize, std::string csvPath, std::string sceneType,
-                   int sphereCount, int totalBlocks, int poolSlots);
+                   uint64_t sphereCount, int totalBlocks, int poolSlots);
 
     void addFrame(uint32_t numVisible, uint32_t numFiltered, uint32_t numRequests,
                   uint32_t activeCount, double frameMs, uint64_t frameId);
@@ -54,7 +54,7 @@ private:
     int         m_batchSize = 0;
     std::string m_csvPath;
     std::string m_sceneType;
-    int         m_sphereCount = 0;
+    uint64_t    m_sphereCount = 0;
     int         m_totalBlocks = 0;
     int         m_poolSlots   = 0;
     uint64_t    m_batchIndex   = 0;

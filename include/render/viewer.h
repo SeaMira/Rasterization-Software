@@ -24,6 +24,7 @@ struct ViewerInfo
     std::string title;         ///< Window title.
     std::string csvDirectory;  ///< Profiler output, relative to the build directory ("media/csv/...").
     OcclusionControl occlusion = OcclusionControl::None;
+    bool placements = false;   ///< It reads SceneData::placements; for the others they are expanded.
 };
 
 /** Creates the pipeline. Runs after the GL context exists. Throws std::exception on failure. */

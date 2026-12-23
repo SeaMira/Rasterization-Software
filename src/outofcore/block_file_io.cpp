@@ -21,7 +21,8 @@ bool writeBlockFile(const std::string& path,
                     glm::vec3 sceneMax,
                     int atomsPerBlock,
                     std::vector<OocBlockMetadata>& blocks,
-                    const uint32_t* originalIndices)
+                    const uint32_t* originalIndices,
+                    const uint8_t* colors)
 {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) {
@@ -44,6 +45,7 @@ bool writeBlockFile(const std::string& path,
 
     uint64_t offset = sizeof(header);
     std::vector<uint32_t> ids(apb);
+    const std::vector<uint8_t> noColors(colors ? 0 : apb, uint8_t(0));
 
     for (uint32_t b = 0; b < numBlocks; b++) {
         uint32_t start = b * apb;
@@ -75,9 +77,9 @@ bool writeBlockFile(const std::string& path,
         for (uint32_t i = 0; i < count; i++)
             ids[i] = originalIndices ? originalIndices[start + i] : start + i;
         fwrite(ids.data(), sizeof(uint32_t), count, f);
+        fwrite(colors ? colors + start : noColors.data(), 1, count, f);
 
-        offset += 2 * sizeof(glm::vec3) + sizeof(uint32_t)
-                + static_cast<uint64_t>(count) * (sizeof(glm::vec4) + sizeof(uint32_t));
+        offset += oocBlockFileBytes(count);
     }
 
     fclose(f);
@@ -156,7 +158,8 @@ void BlockFileReader::close() {
 
 uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
                                            glm::vec4* outBuffer,
-                                           uint32_t* outOriginalIndices)
+                                           uint32_t* outOriginalIndices,
+                                           uint8_t* outColors)
 {
     if (!m_file) return 0;
 
@@ -174,8 +177,12 @@ uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
 
     if (count != meta.atomCount) return 0;
     if (fread(outBuffer, sizeof(glm::vec4), count, m_file) != count) return 0;
-    if (outOriginalIndices &&
-        fread(outOriginalIndices, sizeof(uint32_t), count, m_file) != count) return 0;
+    if (outOriginalIndices) {
+        if (fread(outOriginalIndices, sizeof(uint32_t), count, m_file) != count) return 0;
+    } else if (outColors && fseek(m_file, static_cast<long>(count * sizeof(uint32_t)), SEEK_CUR) != 0) {
+        return 0;
+    }
+    if (outColors && fread(outColors, 1, count, m_file) != count) return 0;
     return count;
 }
 

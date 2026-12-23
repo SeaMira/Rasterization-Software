@@ -17,12 +17,14 @@ struct Written {
     std::string path = dir.file("blocks.bin");
     std::vector<glm::vec4> atoms;
     std::vector<uint32_t> originalIndices;  // Reversed: atom i of the file was atom count-1-i.
+    std::vector<uint8_t> colors;
     std::vector<OocBlockMetadata> blocks;
 
-    Written(uint32_t count, int atomsPerBlock) : atoms(makeAtoms(count)), originalIndices(count) {
+    Written(uint32_t count, int atomsPerBlock) : atoms(makeAtoms(count)), originalIndices(count), colors(count) {
+        for (uint32_t i = 0; i < count; ++i) colors[i] = static_cast<uint8_t>(i * 7);
         for (uint32_t i = 0; i < count; ++i) originalIndices[i] = count - 1 - i;
         REQUIRE(ooc::writeBlockFile(path, atoms.data(), count, glm::vec3(-100), glm::vec3(100),
-                                    atomsPerBlock, blocks, originalIndices.data()));
+                                    atomsPerBlock, blocks, originalIndices.data(), colors.data()));
     }
 };
 
@@ -74,8 +76,11 @@ TEST_CASE("BlockFileReader reads blocks in any order") {
         CHECK(std::equal(out.begin(), out.end(), w.atoms.begin() + b * 100));
         CHECK(std::equal(ids.begin(), ids.end(), w.originalIndices.begin() + b * 100));
     }
-    // The indices are optional.
+    // The indices and the colors are optional.
     std::vector<glm::vec4> out(w.blocks[0].atomCount);
+    std::vector<uint8_t> colors(w.blocks[1].atomCount);
+    REQUIRE(reader.readBlockDirect(w.blocks[1], out.data(), nullptr, colors.data()) == w.blocks[1].atomCount);
+    CHECK(std::equal(colors.begin(), colors.end(), w.colors.begin() + 100));
     CHECK(reader.readBlockDirect(w.blocks[0], out.data()) == w.blocks[0].atomCount);
     reader.close();
     CHECK_FALSE(reader.isOpen());
@@ -93,8 +98,9 @@ TEST_CASE("block file header and block metadata describe the data") {
     CHECK(header.sceneMin == glm::vec3(-100));
     CHECK(header.sceneMax == glm::vec3(100));
     CHECK(w.blocks[0].fileOffset == sizeof(header));
-    // Each block: aabb (2 vec3), count, atoms, original indices.
-    const uint64_t blockBytes = 2 * sizeof(glm::vec3) + sizeof(uint32_t) + 100 * (sizeof(glm::vec4) + sizeof(uint32_t));
+    // Each block: aabb (2 vec3), count, atoms, original indices, color table entries.
+    const uint64_t blockBytes = 2 * sizeof(glm::vec3) + sizeof(uint32_t) + 100 * (sizeof(glm::vec4) + sizeof(uint32_t) + 1);
+    CHECK(oocBlockFileBytes(100) == blockBytes);
     CHECK(w.blocks[1].fileOffset == sizeof(header) + blockBytes);
 
     for (size_t b = 0; b < w.blocks.size(); ++b) {
@@ -130,7 +136,7 @@ TEST_CASE("missing files are reported as failures") {
 
 TEST_CASE("BlockFileReader rejects a truncated block") {
     Written w(100, 100);
-    std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 16);
+    std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 116);
     ooc::BlockFileReader reader;
     REQUIRE(reader.open(w.path));
     std::vector<glm::vec4> out(w.blocks[0].atomCount);
@@ -167,7 +173,7 @@ TEST_CASE("BlockFileReader refuses a file that is not a block file") {
 
 TEST_CASE("readBlock rejects a truncated block") {
     Written w(100, 100);
-    std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 16);
+    std::filesystem::resize_file(w.path, std::filesystem::file_size(w.path) - 116);
     std::vector<glm::vec4> out;
     std::vector<uint32_t> ids;
     CHECK_FALSE(ooc::readBlock(w.path, w.blocks[0], out, &ids));
