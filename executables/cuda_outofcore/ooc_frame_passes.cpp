@@ -73,7 +73,7 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
     return cst;
 }
 
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles)
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox)
 {
     OocRasterConstants cst{};
     cst.view = camera.getView();
@@ -81,6 +81,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     cst.screenWidth  = width;
     cst.screenHeight = height;
     cst.nearPixels = nearTiles ? kNearPixels : std::numeric_limits<int>::max();
+    cst.boxPad = exactBox ? OOC_EXACT_BOX_PAD : 1.0f;
     cst.farPlane  = camera.getFar();
 
     // ray(px, py) = rayStart + (px + 0.5) * dx + (py + 0.5) * dy, in camera space
@@ -234,7 +235,8 @@ void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned
                       gpu.filteredCount.get(), gpu.blockAtomCounts.get(),
                       gpu.lodAtoms.get(), source.standIns ? gpu.standIn.get() : nullptr, source.firstStandIn, bound,
                       static_cast<unsigned int>(source.atomsPerBlock), visibility,
-                      gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(), stream);
+                      gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(),
+                      source.depthFirst, stream);
 }
 
 void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned long long* visibility,
@@ -251,7 +253,7 @@ void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned in
 {
     Range range("Sphere Raster OOC LOD");
     launchLodRaster(gpu.lodActiveAtoms.get(), bound, gpu.lodActiveCount.get(), source.firstLod, visibility,
-                    gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), stream);
+                    gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), source.depthFirst, stream);
 }
 
 void updateHiz(const HizView& hiz, const unsigned long long* visibility, cudaStream_t stream)

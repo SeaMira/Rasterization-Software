@@ -26,6 +26,12 @@ constexpr unsigned int OOC_NEAR_CAPACITY = 1u << 16;
 /** Side in pixels of the tiles that draw them. */
 constexpr int OOC_NEAR_TILE = 16;
 
+/**
+ * A pixel belongs to a sphere when its center does, half a pixel inside its border. The hundredth is
+ * a margin for rounding.
+ */
+constexpr float OOC_EXACT_BOX_PAD = -0.5f + 0.01f;
+
 /** Uploaded once per frame to the __constant__ block of visibility_ooc.cu. */
 struct OocRasterConstants {
     glm::mat4 view;
@@ -34,6 +40,9 @@ struct OocRasterConstants {
     int       screenWidth;
     int       screenHeight;
     int       nearPixels;  ///< Boxes with more pixels go to the list of near spheres.
+    /** Pixels added to each side of the exact extent of a sphere before it is rounded outwards to whole
+     *  pixels: 1, or OOC_EXACT_BOX_PAD to keep only the pixels whose center can be inside. */
+    float     boxPad;
     float     farPlane;  ///< View depth reported where nothing was drawn.
 };
 

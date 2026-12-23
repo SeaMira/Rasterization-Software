@@ -43,6 +43,7 @@ struct DrawSource
     int width = 0;   ///< Of the screen
     int height = 0;
     bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
+    bool depthFirst = true;     ///< Skip a pixel that already has something nearer before making its ray
     unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i of the frame has the index firstLod + i
     bool standIns = true;            ///< Draw the proxy of a block that is not in the pool yet
     unsigned int firstStandIn = 0;   ///< Proxy i of the scene has the index firstStandIn + i
@@ -53,7 +54,7 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
                                const OocConfig& config, int poolSlots, float visibilityThreshold);
 
 /** Constants of the raster and resolve kernels, ray set-up included. */
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles);
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox);
 
 /**
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount

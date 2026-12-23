@@ -133,6 +133,7 @@ private:
     void setOcclusionMethod(OocOcclusionMethod method);
     /** Near spheres by screen tiles, or each by one thread like the others. */
     void setNearTiles(bool on);
+    void setDepthFirst(bool on);
     void setStandIns(bool on);
     /** Moves the block file to the disk @p name (empty: automatic) and prepares the scene again there. */
     void chooseDataDisk(const std::string& name);
@@ -174,6 +175,8 @@ private:
     // Prefetch: host copy of the hierarchy and the last camera
     bool m_prefetchOn = true;
     bool m_nearTiles = true;
+    bool m_exactBox = true;      ///< Test only the pixels whose center can be inside the sphere
+    bool m_depthFirst = true;    ///< Read the depth of a pixel before its ray is made
     std::vector<DataDisk> m_disks;
     std::string m_dataDir;       ///< Folder of the block file
     int m_dataDisk = -1;         ///< Its disk in m_disks, -1 when the configuration names a folder

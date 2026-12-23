@@ -291,6 +291,7 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.width = m_width;
     source.height = m_height;
     source.nearTiles = m_nearTiles;
+    source.depthFirst = m_depthFirst;
     source.firstLod = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
     source.standIns = m_standIns;
     source.firstStandIn = source.firstLod + static_cast<unsigned int>(m_gpu.maxLodActiveAtoms);
@@ -315,6 +316,14 @@ void OutOfCoreRenderer::setNearTiles(bool on)
     waitIdle();
     m_graphs.reset();  // they hold, or lack, the pass
     m_nearTiles = on;
+}
+
+void OutOfCoreRenderer::setDepthFirst(bool on)
+{
+    if (on == m_depthFirst) return;
+    waitIdle();
+    m_graphs.reset();  // they hold one of the two kernels
+    m_depthFirst = on;
 }
 
 void OutOfCoreRenderer::setStandIns(bool on)
@@ -515,7 +524,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
     nvtxRangePushA("Upload Constants");
     PF_PUSH_CUDA("Upload Constants");
-    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles), stream);
+    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox), stream);
     PF_POP();
     nvtxRangePop();
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
@@ -710,6 +719,10 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
     } else if (name == "near_tiles") {
         setNearTiles(!m_nearTiles);
+    } else if (name == "exact_box") {
+        m_exactBox = !m_exactBox;
+    } else if (name == "depth_first") {
+        setDepthFirst(!m_depthFirst);
     } else if (name.rfind("disk=", 0) == 0) {
         if (m_settings.oocDataDir != "auto") return false;
         chooseDataDisk(name.substr(5));  // "disk=auto" goes back to the automatic choice
@@ -783,6 +796,9 @@ void OutOfCoreRenderer::drawGui()
         setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
     bool nearTiles = m_nearTiles;
     if (ImGui::Checkbox("Draw near spheres by tiles", &nearTiles)) setNearTiles(nearTiles);
+    ImGui::Checkbox("Test only the pixels inside a sphere", &m_exactBox);
+    bool depthFirst = m_depthFirst;
+    if (ImGui::Checkbox("Read the depth before the ray", &depthFirst)) setDepthFirst(depthFirst);
     bool standIns = m_standIns;
     if (ImGui::Checkbox("Draw a sphere until a block arrives", &standIns)) setStandIns(standIns);
     int hierarchy = static_cast<int>(m_config.hierarchy);
