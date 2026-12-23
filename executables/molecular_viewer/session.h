@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "molecule_loader/trajectory.h"
+#include "render/param.h"
 #include "render/post_effects.h"
 #include "render/renderer.h"
 #include "scene/scene_data.h"
@@ -26,13 +27,16 @@ struct Bounds
     float radius = 1.0f;
 };
 
-/** What the user asks for. The panels only change this; Session::apply() does the work. */
+/** What the user asks for. Control changes this; Session::apply() does the work. */
 struct Wanted
 {
     size_t version = 0;
     bool occlusion = false;
     scene::Style style;
-    int width = 0, height = 0;
+    bool fitPanel = true;            ///< The image takes the size of its panel; if not, the fixed one.
+    int fixedWidth = 0, fixedHeight = 0;
+    int width = 0, height = 0;       ///< Of the panel.
+    bool vsync = true;
     render::FrameOptions options;
     render::PostEffects::Params effects;
 };
@@ -85,8 +89,20 @@ public:
     bool measureGpu = false;  ///< Waits for the GPU before and after drawing: exact, but slower.
     std::string error;        ///< Last failure, until the interface shows it and clears it.
 
-    /** Opens another scene at the next apply(). The current one stays if it cannot be read. */
-    void openScene(const SceneSettings& settings) { m_nextScene = settings; }
+    /** Settings that the next scene and the next version will read; see reopenScene() and restartVersion(). */
+    SceneSettings& nextSettings() { return m_nextSettings; }
+    /** Loads the scene again at the next apply(). The current one stays if it cannot be read. */
+    void reopenScene() { m_reopen = true; }
+    /** Starts the live version again at the next apply(), so that it reads its settings. */
+    void restartVersion() { m_restart = true; }
+
+    /** Options of versions by "section.key", as text: a version gets its own when it starts. */
+    render::ParamTexts keptValues;
+    /** Options that the live version declares, named "section.key". Valid until startNumber() changes. */
+    std::vector<render::Param> versionParams() const;
+    /** Changes every time a renderer starts or goes away. */
+    int startNumber() const { return m_startNumber; }
+
     /** What the next apply() will do if it may take long enough to warn first; empty if not. */
     std::string slowChange() const;
     /** Brings the renderer to what @c wanted says. After a failure the previous version comes back. */
@@ -130,6 +146,8 @@ public:
 private:
     void adoptScene(scene::SceneData&& scene, const SceneSettings& settings);
     void openNextScene();
+    void dropRenderer();
+    void giveKeptValues();
     void openPlayback();
     void prepareScene(const Version& version, const scene::Style& style);
     void startRenderer(size_t version);
@@ -141,7 +159,9 @@ private:
 
     std::vector<Version> m_versions;
     SceneSettings m_settings;
-    std::optional<SceneSettings> m_nextScene;
+    SceneSettings m_nextSettings;
+    bool m_reopen = false, m_restart = false;
+    int m_startNumber = 0;
 
     scene::SceneData m_scene;    ///< As loaded.
     scene::SceneData m_styled;   ///< As drawn. The renderer may keep a pointer to it.

@@ -7,7 +7,9 @@
 #include <filesystem>
 
 #include <imgui_internal.h>
+#include <misc/cpp/imgui_stdlib.h>
 
+#include "render/param_widget.h"
 #include "ux/cinematic/checkpoint_file.h"
 #include "ux/harness/harness.h"
 
@@ -63,12 +65,17 @@ float median(std::vector<float> values)
     return values[values.size() / 2];
 }
 
-/** Combo over the values of an enum, in order. */
-template <class Enum>
-void enumCombo(const char* label, Enum& value, std::initializer_list<const char*> names)
+/** Lower case and without accents, to search. */
+std::string plain(const std::string& text)
 {
-    int index = static_cast<int>(value);
-    if (ImGui::Combo(label, &index, names.begin(), static_cast<int>(names.size()))) value = static_cast<Enum>(index);
+    constexpr const char* accents[][2] = {{"á", "a"}, {"é", "e"}, {"í", "i"}, {"ó", "o"}, {"ú", "u"}, {"ü", "u"}, {"ñ", "n"},
+                                          {"Á", "a"}, {"É", "e"}, {"Í", "i"}, {"Ó", "o"}, {"Ú", "u"}, {"Ü", "u"}, {"Ñ", "n"}};
+    std::string result = text;
+    for (const auto& [from, to] : accents)
+        for (size_t at; (at = result.find(from)) != std::string::npos;) result.replace(at, 2, to);
+    for (char& c : result)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return result;
 }
 
 std::vector<std::string> filesIn(const char* folder, bool onlyJson)
@@ -87,11 +94,32 @@ std::vector<std::string> filesIn(const char* folder, bool onlyJson)
 
 }  // namespace
 
-Interface::Interface(SDL_Window* window, Session& session, Camera& camera, Navigator& navigator)
-    : m_window(window), m_session(session), m_camera(camera), m_navigator(navigator)
+Interface::Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator)
+    : m_window(window), m_session(session), m_control(control), m_camera(camera), m_navigator(navigator)
 {
     m_mergeFrames = session.settings().frameMode == "merge_all";
     refreshFiles();
+}
+
+void Interface::setFixedSize(int width, int height)
+{
+    Wanted& wanted = m_session.wanted;
+    wanted.fitPanel = width <= 0;
+    if (wanted.fitPanel) return;
+    wanted.fixedWidth = width;
+    wanted.fixedHeight = height;
+}
+
+ImVec4 Interface::optionRect(const std::string& id) const
+{
+    const auto at = m_optionRects.find(id);
+    return at == m_optionRects.end() ? ImVec4(0, 0, 0, 0) : at->second;
+}
+
+std::string Interface::waitingValue(const std::string& id) const
+{
+    const auto at = m_waiting.find(id);
+    return at == m_waiting.end() ? "" : render::toText(at->second);
 }
 
 void Interface::refreshFiles()
@@ -103,7 +131,7 @@ void Interface::refreshFiles()
 
 void Interface::draw(float seconds, const std::string& busy)
 {
-    const std::pair<const void*, int> measured(m_session.renderer(), m_session.sceneNumber());
+    const std::array measured{m_session.startNumber(), m_session.sceneNumber(), m_control.changeNumber()};
     if (measured != m_measured)
     {
         m_measured = measured;
@@ -120,12 +148,7 @@ void Interface::draw(float seconds, const std::string& busy)
         add(m_drawMs, static_cast<float>(m_session.drawMs()));
     }
 
-    {
-        std::lock_guard lock(m_dialogMutex);
-        if (!m_dialogFile.empty()) openFile(m_dialogFile);
-        m_dialogFile.clear();
-    }
-
+    m_optionRects.clear();
     menu();
     toolbar();
     statusBar();
@@ -147,7 +170,10 @@ void Interface::draw(float seconds, const std::string& busy)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) && ImGui::GetIO().KeyCtrl == false) m_showPanels = !m_showPanels;
         if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) saveView();
-        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) m_navigator.fitAll(m_session.bounds());
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) m_control.push({Command::Action::FitAll});
+        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) m_control.push({Command::Action::PreviousView});
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) m_control.push({Command::Action::Undo});
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) m_control.push({Command::Action::Redo});
     }
 }
 
@@ -177,9 +203,21 @@ void Interface::menu()
     if (ImGui::BeginMenu("Archivo"))
     {
         if (ImGui::MenuItem("Abrir molécula…")) askForFile();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Abrir ajustes…")) askForSettings(false);
+        tooltip("Escena, versión, opciones y cámara guardadas en un archivo. Lo que el archivo no dice vuelve a su valor inicial.");
+        if (ImGui::MenuItem("Guardar ajustes…")) askForSettings(true);
+        tooltip("Los programas separados también pueden leer ese archivo, con --config.");
+        ImGui::Separator();
         if (ImGui::MenuItem("Guardar imagen", nullptr, false, m_session.output() != 0)) saveImage();
         ImGui::Separator();
         if (ImGui::MenuItem("Salir")) m_quit = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Editar"))
+    {
+        if (ImGui::MenuItem("Deshacer", "Ctrl+Z", false, m_control.canUndo())) m_control.push({Command::Action::Undo});
+        if (ImGui::MenuItem("Rehacer", "Ctrl+Y", false, m_control.canRedo())) m_control.push({Command::Action::Redo});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Ver"))
@@ -197,7 +235,9 @@ void Interface::menu()
     }
     if (ImGui::BeginMenu("Cámara"))
     {
-        if (ImGui::MenuItem("Ver todo", "F")) m_navigator.fitAll(m_session.bounds());
+        if (ImGui::MenuItem("Ver todo", "F")) m_control.push({Command::Action::FitAll});
+        if (ImGui::MenuItem("Vista anterior", "Retroceso", false, m_navigator.canGoBack()))
+            m_control.push({Command::Action::PreviousView});
         if (ImGui::MenuItem("Guardar vista", "F8")) saveView();
         ImGui::EndMenu();
     }
@@ -222,7 +262,11 @@ void Interface::menu()
             {"Doble clic", "ir a ese átomo o enlace"},
             {"W A S D, Q E", "volar (con Mayús, más rápido)"},
             {"F", "ver todo"},
+            {"Retroceso", "volver a la vista anterior"},
             {"F8", "guardar la vista"},
+            {"Ctrl+Z, Ctrl+Y", "deshacer o rehacer un cambio de opciones"},
+            {"Ctrl+clic en una barra", "escribir el número"},
+            {"Clic derecho en una opción", "su nombre y su valor inicial"},
             {"Tab", "ocultar o mostrar los paneles"},
         };
         if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingFixedFit))
@@ -260,7 +304,8 @@ void Interface::toolbar()
                 const Version& version = versions[i];
                 const bool available = version.unavailable.empty();
                 ImGui::BeginDisabled(!available);
-                if (ImGui::Selectable(version.name.c_str(), i == m_session.wanted.version)) m_session.wanted.version = i;
+                if (ImGui::Selectable(version.name.c_str(), i == m_session.wanted.version))
+                    m_control.set("viewer.version", version.id);
                 ImGui::EndDisabled();
                 tooltip(available ? version.description : version.unavailable);
             }
@@ -272,27 +317,50 @@ void Interface::toolbar()
         ImGui::TextUnformatted("Imagen");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(unit * 10.5f);
+        const Wanted& wanted = m_session.wanted;
         const Size* current = &kSizes[0];
         for (const Size& size : kSizes)
-            if (glm::ivec2(size.width, size.height) == m_fixedSize) current = &size;
-        if (ImGui::BeginCombo("##size", current->name))
+            if (!wanted.fitPanel && size.width == wanted.fixedWidth && size.height == wanted.fixedHeight) current = &size;
+        const std::string other = std::to_string(wanted.fixedWidth) + " x " + std::to_string(wanted.fixedHeight);
+        const bool listed = wanted.fitPanel || current != &kSizes[0];
+        if (ImGui::BeginCombo("##size", listed ? current->name : other.c_str()))
         {
             for (const Size& size : kSizes)
-                if (ImGui::Selectable(size.name, &size == current)) m_fixedSize = {size.width, size.height};
+                if (ImGui::Selectable(size.name, listed && &size == current))
+                {
+                    std::vector<Command> orders{{Command::Action::Set, "viewer.fit_panel", size.width ? "false" : "true"}};
+                    if (size.width)
+                    {
+                        orders.push_back({Command::Action::Set, "render.screen_width", std::to_string(size.width)});
+                        orders.push_back({Command::Action::Set, "render.screen_height", std::to_string(size.height)});
+                    }
+                    m_control.push(std::move(orders));
+                }
             ImGui::EndCombo();
         }
         tooltip("Píxeles que se dibujan. Un tamaño fijo se muestra completo dentro del panel.");
 
         ImGui::SameLine(0.0f, unit);
-        if (ImGui::RadioButton("Girar", !m_navigator.flying)) m_navigator.flying = false;
+        if (ImGui::RadioButton("Girar", !m_navigator.flying)) m_control.set("camera.fly", "false");
         tooltip("Arrastrar gira alrededor del punto tocado.");
         ImGui::SameLine();
-        if (ImGui::RadioButton("Volar", m_navigator.flying)) m_navigator.flying = true;
+        if (ImGui::RadioButton("Volar", m_navigator.flying)) m_control.set("camera.fly", "true");
         tooltip("Arrastrar gira la mirada. W A S D y Q E mueven la cámara.");
         ImGui::SameLine(0.0f, unit);
-        if (ImGui::Button("Ver todo")) m_navigator.fitAll(m_session.bounds());
+        if (ImGui::Button("Ver todo")) m_control.push({Command::Action::FitAll});
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!m_navigator.canGoBack());
+        if (ImGui::Button("Vista anterior")) m_control.push({Command::Action::PreviousView});
+        ImGui::EndDisabled();
+        tooltip("Vuelve a donde estaba la cámara antes del último salto.");
         ImGui::SameLine(0.0f, unit);
-        ImGui::Checkbox("Vsync", &vsync);
+        ImGui::BeginDisabled(!m_control.canUndo());
+        if (ImGui::Button("Deshacer")) m_control.push({Command::Action::Undo});
+        ImGui::EndDisabled();
+        tooltip("Quita el último cambio de opciones. No mueve la cámara.");
+        ImGui::SameLine(0.0f, unit);
+        bool vsync = m_session.wanted.vsync;
+        if (ImGui::Checkbox("Vsync", &vsync)) m_control.set("viewer.vsync", vsync ? "true" : "false");
         tooltip("Espera a la pantalla. Quitarlo para ver cuántos cuadros por segundo alcanza la versión.");
     }
     ImGui::End();
@@ -435,14 +503,9 @@ void Interface::imagePanel(float seconds, const std::string& busy)
         const glm::ivec2 panel(static_cast<int>(room.x), static_cast<int>(room.y));
         m_panelSizeAge = panel == m_panelSize ? m_panelSizeAge + seconds : 0.0f;
         m_panelSize = panel;
-        if (m_fixedSize.x > 0)
+        // Not while the border is being dragged: every new size recreates the targets.
+        if (m_session.wanted.fitPanel && (m_panelSizeAge > 0.15f || !m_session.output()))
         {
-            m_session.wanted.width = m_fixedSize.x;
-            m_session.wanted.height = m_fixedSize.y;
-        }
-        else if (m_panelSizeAge > 0.15f || !m_session.output())
-        {
-            // Not while the border is being dragged: every new size recreates the targets.
             m_session.wanted.width = panel.x;
             m_session.wanted.height = panel.y;
         }
@@ -489,41 +552,54 @@ void Interface::imagePanel(float seconds, const std::string& busy)
 
 // ---------------------------------------------------------------- scene
 
-void Interface::openFile(const std::string& path)
+std::vector<Command> Interface::openCommands(const std::string& path) const
 {
-    SceneSettings settings = m_session.settings();
-    settings.sceneType = "LOADED_SCENE";
-    settings.sceneFile = path;
-    settings.sphereCount = settings.cylinderCount = INT_MAX;  // the limits of the configuration belong to its scene
-    settings.copiesX = settings.copiesY = settings.copiesZ = 1;
-    settings.frameMode = m_mergeFrames ? "merge_all" : "first";
-    m_session.openScene(settings);
+    const std::string all = std::to_string(INT_MAX);  // the limits of the configuration belong to its scene
+    const std::pair<const char*, std::string> values[] = {
+        {"scene.type", "LOADED_SCENE"}, {"scene.file", path},      {"scene.sphere_count", all}, {"scene.cylinder_count", all},
+        {"scene.copies_x", "1"},        {"scene.copies_y", "1"},   {"scene.copies_z", "1"},
+        {"scene.frame_mode", m_mergeFrames ? "merge_all" : "first"}};
+    std::vector<Command> orders;
+    for (const auto& [id, value] : values) orders.push_back({Command::Action::Set, id, value});
+    return orders;
 }
 
-void Interface::openConfig(const std::string& path)
+void Interface::openFile(const std::string& path)
 {
-    try
-    {
-        m_session.openScene(SceneConfigLoader::loadFromFile(path));
-    }
-    catch (const std::exception& e)
-    {
-        m_session.error = "No se pudo leer " + path + ": " + e.what();
-        m_session.log(m_session.error);
-    }
+    m_control.push(openCommands(path));
 }
+
+// The answers of the system dialogs come from another thread: they only leave orders.
 
 void Interface::askForFile()
 {
     auto chosen = [](void* self, const char* const* files, int) {
-        if (!files || !files[0]) return;
-        auto* me = static_cast<Interface*>(self);
-        std::lock_guard lock(me->m_dialogMutex);
-        me->m_dialogFile = files[0];
+        if (files && files[0]) static_cast<Interface*>(self)->openFile(files[0]);
     };
     static constexpr SDL_DialogFileFilter filters[] = {
         {"Moléculas", "pdb;cif;mmtf;gro;xyz;sdf;mol2;trr;xtc;nc;gz"}, {"Todos los archivos", "*"}};
     SDL_ShowOpenFileDialog(chosen, this, m_window, filters, 2, nullptr, false);
+}
+
+void Interface::askForSettings(bool save)
+{
+    static constexpr SDL_DialogFileFilter filters[] = {{"Ajustes", "json"}, {"Todos los archivos", "*"}};
+    if (!save)
+    {
+        auto chosen = [](void* self, const char* const* files, int) {
+            if (files && files[0]) static_cast<Interface*>(self)->m_control.push({Command::Action::LoadFile, files[0]});
+        };
+        SDL_ShowOpenFileDialog(chosen, this, m_window, filters, 2, nullptr, false);
+        return;
+    }
+    auto chosen = [](void* self, const char* const* files, int) {
+        if (!files || !files[0]) return;
+        std::string path = files[0];
+        const size_t name = path.find_last_of("/\\") + 1;
+        if (path.find('.', name) == std::string::npos) path += ".json";
+        static_cast<Interface*>(self)->m_control.push({Command::Action::SaveFile, path});
+    };
+    SDL_ShowSaveFileDialog(chosen, this, m_window, filters, 2, nullptr);
 }
 
 void Interface::saveView()
@@ -581,7 +657,8 @@ void Interface::scenePanel()
                 if (ImGui::Selectable((name + "##file").c_str(), file && name == settings.sceneFile)) openFile(name);
             if (!m_configs.empty()) muted("Configuraciones");
             for (const std::string& name : m_configs)
-                if (ImGui::Selectable((name + "##config").c_str())) openConfig("assets/config/" + name);
+                if (ImGui::Selectable((name + "##config").c_str()))
+                    m_control.push({Command::Action::LoadFile, "assets/config/" + name});
         }
         cameraSection();
         playbackSection();
@@ -592,10 +669,8 @@ void Interface::scenePanel()
 void Interface::cameraSection()
 {
     if (!ImGui::CollapsingHeader("Cámara", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.0f);
-    ImGui::SliderFloat("Ángulo", &m_camera.fov, 10.0f, 100.0f, "%.0f grados", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Velocidad", &m_navigator.flySpeed, 0.1f, 10.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
-    tooltip("Al volar. Además depende de la distancia al último punto tocado.");
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 8.0f);
+    optionGroup(m_control.options(), "Cámara");
 
     const std::vector<scene::Checkpoint>& path = m_session.scene().checkpoints;
     if (path.size() > 1)
@@ -609,6 +684,7 @@ void Interface::cameraSection()
             m_navigator.setPose(glm::mix(path[index].first, path[index + 1].first, t),
                                 glm::mix(path[index].second, path[index + 1].second, t));
         }
+        if (ImGui::IsItemActivated()) m_navigator.remember();
         tooltip("Las posiciones de cámara que usan las mediciones.");
     }
     ImGui::PopItemWidth();
@@ -617,7 +693,11 @@ void Interface::cameraSection()
     for (size_t i = 0; i < m_views.size(); ++i)
     {
         const std::string name = "Vista " + std::to_string(i + 1);
-        if (ImGui::Selectable(name.c_str())) m_navigator.setPose(m_views[i].first, m_views[i].second);
+        if (ImGui::Selectable(name.c_str()))
+        {
+            m_navigator.remember();
+            m_navigator.setPose(m_views[i].first, m_views[i].second);
+        }
     }
 }
 
@@ -632,58 +712,135 @@ void Interface::playbackSection()
     }
     if (ImGui::Button(playback.playing ? "Pausar" : "Reproducir")) playback.playing = !playback.playing;
     int frame = playback.frame;
-    ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.0f);
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 8.0f);
     if (ImGui::SliderInt("Cuadro", &frame, 0, static_cast<int>(playback.reader->frameCount()) - 1, "%d",
                          ImGuiSliderFlags_AlwaysClamp))
         m_session.showPlaybackFrame(frame);
-    ImGui::SliderFloat("Por segundo", &playback.fps, 1.0f, 60.0f, "%.0f");
+    optionGroup(m_control.options(), "Trayectoria");
     ImGui::PopItemWidth();
 }
 
 // ---------------------------------------------------------------- properties
 
+void Interface::optionControl(const Option& option)
+{
+    const auto waiting = m_waiting.find(option.id);
+    const render::ParamValue now = option.get();
+    const bool waits = waiting != m_waiting.end();
+    if (waits) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+    const std::optional<render::ParamValue> value = render::paramWidget(option, waits ? waiting->second : now);
+    if (waits) ImGui::PopStyleColor();
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    m_optionRects[option.id] = ImVec4(low.x, low.y, high.x - low.x, high.y - low.y);
+
+    if (ImGui::BeginPopupContextItem(("##menu_" + option.id).c_str()))
+    {
+        ImGui::TextColored(kMuted, "%s = %s", option.id.c_str(), render::toText(now).c_str());
+        if (ImGui::MenuItem("Valor inicial", render::toText(option.initial).c_str(), false, now != option.initial))
+            m_control.set(option.id, render::toText(option.initial));
+        if (ImGui::MenuItem("Copiar para --set")) ImGui::SetClipboardText((option.id + "=" + render::toText(now)).c_str());
+        ImGui::EndPopup();
+    }
+
+    if (!value) return;
+    if (!option.slow) m_control.set(option.id, render::toText(*value));
+    else if (*value == now) m_waiting.erase(option.id);
+    else m_waiting[option.id] = *value;
+}
+
+void Interface::optionGroup(const std::vector<Option>& options, const std::string& group)
+{
+    const std::string version = m_session.version().id;
+    bool more = false;
+    for (const Option& option : options)
+    {
+        if (option.group != group || !option.usedBy(version)) continue;
+        if (option.advanced) more = true;
+        else optionControl(option);
+    }
+    if (!more || !ImGui::TreeNode(("Avanzado##" + group).c_str())) return;
+    for (const Option& option : options)
+        if (option.advanced && option.group == group && option.usedBy(version)) optionControl(option);
+    ImGui::TreePop();
+}
+
+void Interface::foundOptions(const std::vector<Option>& options)
+{
+    const std::string wanted = plain(m_search);
+    std::string group;
+    bool any = false;
+    for (const Option& option : options)
+    {
+        if (plain(option.label + ' ' + option.id + ' ' + option.group + ' ' + option.help).find(wanted) == std::string::npos) continue;
+        any = true;
+        const std::string title = option.usedBy(m_session.version().id) ? option.group : "De otras versiones";
+        if (title != group) ImGui::SeparatorText(title.c_str());
+        group = title;
+        optionControl(option);
+    }
+    if (!any) muted("Ninguna opción coincide.");
+}
+
+void Interface::waitingOptions(const std::vector<Option>& options)
+{
+    // An option that is gone, or that someone else already changed to that value, waits no more.
+    std::string names;
+    for (auto at = m_waiting.begin(); at != m_waiting.end();)
+    {
+        const auto option = std::find_if(options.begin(), options.end(), [&](const Option& o) { return o.id == at->first; });
+        if (option == options.end() || option->get() == at->second) at = m_waiting.erase(at);
+        else
+        {
+            names += (names.empty() ? "" : ", ") + option->label;
+            ++at;
+        }
+    }
+    if (m_waiting.empty()) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+    ImGui::TextWrapped("Sin aplicar, porque pueden tardar: %s", names.c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::Button("Aplicar"))
+    {
+        std::vector<Command> orders;
+        for (const auto& [id, value] : m_waiting) orders.push_back({Command::Action::Set, id, render::toText(value)});
+        m_control.push(std::move(orders));
+        m_waiting.clear();
+    }
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    m_optionRects["apply"] = ImVec4(low.x, low.y, high.x - low.x, high.y - low.y);
+    ImGui::SameLine();
+    if (ImGui::Button("Descartar")) m_waiting.clear();
+    ImGui::Separator();
+}
+
 void Interface::propertiesPanel()
 {
     if (ImGui::Begin(kProperties, &m_showProperties))
     {
-        Wanted& wanted = m_session.wanted;
-        ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.5f);
-        if (ImGui::CollapsingHeader("Aspecto", ImGuiTreeNodeFlags_DefaultOpen))
+        const std::vector<Option> options = m_control.options();
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##search", "Buscar una opción…", &m_search);
+        waitingOptions(options);
+        ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.0f);
+        if (!m_search.empty()) foundOptions(options);
+        else
         {
-            enumCombo("Representación", wanted.style.representation,
-                      {"Como en el archivo", "Bolas y varillas", "Esferas completas", "Varillas"});
-            enumCombo("Color", wanted.style.colorMode, {"Uniforme", "Por elemento"});
-            ImGui::Checkbox("Átomos", &wanted.options.spheres);
-            ImGui::SameLine();
-            ImGui::Checkbox("Enlaces", &wanted.options.cylinders);
-            ImGui::SameLine();
-            ImGui::Checkbox("Tapas", &wanted.options.cylinderCaps);
-            tooltip("Cierra los extremos sueltos de los enlaces.");
-            ImGui::Checkbox("Sombra entre átomos", &wanted.effects.ambientOcclusion);
-            if (wanted.effects.ambientOcclusion)
+            if (ImGui::CollapsingHeader("Aspecto", ImGuiTreeNodeFlags_DefaultOpen)) optionGroup(options, "Aspecto");
+            if (ImGui::CollapsingHeader("Versión", ImGuiTreeNodeFlags_DefaultOpen))
             {
-                ImGui::Indent();
-                ImGui::Checkbox("Suavizar", &wanted.effects.ambientOcclusionBlur);
-                ImGui::SliderFloat("Alcance", &wanted.effects.aoRadius, 0.1f, 20.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
-                ImGui::Unindent();
+                const Version& version = m_session.version();
+                ImGui::TextUnformatted(version.name.c_str());
+                muted(version.description);
+                if (version.occlusion == render::OcclusionControl::None) muted("Esta versión no tiene descarte de lo oculto.");
+                optionGroup(options, "Versión");
+                if (render::Renderer* renderer = m_session.renderer(); renderer && ImGui::TreeNode("Estado"))
+                {
+                    renderer->drawGui();
+                    ImGui::TreePop();
+                }
             }
-            ImGui::Checkbox("Contornos", &wanted.effects.outlines);
-            tooltip("También resalta el átomo o enlace elegido.");
-        }
-        if (ImGui::CollapsingHeader("Versión", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            const Version& version = m_session.version();
-            ImGui::TextUnformatted(version.name.c_str());
-            muted(version.description);
-            if (version.occlusion == render::OcclusionControl::None)
-                muted("Esta versión no tiene descarte de lo oculto.");
-            else if (version.occlusion == render::OcclusionControl::Flag)  // the others have it in their own options
-                ImGui::Checkbox("Descartar lo oculto", &wanted.occlusion);
-            if (render::Renderer* renderer = m_session.renderer())
-            {
-                ImGui::SeparatorText("Opciones propias");
-                renderer->drawGui();
-            }
+            if (ImGui::CollapsingHeader("Escena")) optionGroup(options, "Escena");
+            if (ImGui::CollapsingHeader("Visor")) optionGroup(options, "Visor");
         }
         ImGui::PopItemWidth();
         if (ImGui::CollapsingHeader("Selección", ImGuiTreeNodeFlags_DefaultOpen))
@@ -734,7 +891,7 @@ void Interface::performancePanel()
         }
         ImGui::SameLine(0.0f, ImGui::GetFontSize());
         ImGui::Text("Último cambio: %.0f ms", m_session.switchMs());
-        if (m_session.measureGpu && (m_fixedSize.x == 0 || vsync))
+        if (m_session.measureGpu && (m_session.wanted.fitPanel || m_session.wanted.vsync))
             ImGui::TextColored(kWarning, "Para comparar versiones conviene un tamaño de imagen fijo y sin vsync.");
     }
     ImGui::End();

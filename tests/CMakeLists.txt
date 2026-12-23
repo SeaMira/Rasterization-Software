@@ -118,6 +118,11 @@ target_compile_definitions(test_scene_config_loader PRIVATE
     FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+add_unit_test(test_param
+    test_param.cpp
+    ${SRC}/render/param.cpp
+)
+
 add_unit_test(test_style
     test_style.cpp
     ${SRC}/scene/style.cpp

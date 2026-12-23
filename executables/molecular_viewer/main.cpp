@@ -5,6 +5,9 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "app.h"
 #include "self_test.h"
@@ -52,6 +55,16 @@ int main(int argc, char** argv)
             if (i == versions.size()) throw std::runtime_error(std::string("No existe la versión ") + wanted);
             app.session().wanted.version = i;
         }
+        std::vector<viewer::Command> sets;
+        for (int i = 1; i < argc; ++i)
+        {
+            if (std::strcmp(argv[i], "--set") != 0) continue;
+            const std::string text = i + 1 < argc ? argv[++i] : "";
+            const size_t equals = text.find('=');
+            if (equals == std::string::npos) throw std::runtime_error("Se esperaba --set sección.opción=valor");
+            sets.push_back({viewer::Command::Action::Set, text.substr(0, equals), text.substr(equals + 1)});
+        }
+        app.control().push(std::move(sets));
         if (test) return viewer::selfTest(app, test, argc, argv);
         while (app.frame()) {}
         return 0;

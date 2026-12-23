@@ -67,6 +67,7 @@ public:
     void render(Camera& camera, const render::FrameOptions& options) override;
     render::RenderTargets targets() const override;
     render::RenderStats stats() const override;
+    std::vector<render::Param> params() override;
     void drawGui() override;
 
 private:
