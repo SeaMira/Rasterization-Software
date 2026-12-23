@@ -10,6 +10,7 @@
 
 #include "raster_kernels.cuh"
 #include "screen_bounds.cuh"
+#include "render/profiling_sm.cuh"
 
 extern __constant__ HybridConstants hybridCst;
 
@@ -19,6 +20,7 @@ __global__ void smallSphereRasterKernel(
     const BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ visibility)
 {
+    PF_SM_KERNEL();
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= counters->smallEntities) return;  // the grid may be an upper bound
 
@@ -88,6 +90,7 @@ __global__ void smallCylinderRasterKernel(
     const BinningCounters* __restrict__ counters,
     unsigned long long* __restrict__ visibility)
 {
+    PF_SM_KERNEL();
     unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= counters->smallEntities) return;  // the grid may be an upper bound
     unsigned int cylIdx = __ldg(&smallCylinderIndices[idx]);

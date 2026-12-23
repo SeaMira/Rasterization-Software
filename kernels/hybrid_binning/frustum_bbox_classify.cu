@@ -9,6 +9,7 @@
 
 #include "raster_kernels.cuh"
 #include "screen_bounds.cuh"
+#include "render/profiling_sm.cuh"
 
 __constant__ HybridConstants hybridCst;
 
@@ -94,6 +95,7 @@ __global__ void sphereFrustumBBoxClassifyKernel(
     unsigned long long* __restrict__ d_tile_entity_pairs,
     unsigned int maxPairs)
 {
+    PF_SM_KERNEL();
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= hybridCst.sphereCount) return;
     
@@ -152,6 +154,7 @@ __global__ void cylinderFrustumBBoxClassifyKernel(
     unsigned long long* __restrict__ d_tile_entity_pairs,
     unsigned int maxPairs)
 {
+    PF_SM_KERNEL();
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= hybridCst.cylinderCount) return;
     

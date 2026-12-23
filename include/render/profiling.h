@@ -26,6 +26,7 @@
 #define PF_POP() ((void)0)
 #define PF_VALUE(name, number) ((void)0)
 #define PF_MEMORY(label) ((void)0)
+#define PF_SM_RECORD(megabytes) ((void)0)
 #define PF_GL_LOADER(loader) (loader)
 #endif
 

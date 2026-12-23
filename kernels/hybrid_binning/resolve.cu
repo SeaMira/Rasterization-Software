@@ -8,11 +8,13 @@
 #include <device_launch_parameters.h>
 
 #include "raster_kernels.cuh"
+#include "render/profiling_sm.cuh"
 
 extern __constant__ HybridConstants hybridCst;
 
 __global__ void resolveKernel(const ResolveParams p)
 {
+    PF_SM_KERNEL();
     const unsigned int px = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned int py = blockIdx.y * blockDim.y + threadIdx.y;
     if (px >= p.width || py >= p.height) return;
