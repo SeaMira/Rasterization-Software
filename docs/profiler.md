@@ -24,7 +24,13 @@ python -m rastersoft_profiler memory D:/somewhere/hybrid-1    # memory of each l
 python -m rastersoft_profiler values D:/somewhere/hybrid-1    # how busy the GPU was, clocks, power, block pool
 python -m rastersoft_profiler trace D:/somewhere/hybrid-1     # trace.json, for https://ui.perfetto.dev
 python -m rastersoft_profiler poses D:/somewhere/hybrid-1 D:/somewhere/fst-1   # did both draw the same poses?
+python -m rastersoft_profiler view D:/somewhere/hybrid-1 D:/somewhere/fst-1    # the viewer (pip install imgui-bundle)
 ```
+
+The viewer is another program that reads finished sessions, also the old ones. Its views: passes, the timeline of one frame,
+sensors, memory (by label over time, a map of what is alive at one moment, the change between two), SM, threads, and
+several sessions side by side by point of the camera path. Its numbers are those of the commands above. Do not leave it open
+while measuring: it draws on the same GPU.
 
 `--warmup` frames and screenshots are recorded but do not count (`measured` = 0). In an interactive run every frame counts.
 
@@ -42,6 +48,8 @@ exact commit.
 * CUDA is recorded from the tenth frame on: use `--warmup 10` or more. A graph with conditional nodes built later (changing
   the occlusion mode or the size of the window while recording) loses the kernels inside them, and the profiler says so.
 * The rays of the OptiX pipeline are not recorded: CUPTI does not report `optixLaunch`. The pipeline shows its own timer.
+* With CUDA, frames overlap on the GPU: the CUDA work of a frame begins while OpenGL is still finishing the one before. The
+  GPU time of `(frame)` is the time between the ends of two frames, not how long the work of one frame took.
 
 ## Memory and sensors
 
@@ -79,6 +87,8 @@ median). `--images` draws the cost of each group; in snd each group is a tile of
   slower. Use that build only to record by SM.
 * Passes of a few microseconds get much slower while recording by SM (up to twice); long passes change less than 1 %. Take
   times from another run.
+* When it closes, the profiler groups the SMs by their own clocks (very probably the GPCs: on the RTX 5070 Ti, 6 groups of
+  10, 12, 12, 12, 12 and 12). The SM view of the viewer shows them together.
 
 ## Saved poses
 
