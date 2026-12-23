@@ -6,9 +6,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cub/cub.cuh>
-#include <nvtx3/nvToolsExt.h>
 
 #include "binning_pipeline.cuh"
+#include "nvtx_range.h"
 #include "raster_kernels.cuh"
 #include "render/profiling_cuda.h"
 
@@ -174,21 +174,21 @@ void launchTiledStages(BinningResources* r, unsigned int numPairs, bool padded,
                        unsigned long long* d_visibility, bool caps, cudaStream_t stream)
 {
     const bool spheres = r->type == PrimitiveType::Sphere;
-
-    nvtxRangePushA(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
-    sortPairsAndEncodeRuns(
-        r->d_pairs, r->d_pairsSorted, numPairs, r->tileBits + (padded ? 1 : 0),
-        r->d_runTileId, r->d_runCount, r->d_numRuns,
-        r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes, stream);
-
     // The run count stays on the device: scanning up to its upper bound gives the
     // same offsets for the valid runs, and the expand kernel reads the real count.
     const unsigned int maxRuns = std::min(numPairs, (unsigned int)r->totalTiles + (padded ? 1u : 0u));
-    CUDA_LOG(cub::DeviceScan::ExclusiveSum(r->d_tempScan, r->tempScanBytes,
-        r->d_runCount, r->d_runStart, maxRuns, stream));
-    nvtxRangePop();
 
-    nvtxRangePushA(spheres ? "Sphere: Tiled Raster" : "Cylinder: Tiled Raster");
+    {
+        NvtxRange range(spheres ? "Sphere: Sort+RLE" : "Cylinder: Sort+RLE");
+        sortPairsAndEncodeRuns(
+            r->d_pairs, r->d_pairsSorted, numPairs, r->tileBits + (padded ? 1 : 0),
+            r->d_runTileId, r->d_runCount, r->d_numRuns,
+            r->d_tempSort, r->tempSortBytes, r->d_tempRle, r->tempRleBytes, stream);
+        CUDA_LOG(cub::DeviceScan::ExclusiveSum(r->d_tempScan, r->tempScanBytes,
+            r->d_runCount, r->d_runStart, maxRuns, stream));
+    }
+
+    NvtxRange range(spheres ? "Sphere: Tiled Raster" : "Cylinder: Tiled Raster");
     cudaMemsetAsync(r->d_wgTotalCount, 0, sizeof(unsigned int), stream);
     launchExpandWorkGroups(r->d_runTileId, r->d_runCount, r->d_runStart, r->d_numRuns,
         maxRuns, r->d_wgTileId, r->d_wgEntityStart, r->d_wgEntityCount,
@@ -205,7 +205,6 @@ void launchTiledStages(BinningResources* r, unsigned int numPairs, bool padded,
             r->d_wgEntityStart, r->d_wgEntityCount, r->d_wgTotalCount, maxGroups,
             d_visibility, caps, stream);
     }
-    nvtxRangePop();
 }
 
 namespace {
@@ -215,13 +214,12 @@ void launchSmallRaster(BinningResources* r, unsigned int count, const glm::vec4*
                        cudaStream_t stream)
 {
     const bool spheres = r->type == PrimitiveType::Sphere;
-    nvtxRangePushA(spheres ? "Sphere: Small Raster" : "Cylinder: Small Raster");
+    NvtxRange range(spheres ? "Sphere: Small Raster" : "Cylinder: Small Raster");
     if (spheres)
         launchSmallSphereRaster(d_spheres, r->d_smallIndices, r->d_counters, count, d_visibility, stream);
     else
         launchSmallCylinderRaster(d_cylinders, d_spheres, r->d_smallIndices, r->d_counters, count,
                                   d_visibility, caps, stream);
-    nvtxRangePop();
 }
 
 }  // namespace

@@ -15,7 +15,20 @@
 #include "ux/camera.h"
 
 #include "../../kernels/hybrid_binning/hybrid_binning_types.h"
+#include "../../kernels/hybrid_binning/nvtx_range.h"
 #include "../../kernels/hybrid_binning/raster_kernels.cuh"
+
+NvtxRange::NvtxRange(const char* name)
+{
+    nvtxRangePushA(name);
+    PF_PUSH_CUDA(name);
+}
+
+NvtxRange::~NvtxRange()
+{
+    PF_POP();
+    nvtxRangePop();
+}
 
 namespace hybrid
 {
@@ -24,21 +37,6 @@ static_assert(render::NO_ENTITY == 0xFFFFFFFFu, "resolve.cu writes this value di
 
 namespace
 {
-
-/** A pass for the profiler and for the NVIDIA tools (NVTX). */
-struct NvtxRange
-{
-    explicit NvtxRange(const char* name)
-    {
-        nvtxRangePushA(name);
-        PF_PUSH_CUDA(name);
-    }
-    ~NvtxRange()
-    {
-        PF_POP();
-        nvtxRangePop();
-    }
-};
 
 void fillRayCamera(rc::RayCamera& ray, Camera& camera, const glm::mat4& view, int width, int height)
 {
