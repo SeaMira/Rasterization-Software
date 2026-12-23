@@ -58,6 +58,28 @@ exact commit.
   not in the pool, so not drawn), `ooc_blocks_resident`, and the totals of blocks uploaded, evicted, dropped and prefetched. The
   hit rate is 1 − missing / wanted. They are known one to three frames after the frame they describe.
 
+## Which core ran each group
+
+`RS_PROFILE_SM=512` (MiB of room for the records; any other text means 256) also records, for every workgroup of the compute
+shaders (snd, fst, std) and every block of the hybrid kernels, which SM ran it and when it started and ended:
+
+```powershell
+$env:RS_PROFILE = 'D:/somewhere/snd-sm'; $env:RS_PROFILE_SM = '512'
+./bin/snd_parallel/gpu_cull/snd_gpu_cylinders.exe --config <scene.json> --frames 60 --warmup 10
+python -m rastersoft_profiler sm --images D:/somewhere/img D:/somewhere/snd-sm
+```
+
+`sm` fails if a group is missing or appears twice. For each pass it gives `busy` (share of the GPU, all SMs, with a group
+running), `imbalance` (the busiest SM over the average one), the median time of a group and `spread` (99th percentile over the
+median). `--images` draws the cost of each group; in snd each group is a tile of the image.
+
+* OpenGL needs nothing more: the shaders are rewritten when they are compiled.
+* The hybrid kernels start with `PF_SM_KERNEL();` (`render/profiling_sm.cuh`). Those lines are compiled only with
+  `verification/build.ps1 -ProfilerSm` (`-DRASTER_PROFILER_SM=ON`): compiled but not recording, they made `resolveKernel` 16 %
+  slower. Use that build only to record by SM.
+* Passes of a few microseconds get much slower while recording by SM (up to twice); long passes change less than 1 %. Take
+  times from another run.
+
 ## Saved poses
 
 F8, or the button of the section "Saved poses", adds the current pose to `media/checkpoints.csv` in any pipeline. It needs
@@ -80,6 +102,7 @@ NVTX ranges of the CUDA pipelines already contain one.
 
 | State | What is left in the program |
 |---|---|
-| `RASTER_PROFILER=OFF` (default) | Nothing: `python verification/check_profiler_off.py` compares the object files with those of a copy without marks, byte by byte |
+| `RASTER_PROFILER=OFF` (default) | Nothing: `python verification/check_profiler_off.py` compares the object files with those of a copy without marks, byte by byte (for the CUDA files that nvcc never compiles twice the same, their machine code) |
 | `ON`, without `RS_PROFILE` | One flag read at each end of a mark |
 | `ON`, with `RS_PROFILE` | A thread that reads the sensors (not noticeable). OpenGL: two GPU clock queries per pass. CUDA: CUPTI, which adds from 0.01 ms (out-of-core) to 0.2 ms (hybrid) |
+| `RS_PROFILE_SM` | Each group writes 48 bytes at its end and waits at one barrier at its beginning: +0.6 % in a frame of snd, +3.8 % in the hybrid, up to twice in passes of a few microseconds |

@@ -12,6 +12,7 @@
 #include "common/graph_buckets.h"
 #include "binning_graph.cuh"
 #include "raster_kernels.cuh"
+#include "render/profiling_sm.cuh"
 
 namespace {
 
@@ -23,6 +24,7 @@ __global__ void padPairsKernel(const BinningCounters* __restrict__ counters,
                                unsigned long long* __restrict__ pairs, unsigned int size,
                                unsigned int invalidTile)
 {
+    PF_SM_KERNEL();
     const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= size || idx < counters->pairs) return;
     pairs[idx] = (unsigned long long)invalidTile << 32;
