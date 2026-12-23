@@ -38,3 +38,8 @@ endif()
 if(BUILD_OPTIX_VERSION)
     add_subdirectory(cuda_optix)
 endif()
+
+# Todas las versiones en una sola ventana. Va al final porque usa las anteriores.
+if(BUILD_SEQUENTIAL_VERSION AND BUILD_FST_PARALLEL_VERSION AND BUILD_SND_PARALLEL_VERSION AND BUILD_STANDARD_VERSION)
+    add_subdirectory(molecular_viewer)
+endif()
