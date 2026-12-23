@@ -137,6 +137,33 @@ Comprobado en el programa real, en un equipo con dos NVMe (C:, S:) y uno mecáni
 Los cambios se hicieron con `--toggle disk=D:`, que llama a lo mismo que la lista del panel. La lista y el botón de borrar no se
 probaron con el ratón.
 
+### ¿Y cuántos hilos en un disco mecánico?
+
+Los 32 hilos se eligieron con un NVMe. En un disco mecánico hay una sola cabeza que se mueve, y leer muchas cosas a la vez podría
+empeorar. Se midió en D: con 64 cápsides (156 millones de átomos, 3,3 GB) y la caché vaciada, tres pasadas intercaladas de 12.000
+cuadros por valor:
+
+| hilos | bloques cargados por pasada | bloques que faltan (media) por pasada | cuadros de más de 16,7 ms |
+|---|---|---|---|
+| 1 | 14.514 / 14.382 / 14.775 | 3.179 / 3.216 / 3.245 | 1 / 4 / 6 |
+| 4 | 13.835 / 13.413 / 7.650 | 3.142 / 3.200 / 3.865 | 7 / 13 / 4 |
+| 8 | 14.946 / 14.542 / 14.532 | 3.084 / 3.127 / 3.102 | 6 / 13 / 9 |
+| 16 | 17.257 / 15.082 / 15.659 | 2.980 / 3.203 / 3.122 | 5 / 8 / 13 |
+| **32** | **18.631 / 18.068 / 18.483** | 3.062 / 3.146 / 3.150 | 11 / 14 / 12 |
+
+* **32 hilos no empeoran la carga: leen un 25 % más que 8.** Lo probable es que el disco ordene las peticiones que tiene a la vez para
+  mover menos la cabeza *(no comprobado)*.
+* **Pero no arregla nada**: faltan unos 3.100 bloques de media con cualquier valor. La mediana del cuadro es de 1,1 a 1,3 ms en todos.
+* Con 32 hay unos 12 cuadros lentos de 12.000, y con 1 hilo unos 4. Son pocos y varían mucho; no se buscó la causa.
+* El programa **no elige los hilos según el disco**: se quedan los 32 para todos.
+
+El límite es otro. Se leen unos 1.000 bloques sueltos por segundo, unos 11 MB/s. Un disco así da mucho más si lee
+seguido, así que lo que podría ayudar es leer de una vez bloques vecinos, no añadir hilos. Mientras tanto, para una escena que no
+cabe en la memoria de bloques hace falta un SSD.
+
+La tercera pasada de 4 hilos cargó la mitad que las otras dos y no se sabe por qué. Otros
+programas del equipo compilaban o usaban la GPU entre pasadas.
+
 ## ¿La imagen es la correcta?
 
 Con la cámara quieta y todo cargado, el resultado tiene que ser idéntico al de antes:
@@ -152,7 +179,7 @@ Pasan las 16 pruebas unitarias; `test_data_disk` es nueva.
 
 ## Límites
 
-* 32 hilos y 1.024 bloques solo se midieron en un NVMe. En un disco mecánico se probaron 8 hilos (entrada 21), no 32.
+* En un solo disco mecánico y con una sola escena se probó de 1 a 32 hilos.
 * Detectar los discos solo funciona en Windows. En otro sistema se usa la carpeta de trabajo, como antes.
 * Con más bloques por cuadro, la memoria intermedia pasa de 7 a 31 MB.
 
@@ -163,4 +190,6 @@ DATA=<carpeta con parts_blocks.bin> bash docs/bitacora/23-material/vuelo_frio.sh
 python docs/bitacora/23-material/vuelo_resumen.py ahora
 # sin las técnicas nuevas y con los límites de antes:
 DATA=... bash docs/bitacora/23-material/vuelo_frio.sh ninja-release antes "'--toggle','stand_ins,prefetch_around'" io_threads=8
+# hilos en un disco mecánico (la primera vez prepara la escena; 3J3Q.cif.gz va en assets/molecules):
+DATA=<carpeta en el disco mecánico> bash docs/bitacora/23-material/hilos_mecanico.sh ninja-release hd_32 32
 ```
