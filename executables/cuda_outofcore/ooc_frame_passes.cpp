@@ -76,12 +76,10 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
 OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox)
 {
     OocRasterConstants cst{};
-    cst.view = camera.getView();
     cst.proj = camera.getProjection();
     cst.screenWidth  = width;
     cst.screenHeight = height;
     cst.nearPixels = nearTiles ? kNearPixels : std::numeric_limits<int>::max();
-    cst.boxPad = exactBox ? OOC_EXACT_BOX_PAD : 1.0f;
     cst.farPlane  = camera.getFar();
 
     // ray(px, py) = rayStart + (px + 0.5) * dx + (py + 0.5) * dy, in camera space
@@ -99,7 +97,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     const glm::vec3 corner10 = glm::normalize( halfFovTan * ray.right - fovTan * ray.up + ray.front);
     const glm::vec3 corner01 = glm::normalize(-halfFovTan * ray.right + fovTan * ray.up + ray.front);
 
-    const glm::mat3 viewRot = glm::mat3(cst.view);
+    const glm::mat3 viewRot = glm::mat3(camera.getView());
     const glm::vec3 c00 = viewRot * corner00;
     const glm::vec3 c10 = viewRot * corner10;
     const glm::vec3 c01 = viewRot * corner01;
@@ -108,6 +106,14 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     ray.dx = (c10 - c00) / static_cast<float>(width);
     ray.dy = (c01 - c00) / static_cast<float>(height);
     ray.pxScale = 2.0f * fovTan / static_cast<float>(height);
+    cst.boxPad = exactBox ? oocExactBoxPad(ray.pxScale) : 1.0f;
+
+    // The view matrix takes the front from (position + front) - position. Far from the origin that
+    // rounding turns it by several hundredths of a pixel, and the rays above carry the turn. The box of a
+    // sphere has to be where its rays are, so its camera space is the one those rays really have:
+    // a ray is basis * viewRot * corner, and the corners are written in the basis.
+    const glm::dmat3 basis(glm::dvec3(ray.right), glm::dvec3(ray.up), -glm::dvec3(ray.front));
+    cst.rayView = glm::mat3(glm::inverse(basis) * glm::inverse(basis * glm::dmat3(viewRot)));
     return cst;
 }
 

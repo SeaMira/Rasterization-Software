@@ -67,7 +67,8 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
     // Raster and resolve must agree on the radius (thin spheres are widened to ~1 px).
     const float rad = rc::effectiveSphereRadius(cam, pos, atom.w);
 
-    const glm::vec3 c = glm::vec3(oocRasterCst.view * glm::vec4(pos, 1.0f));
+    const glm::vec3 toCenter = pos - cam.position;
+    const glm::vec3 c = oocRasterCst.rayView * toCenter;
 
     float sxMin, sxMax, syMin, syMax;
     if (!rc::sphereSlopes(c, rad, sxMin, sxMax, syMin, syMax)) return false;
@@ -88,8 +89,9 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
     const int screenMaxX = min(W, __float2int_ru(fmaf(maxX, 0.5f, 0.5f) * W));
     const int screenMaxY = min(H, __float2int_ru(fmaf(maxY, 0.5f, 0.5f) * H));
 
-    // A little less than the exact value, so that rounding never hides a hit.
-    const float nearest = fmaxf(0.0f, -c.z - rad - 1e-4f * (fabsf(c.z) + rad));
+    // View depth as the hits have it, a little less than the exact value, so that rounding never hides one.
+    const float centerDepth = glm::dot(toCenter, cam.front);
+    const float nearest = fmaxf(0.0f, centerDepth - rad - 1e-4f * (fabsf(centerDepth) + rad));
     if ((screenMaxX - screenMinX) * (screenMaxY - screenMinY) > oocRasterCst.nearPixels) {
         const unsigned int slot = atomicAdd(nearCount, 1u);
         if (slot < OOC_NEAR_CAPACITY) {

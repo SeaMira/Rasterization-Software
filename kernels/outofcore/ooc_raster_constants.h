@@ -27,21 +27,29 @@ constexpr unsigned int OOC_NEAR_CAPACITY = 1u << 16;
 constexpr int OOC_NEAR_TILE = 16;
 
 /**
- * A pixel belongs to a sphere when its center does, half a pixel inside its border. The hundredth is
- * a margin for rounding.
+ * Pixels added to each side of a sphere to keep only the pixels whose center can be inside: a pixel
+ * belongs to a sphere when its center does, half a pixel inside its border. The rest is for rounding: the
+ * ray subtracts two squared distances, so near the border of a sphere of about a pixel it is wrong by some
+ * ulp / pxScale^2 pixels (pxScale: size of a pixel at distance 1), whatever the distance. Measured: 0.16 at
+ * 1024 pixels of height and 0.4 at 2048 lose no hit.
  */
-constexpr float OOC_EXACT_BOX_PAD = -0.5f + 0.01f;
+inline float oocExactBoxPad(float pxScale)
+{
+    constexpr float ulp = 5.96e-8f;
+    const float rounding = 0.01f + 1.75f * ulp / (pxScale * pxScale);
+    return rounding < 1.5f ? rounding - 0.5f : 1.0f;
+}
 
 /** Uploaded once per frame to the __constant__ block of visibility_ooc.cu. */
 struct OocRasterConstants {
-    glm::mat4 view;
+    glm::mat3 rayView;  ///< From the camera position to the camera space of the rays (see makeRasterConstants)
     glm::mat4 proj;
     rc::RayCamera camera;
     int       screenWidth;
     int       screenHeight;
     int       nearPixels;  ///< Boxes with more pixels go to the list of near spheres.
     /** Pixels added to each side of the exact extent of a sphere before it is rounded outwards to whole
-     *  pixels: 1, or OOC_EXACT_BOX_PAD to keep only the pixels whose center can be inside. */
+     *  pixels: 1, or oocExactBoxPad() to keep only the pixels whose center can be inside. */
     float     boxPad;
     float     farPlane;  ///< View depth reported where nothing was drawn.
 };
