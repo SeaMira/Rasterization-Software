@@ -83,7 +83,8 @@ private:
     {
         CudaEvent done;
         PinnedBuffer<unsigned int> counters;     ///< filtered, missing, active atoms, drawn atoms,
-                                                 ///< and for a graph frame visible blocks, LOD atoms
+                                                 ///< and for a graph frame visible blocks, LOD atoms;
+                                                 ///< the last one, nodes drawn with proxies
         PinnedBuffer<unsigned int> filteredIds;  ///< Blocks the frame wanted to draw
         unsigned int listCopied = 0;             ///< Entries of filteredIds that were copied
         glm::vec3 eye{0.0f};                     ///< Camera position, for the streaming priorities
@@ -92,6 +93,7 @@ private:
         unsigned int lodCount = 0;
         bool streamed = false;                   ///< Counters and lists above were read back
         bool graph = false;                      ///< numVisible and lodCount are only known once it is done
+        bool culledProxies = false;              ///< The count of drawn nodes was read back
         bool cameraStatic = false;
         bool culledInView = false;               ///< Its list was culled against the depth of this same view
         unsigned int viewId = 0;
@@ -127,6 +129,8 @@ private:
     }
     HizView hizView() const;
     DrawSource drawSource() const;
+    /** The far nodes pass the HiZ: it is on, the method has two phases and the scene has enough of them. */
+    bool cullsProxies() const;
     static bool needsHiz(OocOcclusionMethod method)
     {
         return method == OocOcclusionMethod::HIZ || method == OocOcclusionMethod::HIZ_PROBABILISTIC ||
@@ -137,6 +141,7 @@ private:
     /** Near spheres by screen tiles, or each by one thread like the others. */
     void setNearTiles(bool on);
     void setDepthFirst(bool on);
+    void setProxyOcclusion(bool on);
     void setStandIns(bool on);
     /** Moves the block file to the disk @p name (empty: automatic) and prepares the scene again there. */
     void chooseDataDisk(const std::string& name);
@@ -179,6 +184,7 @@ private:
     bool m_prefetchOn = true;
     bool m_nearTiles = true;
     bool m_exactBox = true;      ///< Test only the pixels whose center can be inside the sphere
+    bool m_proxyOcclusion = true;  ///< Far nodes pass the two-phase HiZ like the blocks
     bool m_depthFirst = true;    ///< Read the depth of a pixel before its ray is made
     std::vector<DataDisk> m_disks;
     std::string m_dataDir;       ///< Folder of the block file
@@ -221,6 +227,7 @@ private:
     unsigned int m_viewId = 0;          ///< Changes whenever the camera moves
     bool m_hasViewCount = false;        ///< m_viewCount holds the list size of a frame with nothing missing
     unsigned int m_viewCount = 0;
+    unsigned int m_viewLodNodes = 0;    ///< The same for the nodes drawn with proxies
     glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
     unsigned int m_lastNumVisible = 0;  ///< Upper bound of the length of the last list

@@ -134,7 +134,7 @@ static_assert(offsetof(OocBlockMetadata, aabbMax) == offsetof(OocBlockMetadata, 
  */
 struct OocOctreeNode {
     glm::vec3 aabbMin;
-    float     _pad0;
+    float     lodRadius;       ///< Largest radius of its proxies: they stick out of the box. Set when it goes to the GPU
     glm::vec3 aabbMax;
     int32_t   lodOffset;       ///< Offset into LOD atom buffer (-1 = no LOD)
 

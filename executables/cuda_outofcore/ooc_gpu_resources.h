@@ -62,6 +62,8 @@ struct GpuResources
     DeviceBuffer<unsigned int> standIn;  ///< Per block, the proxy drawn until it arrives
     DeviceBuffer<unsigned int> lodNodes, lodNodeCount;
     DeviceBuffer<unsigned int> lodActiveCount;  ///< Proxies of those nodes
+    /** With the HiZ test of the proxies: nodes to draw, nodes hidden in the first phase, and where its list ended. */
+    DeviceBuffer<unsigned int> lodDrawn, lodDrawnCount, lodRejected, lodRejectedCount, lodFirstPhaseCount;
 
     int maxBlocks        = 0;  ///< Of the scene
     int maxVisibleBlocks = 0;  ///< Room of the lists of blocks
@@ -70,8 +72,8 @@ struct GpuResources
     int lodTotalAtoms    = 0;
     std::vector<unsigned int> levelNodes;  ///< Nodes per level: the most each step of the traversal visits
 
-    /** Allocates and uploads (the copies are synchronous). */
-    void create(const PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method);
+    /** Allocates and uploads (the copies are synchronous). Sets OocOctreeNode::lodRadius in @p prep. */
+    void create(PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method);
     /**
      * Gives the lists of blocks room for @p visibleBlocks (at most the scene) and the buffers that
      * @p method needs. What they held is lost, and the GPU must be idle.

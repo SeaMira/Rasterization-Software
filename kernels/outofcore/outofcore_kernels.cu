@@ -331,6 +331,42 @@ __device__ inline glm::vec3 aabbCorner(glm::vec3 bmin, glm::vec3 bmax, int i) {
     };
 }
 
+/**
+ * Screen rectangle of a box in pixels, clamped to the screen, and its closest view depth: 0 when the box
+ * reaches the camera plane, which has no usable depth range and is never culled by HiZ.
+ */
+__device__ inline float projectBox(glm::vec3 bmin, glm::vec3 bmax, glm::vec2& smin, glm::vec2& smax)
+{
+    const float sw = static_cast<float>(oocCst.screenWidth);
+    const float sh = static_cast<float>(oocCst.screenHeight);
+    smin = glm::vec2(sw, sh);
+    smax = glm::vec2(0.0f, 0.0f);
+
+    // For a perspective projection clip.w is the view depth, and it is linear, so the minimum is at a corner.
+    float minView = INFINITY;
+    int validCorners = 0;
+
+    for (int i = 0; i < 8; i++)
+    {
+        glm::vec3 corner = aabbCorner(bmin, bmax, i);
+        glm::vec4 clip = oocCst.viewProj * glm::vec4(corner, 1.0f);
+        if (clip.w > 0.1f)
+        {
+            float iw = 1.0f / clip.w;
+            float sx = fminf(fmaxf((clip.x * iw * 0.5f + 0.5f) * sw, 0.0f), sw);
+            float sy = fminf(fmaxf((clip.y * iw * 0.5f + 0.5f) * sh, 0.0f), sh);
+            smin.x = fminf(smin.x, sx);
+            smin.y = fminf(smin.y, sy);
+            smax.x = fmaxf(smax.x, sx);
+            smax.y = fmaxf(smax.y, sy);
+
+            minView = fminf(minView, clip.w);
+            validCorners++;
+        }
+    }
+    return validCorners == 8 ? minView : 0.0f;
+}
+
 __global__ void computeBlockDepthAreaKernel(
     const OocBlockMetadata* __restrict__ blockMeta,
     const unsigned int*     __restrict__ visibleBlockIds,
@@ -348,31 +384,8 @@ __global__ void computeBlockDepthAreaKernel(
 
     float sw = static_cast<float>(oocCst.screenWidth);
     float sh = static_cast<float>(oocCst.screenHeight);
-    glm::vec2 smin(sw, sh), smax(0.0f, 0.0f);
-
-    // Closest view depth of the AABB. For a perspective projection clip.w is the
-    // view depth, and it is linear, so the minimum is at a corner.
-    float minView = INFINITY;
-    int validCorners = 0;
-
-    for (int i = 0; i < 8; i++)
-    {
-        glm::vec3 corner = aabbCorner(bm.aabbMin, bm.aabbMax, i);
-        glm::vec4 clip = oocCst.viewProj * glm::vec4(corner, 1.0f);
-        if (clip.w > 0.1f)
-        {
-            float iw = 1.0f / clip.w;
-            float sx = fminf(fmaxf((clip.x * iw * 0.5f + 0.5f) * sw, 0.0f), sw);
-            float sy = fminf(fmaxf((clip.y * iw * 0.5f + 0.5f) * sh, 0.0f), sh);
-            smin.x = fminf(smin.x, sx);
-            smin.y = fminf(smin.y, sy);
-            smax.x = fmaxf(smax.x, sx);
-            smax.y = fmaxf(smax.y, sy);
-
-            minView = fminf(minView, clip.w);
-            validCorners++;
-        }
-    }
+    glm::vec2 smin, smax;
+    const float minView = projectBox(bm.aabbMin, bm.aabbMax, smin, smax);
 
     float aabbArea = fmaxf(0.0f, smax.x - smin.x) * fmaxf(0.0f, smax.y - smin.y);
     aabbArea = fminf(aabbArea, sw * sh);
@@ -393,8 +406,7 @@ __global__ void computeBlockDepthAreaKernel(
     info.screenMaxX    = smax.x;
     info.screenMaxY    = smax.y;
     info.atomCount     = bm.atomCount;
-    // A box that reaches the camera plane has no usable depth range: never culled by HiZ.
-    info.minViewDepth  = (validCorners == 8) ? minView : 0.0f;
+    info.minViewDepth  = minView;
     depthInfo[idx]     = info;
 }
 
@@ -687,6 +699,48 @@ extern "C" void launchHizRetest(
     hizRetestKernel<<<(bound + 255) / 256, 256, 0, stream>>>(
         d_depthInfo, d_rejected, d_rejectedCount, hizTexture, hizWidth, hizHeight,
         d_filteredBlockIds, d_filteredCount);
+}
+
+/**
+ * The HiZ test for the nodes drawn with their proxies: the ones it does not hide go to @p drawn and the
+ * others to @p rejected (null in the second phase, which reads the rejected ones of the first).
+ */
+__global__ void lodNodesHizKernel(
+    const OocOctreeNode* __restrict__ octree,
+    const unsigned int*  __restrict__ nodes,
+    const unsigned int*  __restrict__ d_count,
+    cudaTextureObject_t               hizTexture,
+    int                               hizWidth,
+    int                               hizHeight,
+    unsigned int*        __restrict__ drawn,
+    unsigned int*        __restrict__ drawnCount,
+    unsigned int*        __restrict__ rejected,
+    unsigned int*        __restrict__ rejectedCount)
+{
+    const unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= *d_count) return;
+
+    const unsigned int id = nodes[idx];
+    const OocOctreeNode& node = octree[id];
+    glm::vec2 smin, smax;
+    OocBlockDepthInfo box;
+    box.minViewDepth = projectBox(node.aabbMin - node.lodRadius, node.aabbMax + node.lodRadius, smin, smax);
+    box.screenMinX = smin.x;
+    box.screenMinY = smin.y;
+    box.screenMaxX = smax.x;
+    box.screenMaxY = smax.y;
+    if (!hiddenByHiz(box, hizTexture, hizWidth, hizHeight)) drawn[atomicAdd(drawnCount, 1u)] = id;
+    else if (rejected) rejected[atomicAdd(rejectedCount, 1u)] = id;
+}
+
+extern "C" void launchLodNodesHiz(
+    const OocOctreeNode* d_octree, const unsigned int* d_nodes, const unsigned int* d_count, unsigned int bound,
+    cudaTextureObject_t hizTexture, int hizWidth, int hizHeight, unsigned int* d_drawn, unsigned int* d_drawnCount,
+    unsigned int* d_rejected, unsigned int* d_rejectedCount, cudaStream_t stream)
+{
+    if (bound == 0) return;
+    lodNodesHizKernel<<<(bound + 255) / 256, 256, 0, stream>>>(
+        d_octree, d_nodes, d_count, hizTexture, hizWidth, hizHeight, d_drawn, d_drawnCount, d_rejected, d_rejectedCount);
 }
 
 extern "C" void launchHizOcclusionCull(

@@ -129,7 +129,7 @@ void OutOfCoreRenderer::allocateFrameRecords()
 {
     PF_MEMORY("counters");
     for (FrameRecord& frame : m_frames) {
-        frame.counters.allocate(6);
+        frame.counters.allocate(7);
         frame.filteredIds.allocate(static_cast<std::size_t>(m_gpu.maxVisibleBlocks));
     }
 }
@@ -300,6 +300,14 @@ HizView OutOfCoreRenderer::hizView() const
     return view;
 }
 
+bool OutOfCoreRenderer::cullsProxies() const
+{
+    // With few nodes there is little to hide, and the two extra steps of the graph cost 0.03 ms.
+    constexpr int kFewNodes = 4096;
+    return m_proxyOcclusion && m_gpu.maxLodNodes >= kFewNodes &&
+           m_config.occlusionMethod == OocOcclusionMethod::HIZ_TWO_PHASE && hizView().texture != 0;
+}
+
 DrawSource OutOfCoreRenderer::drawSource() const
 {
     DrawSource source;
@@ -313,6 +321,7 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.depthFirst = m_depthFirst;
     source.firstProxy = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
     source.standIns = m_standIns;
+    source.cullProxies = cullsProxies();
     return source;
 }
 
@@ -322,7 +331,10 @@ void OutOfCoreRenderer::setOcclusionMethod(OocOcclusionMethod method)
     waitIdle();
     m_graphs.reset();  // they hold the passes of the old method
     m_config.occlusionMethod = method;
-    if (m_ready) m_gpu.resizeLists(m_gpu.maxVisibleBlocks, method);
+    if (m_ready) {
+        m_gpu.resizeLists(m_gpu.maxVisibleBlocks, method);
+        cudaMemsetAsync(m_gpu.lodFirstPhaseCount.get(), 0, sizeof(unsigned int), m_stream.get());
+    }
     m_useHiz = needsHiz(method);
     // No frame kept the HiZ up to date with the other methods: rebuild it from the last picture.
     updateHiz(hizView(), m_visibility.get(), m_stream.get());
@@ -335,6 +347,17 @@ void OutOfCoreRenderer::setNearTiles(bool on)
     waitIdle();
     m_graphs.reset();  // they hold, or lack, the pass
     m_nearTiles = on;
+}
+
+void OutOfCoreRenderer::setProxyOcclusion(bool on)
+{
+    if (on == m_proxyOcclusion) return;
+    waitIdle();
+    m_graphs.reset();  // they hold, or lack, the passes
+    m_proxyOcclusion = on;
+    if (m_ready)  // without the test the whole list is drawn at once
+        cudaMemsetAsync(m_gpu.lodFirstPhaseCount.get(), 0, sizeof(unsigned int), m_stream.get());
+    resetTemporalState();  // the two ways draw from different lists
 }
 
 void OutOfCoreRenderer::setDepthFirst(bool on)
@@ -483,9 +506,11 @@ void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int nu
         m_hasViewCount = false;
         return;
     }
-    m_listSettled = m_hasViewCount && numFiltered == m_viewCount;
+    const unsigned int lodNodes = record.culledProxies ? record.counters[6] : 0;
+    m_listSettled = m_hasViewCount && numFiltered == m_viewCount && lodNodes == m_viewLodNodes;
     m_hasViewCount = true;
     m_viewCount = numFiltered;
+    m_viewLodNodes = lodNodes;
 }
 
 void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& options)
@@ -578,6 +603,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             } else {
                 // The list already holds both phases: the second one has nothing to add.
                 cudaMemsetAsync(m_gpu.rejectedCount.get(), 0, sizeof(unsigned int), stream);
+                if (cullsProxies()) cudaMemsetAsync(m_gpu.lodRejectedCount.get(), 0, sizeof(unsigned int), stream);
             }
             // The host work below overlaps with the culling on the GPU.
             consumeFinishedFrames(false);
@@ -632,22 +658,31 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
             nvtxRangePop();
 
             cullByOcclusion(m_gpu, m_config.occlusionMethod, hiz, record.numVisible, stream);
+            if (drawSource().cullProxies) {
+                resetProxyLists(m_gpu, stream);
+                cullProxies(m_gpu, hiz, lodNodes, stream);
+            }
             if (hiz.texture == 0) m_listSettled = true;  // it does not depend on any depth
         }
 
         if (!graphFrame) {
             // Make the uploaded blocks resident: the stream waits for the copy, not the host.
             m_streaming.publishUploads(stream);
-            resetDrawCounters(m_gpu, stream);
             const DrawSource source = drawSource();
+            resetDrawCounters(m_gpu, source, stream);
             rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
             rasterizeLod(m_gpu, source, lodNodes, m_visibility.get(), stream);
             rasterizeNear(m_gpu, source, m_visibility.get(), stream);
-            if (twoPhase && !reuseList && listBound > 0) {
+            if (twoPhase && !reuseList && (listBound > 0 || (source.cullProxies && lodNodes > 0))) {
                 beginSecondPhase(m_gpu, hiz, m_visibility.get(), stream);
                 testRejected(m_gpu, hiz, listBound, stream);
                 rasterizeBlocks(m_gpu, source, listBound, m_visibility.get(), stream);
                 rasterizeNear(m_gpu, source, m_visibility.get(), stream);
+                if (source.cullProxies && lodNodes > 0) {
+                    testRejectedProxies(m_gpu, hiz, lodNodes, stream);
+                    rasterizeLod(m_gpu, source, lodNodes, m_visibility.get(), stream);
+                    rasterizeNear(m_gpu, source, m_visibility.get(), stream);
+                }
                 hizUpdated = true;
             }
         }
@@ -693,6 +728,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     if (record.streamed) {
         cudaMemcpyAsync(&record.counters[0], m_gpu.filteredCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
         cudaMemcpyAsync(&record.counters[1], m_gpu.missingCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
+        record.culledProxies = cullsProxies();
+        if (record.culledProxies)
+            cudaMemcpyAsync(&record.counters[6], m_gpu.lodDrawnCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
         cudaMemcpyAsync(&record.counters[2], m_gpu.activeCount.get(), sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
         cudaMemcpyAsync(record.filteredIds.get(), m_gpu.filteredBlockIds.get(),
                         record.listCopied * sizeof(unsigned int), cudaMemcpyDeviceToHost, stream);
@@ -746,6 +784,8 @@ bool OutOfCoreRenderer::toggleOption(const std::string& name)
         setNearTiles(!m_nearTiles);
     } else if (name == "exact_box") {
         m_exactBox = !m_exactBox;
+    } else if (name == "proxy_occlusion") {
+        setProxyOcclusion(!m_proxyOcclusion);
     } else if (name == "depth_first") {
         setDepthFirst(!m_depthFirst);
     } else if (name.rfind("disk=", 0) == 0) {
@@ -822,6 +862,8 @@ void OutOfCoreRenderer::drawGui()
     bool nearTiles = m_nearTiles;
     if (ImGui::Checkbox("Draw near spheres by tiles", &nearTiles)) setNearTiles(nearTiles);
     ImGui::Checkbox("Test only the pixels inside a sphere", &m_exactBox);
+    bool proxyOcclusion = m_proxyOcclusion;
+    if (ImGui::Checkbox("Occlusion of far nodes (two-phase HiZ)", &proxyOcclusion)) setProxyOcclusion(proxyOcclusion);
     bool depthFirst = m_depthFirst;
     if (ImGui::Checkbox("Read the depth before the ray", &depthFirst)) setDepthFirst(depthFirst);
     bool standIns = m_standIns;

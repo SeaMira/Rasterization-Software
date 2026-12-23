@@ -45,6 +45,7 @@ struct DrawSource
     bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
     bool depthFirst = true;     ///< Skip a pixel that already has something nearer before making its ray
     unsigned int firstProxy = 0;  ///< Atoms the pool can hold; proxy i of the scene has the index firstProxy + i
+    bool cullProxies = false;    ///< Far nodes pass the HiZ in two phases too (needs that method and a HiZ)
     bool standIns = true;            ///< Draw the proxy of a block that is not in the pool yet
 };
 
@@ -71,8 +72,18 @@ void traverseOctree(const GpuResources& gpu, const unsigned int* oneOnHost, cuda
 void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const HizView& hiz,
                      unsigned int bound, cudaStream_t stream);
 
+/** Empties the two lists that cullProxies() fills. */
+void resetProxyLists(const GpuResources& gpu, cudaStream_t stream);
+/**
+ * Splits gpu.lodNodes into what the HiZ of the previous frame leaves in view (gpu.lodDrawn) and the rest
+ * (gpu.lodRejected). Only with source.cullProxies; @p bound, in nodes, sizes the launch.
+ */
+void cullProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream);
+/** Second phase of the above, after the near spheres of the blocks were drawn: adds to gpu.lodDrawn the rejected nodes that the new HiZ does not hide. */
+void testRejectedProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream);
+
 /** Zeroes the counters that the raster passes below fill. */
-void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream);
+void resetDrawCounters(const GpuResources& gpu, const DrawSource& source, cudaStream_t stream);
 
 /**
  * Rasterizes the resident blocks of the filtered list from entry *gpu.firstPhaseCount to its end.
@@ -87,7 +98,7 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
                    cudaStream_t stream);
 
 /**
- * Rasterizes the proxies of gpu.lodNodes, which are always resident. @p bound, in nodes, sizes the launch. The ones that
+ * Rasterizes the proxies of gpu.lodNodes, or of gpu.lodDrawn from entry *gpu.lodFirstPhaseCount on with source.cullProxies, which are always resident. @p bound, in nodes, sizes the launch. The ones that
  * cover many pixels are left for rasterizeNear().
  */
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
