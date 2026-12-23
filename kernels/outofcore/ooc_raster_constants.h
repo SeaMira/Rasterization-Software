@@ -31,7 +31,7 @@ constexpr int OOC_NEAR_TILE = 16;
  * belongs to a sphere when its center does, half a pixel inside its border. The rest is for rounding: the
  * ray subtracts two squared distances, so near the border of a sphere of about a pixel it is wrong by some
  * ulp / pxScale^2 pixels (pxScale: size of a pixel at distance 1), whatever the distance. 3.5 of them keep
- * every hit and 2.5 lose one in thousands (test_raycast), which are pixels that the sphere does not reach.
+ * every hit and 2.5 lose about one in a thousand (test_raycast), which are pixels that the sphere does not reach.
  */
 inline float oocExactBoxPad(float pxScale)
 {
