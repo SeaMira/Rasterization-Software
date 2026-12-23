@@ -241,8 +241,8 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
 {
     if (!source.nearTiles) return;
     Range range("Sphere Raster OOC near");
-    launchNearRaster(source.pool, gpu.nearSpheres.get(), gpu.nearCount.get(), source.width, source.height,
-                     visibility, gpu.rasterAtomCount.get(), stream);
+    launchNearRaster(source.pool, gpu.lodActiveAtoms.get(), source.firstLod, gpu.nearSpheres.get(),
+                     gpu.nearCount.get(), source.width, source.height, visibility, gpu.rasterAtomCount.get(), stream);
 }
 
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,
@@ -250,7 +250,7 @@ void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned in
 {
     Range range("Sphere Raster OOC LOD");
     launchLodRaster(gpu.lodActiveAtoms.get(), bound, gpu.lodActiveCount.get(), source.firstLod, visibility,
-                    gpu.rasterAtomCount.get(), stream);
+                    gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), stream);
 }
 
 void updateHiz(const HizView& hiz, const unsigned long long* visibility, cudaStream_t stream)

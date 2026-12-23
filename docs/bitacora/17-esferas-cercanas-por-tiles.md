@@ -60,9 +60,9 @@ Recorrido lento de la prueba de escala (448 copias del VIH, 21,9 GB en un disco 
 | antes | 1,79 | 5,58 | 6,79 | 205 | 390 | 61 % |
 | **por tiles** | **1,65** | **2,11** | **5,83** | **63** | **18** | **2 %** |
 
-Dentro de la cápside, el último tramo, la mediana baja de 5,27 a 1,68 ms. Los 18 cuadros lentos que quedan no son del raster:
-casi todos están fuera de las cápsides, y algunos salen en el mismo punto y con el mismo tiempo que antes (unos 39 ms). No se
-ha buscado la causa.
+Dentro de la cápside, el último tramo, la mediana baja de 5,27 a 1,68 ms. Los 18 cuadros lentos que quedan no son de los átomos:
+casi todos están fuera de las cápsides, y algunos salen en el mismo punto y con el mismo tiempo que antes (unos 39 ms). La
+causa, proxies enormes, se encontró y arregló en la [entrada 18](18-proxies-enormes.md).
 
 ### Qué aporta cada parte
 

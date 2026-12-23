@@ -1,6 +1,7 @@
 #include "outofcore/prefetch.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -15,7 +16,7 @@ Visibility classify(const OocOctreeNode& node, const glm::mat4& viewProj, float 
 {
     unsigned int outsideAll = 0x1Fu;  // left, right, bottom, top, behind
     bool behind = false;
-    glm::vec2 lo(1.0f), hi(-1.0f);
+    glm::vec2 lo(FLT_MAX), hi(-FLT_MAX);
     for (int i = 0; i < 8; i++) {
         const glm::vec4 corner((i & 1) ? node.aabbMax.x : node.aabbMin.x,
                                (i & 2) ? node.aabbMax.y : node.aabbMin.y,
@@ -27,13 +28,13 @@ Visibility classify(const OocOctreeNode& node, const glm::mat4& viewProj, float 
             behind = true;
             continue;
         }
-        const glm::vec2 p = glm::clamp(glm::vec2(c) / c.w, -1.0f, 1.0f);
+        const glm::vec2 p = glm::vec2(c) / c.w;  // not clamped, as in computeNodeAreaFraction()
         lo = glm::min(lo, p);
         hi = glm::max(hi, p);
     }
     if (outsideAll) return Visibility::Outside;
     if (node.childBaseIndex < 0 || node.lodCount == 0 || behind) return Visibility::Blocks;
-    const glm::vec2 size = glm::max(hi - lo, glm::vec2(0.0f)) * 0.5f;
+    const glm::vec2 size = (hi - lo) * 0.5f;
     return size.x * size.y < lodAreaThreshold ? Visibility::Proxies : Visibility::Blocks;
 }
 
