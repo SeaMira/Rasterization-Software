@@ -1,4 +1,4 @@
-# 26. Video en el celular por WebRTC (prueba)
+# 29. Video en el celular por WebRTC (prueba)
 
 Fecha: 2026-12-23. Código desechable, que no se subió (rama local `proto/version-switch`, carpeta `tools/webrtc_probe`). Los registros
 de la conexión tampoco se publican, porque describen el teléfono y la red de una persona. Salvo donde se dice
@@ -58,7 +58,7 @@ pérdida es total y breve, debe esperar y volver al nivel anterior.
 Los átomos pequeños en movimiento se comprimen muy mal. A la izquierda el original, al centro 5 Mb/s, a la derecha 20 Mb/s
 (recorte de 1080p a 60 cuadros por segundo):
 
-![Original, 5 y 20 Mb/s](26-material/original_5_20mbps.jpg)
+![Original, 5 y 20 Mb/s](29-material/original_5_20mbps.jpg)
 
 | Bitrate | PSNR media | Se ve |
 |---|---|---|
