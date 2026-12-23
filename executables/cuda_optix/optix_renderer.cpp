@@ -135,6 +135,7 @@ void OptixRenderer::setScene(const scene::SceneData& scene)
     waitForGpu();
     m_sphereCount = static_cast<int>(scene.spheres.size());
     m_cylinderCount = static_cast<int>(scene.cylinders.size());
+    PF_MEMORY("scene");
     upload(m_spheres, scene.spheres);
     upload(m_cylinders, scene.cylinders);
     m_colors.reset();
@@ -170,6 +171,7 @@ void OptixRenderer::resize(int width, int height)
     waitForGpu();
     m_width = (std::max)(width, 1);
     m_height = (std::max)(height, 1);
+    PF_MEMORY("screen");
     m_visibility.allocate(static_cast<std::size_t>(m_width) * m_height);
     m_color.create(GL_RGBA8, m_width, m_height);
     m_viewDepth.create(GL_R32F, m_width, m_height);

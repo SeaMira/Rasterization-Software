@@ -111,6 +111,7 @@ int HybridBinningRenderer::selectDevice()
 HybridBinningRenderer::HybridBinningRenderer(const SceneSettings&, bool forceNoSpheres, bool useGraph)
     : m_forceNoSpheres(forceNoSpheres), m_device(selectDevice()), m_useGraph(useGraph)
 {
+    PF_MEMORY("counters");
     for (GraphFrame& frame : m_graphFrames) frame.counters.allocate(2);
     std::cout << "=============================================\n"
               << "  Hybrid CUDA Binning Pipeline\n"
@@ -189,6 +190,7 @@ void HybridBinningRenderer::setScene(const scene::SceneData& scene)
     // The scene lives in plain device memory instead of GL buffers that would have to
     // stay mapped (undefined behaviour while GL uses them). One element of slack avoids
     // zero-sized allocations.
+    PF_MEMORY("scene");
     m_spheres.allocate((std::max)(m_sphereCount, 1));
     m_cylinders.allocate((std::max)(m_cylinderCount, 1));
     if (m_sphereCount > 0)
@@ -222,6 +224,7 @@ bool HybridBinningRenderer::updateSpheres(const std::vector<glm::vec4>& spheres)
     // The previous copy may still be reading the staging buffer. It is queued on the
     // stream, so it almost always fired long ago and this does not block.
     CUDA_CHECK(cudaEventSynchronize(m_uploadDone.get()));
+    PF_MEMORY("scene");
     if (m_staging.size() != spheres.size()) m_staging.allocate(spheres.size());
 
     const size_t bytes = spheres.size() * sizeof(glm::vec4);
@@ -244,6 +247,7 @@ void HybridBinningRenderer::resize(int width, int height)
     m_tilesX = (width + TILE_SIZE - 1) / TILE_SIZE;
     m_tilesY = (height + TILE_SIZE - 1) / TILE_SIZE;
 
+    PF_MEMORY("screen");
     m_visibility.allocate(static_cast<size_t>(width) * height);
     m_color.create(GL_RGBA8, width, height);
     m_viewDepth.create(GL_R32F, width, height);
@@ -261,6 +265,7 @@ void HybridBinningRenderer::rebuildBinning()
     waitForGpu();  // the old buffers may be in use
     const int totalTiles = m_tilesX * m_tilesY;
     const unsigned int pairCapacity = (std::max)(AVG_ENTITIES_PER_TILE * totalTiles, totalTiles * 4);
+    PF_MEMORY("binning");
     // Release first: both sets together may not fit next to the new ones.
     m_sphereBinning.reset();
     m_cylinderBinning.reset();

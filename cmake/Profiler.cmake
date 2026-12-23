@@ -10,7 +10,7 @@ if(RASTER_PROFILER)
     # Para usar una copia local: -DFETCHCONTENT_SOURCE_DIR_RASTERSOFT_PROFILER=<carpeta>
     FetchContent_Declare(rastersoft_profiler
         GIT_REPOSITORY https://github.com/SeaMira/rastersoft-profiler.git
-        GIT_TAG        e17d88aa425e1fd2519c803c217309a94dd3832e
+        GIT_TAG        474e905c5f31acb54c35b0c9577c16ccc530d441
     )
     # Los kernels y copias de CUDA se graban con CUPTI (otra descarga, 14 MB).
     set(RSP_CUDA ${BUILD_CUDA_VERSION} CACHE BOOL "" FORCE)
