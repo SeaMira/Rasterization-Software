@@ -35,6 +35,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [28](28-visor-molecular.md) | El visor molecular: las siete versiones en una ventana con paneles | hecho |
 | [29](29-video-en-el-celular.md) | Video en el celular por WebRTC: funciona en Wi-Fi, no con un relé lento | prueba hecha |
 | [30](30-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho |
+| [31](31-listas-de-lo-visible.md) | Out-of-core: listas del tamaño de lo que se ve, 808 MB menos en la célula | hecho |
 
 ## Cómo leer las entradas
 
