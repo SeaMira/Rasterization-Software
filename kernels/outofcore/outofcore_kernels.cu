@@ -242,12 +242,9 @@ __global__ void octreeFrustumCullLevelLodKernel(
     unsigned int*        __restrict__ visibleBlockIds,
     unsigned int*        __restrict__ visibleBlockCount,
     int                               maxVisibleBlocks,
-    const glm::vec4*     __restrict__ lodAtomBuffer,
-    const uint32_t*      __restrict__ lodInfoBuffer,
-    glm::vec4*           __restrict__ lodActiveAtoms,
-    uint32_t*            __restrict__ lodActiveInfo,
-    unsigned int*        __restrict__ lodActiveCount,
-    int                               maxLodAtoms)
+    unsigned int*        __restrict__ lodNodes,
+    unsigned int*        __restrict__ lodNodeCount,
+    unsigned int*        __restrict__ lodActiveCount)
 {
     __shared__ unsigned int s_inCount;
     if (threadIdx.x == 0) s_inCount = *d_inCount;
@@ -278,14 +275,9 @@ __global__ void octreeFrustumCullLevelLodKernel(
         }
 
         if (useLod) {
-            // Render LOD atoms directly instead of descending
-            unsigned int base = atomicAdd(lodActiveCount, static_cast<unsigned int>(node.lodCount));
-            if (base + node.lodCount <= static_cast<unsigned int>(maxLodAtoms)) {
-                for (int i = 0; i < node.lodCount; i++) {
-                    lodActiveAtoms[base + i] = lodAtomBuffer[node.lodOffset + i];
-                    lodActiveInfo[base + i]  = lodInfoBuffer[node.lodOffset + i];
-                }
-            }
+            // Draw the proxies of the node instead of descending. The list has room for every internal node.
+            atomicAdd(lodActiveCount, static_cast<unsigned int>(node.lodCount));
+            lodNodes[atomicAdd(lodNodeCount, 1u)] = nodeIdx;
         } else {
             // Descend to children
             int childBase = node.childBaseIndex;
@@ -312,12 +304,9 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     unsigned int*        d_visibleBlockCount,
     int                  maxVisibleBlocks,
     int                  maxQueueSize,
-    const glm::vec4*     d_lodAtomBuffer,
-    const uint32_t*      d_lodInfoBuffer,
-    glm::vec4*           d_lodActiveAtoms,
-    uint32_t*            d_lodActiveInfo,
+    unsigned int*        d_lodNodes,
+    unsigned int*        d_lodNodeCount,
     unsigned int*        d_lodActiveCount,
-    int                  maxLodAtoms,
     cudaStream_t         stream)
 {
     if (maxQueueSize <= 0) return;
@@ -326,8 +315,7 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     octreeFrustumCullLevelLodKernel<<<grid, block, 0, stream>>>(
         d_octree, d_blockIndexBuffer, d_inQueue, d_inCount, d_outQueue, d_outCount,
         d_visibleBlockIds, d_visibleBlockCount, maxVisibleBlocks,
-        d_lodAtomBuffer, d_lodInfoBuffer, d_lodActiveAtoms, d_lodActiveInfo,
-        d_lodActiveCount, maxLodAtoms);
+        d_lodNodes, d_lodNodeCount, d_lodActiveCount);
 }
 
 // ═════════════════════════════════════════════════════════

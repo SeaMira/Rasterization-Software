@@ -44,9 +44,8 @@ struct DrawSource
     int height = 0;
     bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
     bool depthFirst = true;     ///< Skip a pixel that already has something nearer before making its ray
-    unsigned int firstLod = 0;  ///< Atoms the pool can hold; LOD proxy i of the frame has the index firstLod + i
+    unsigned int firstProxy = 0;  ///< Atoms the pool can hold; proxy i of the scene has the index firstProxy + i
     bool standIns = true;            ///< Draw the proxy of a block that is not in the pool yet
-    unsigned int firstStandIn = 0;   ///< Proxy i of the scene has the index firstStandIn + i
 };
 
 /** Constants of the culling kernels for @p camera (uploaded with uploadOocConstants). */
@@ -58,10 +57,10 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
 
 /**
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount
- * and gpu.lodActiveAtoms. @p oneOnHost is pinned memory holding the value 1.
+ * and gpu.lodNodes. Each level is launched for the nodes that level has.
+ * @p oneOnHost is pinned memory holding the value 1.
  */
-void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* oneOnHost,
-                    cudaStream_t stream);
+void traverseOctree(const GpuResources& gpu, const unsigned int* oneOnHost, cudaStream_t stream);
 
 /**
  * Filters the visible blocks with the occlusion method into gpu.filteredBlockIds / filteredCount,
@@ -88,7 +87,7 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
                    cudaStream_t stream);
 
 /**
- * Rasterizes the LOD proxies, which are always resident. @p bound sizes the launch. The ones that
+ * Rasterizes the proxies of gpu.lodNodes, which are always resident. @p bound, in nodes, sizes the launch. The ones that
  * cover many pixels are left for rasterizeNear().
  */
 void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned int bound,

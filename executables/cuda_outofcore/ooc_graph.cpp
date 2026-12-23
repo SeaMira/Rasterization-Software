@@ -26,10 +26,10 @@ cudaGraphExec_t buildCull(const GraphInputs& in, cudaStream_t stream)
     check(cudaGraphCreate(&graph, 0), "graph");
     try {
         const Nodes traversed = capture(stream, graph, {}, [&] {
-            traverseOctree(gpu, in.treeDepth, in.oneOnHost, stream);
+            traverseOctree(gpu, in.oneOnHost, stream);
         });
         addBucketSwitch(stream, graph, traversed, gpu.visibleBlockCount.get(), kSmallestCullBucket,
-                        static_cast<unsigned int>(gpu.maxBlocks), [&](unsigned int size) {
+                        static_cast<unsigned int>(gpu.maxVisibleBlocks), [&](unsigned int size) {
             cullByOcclusion(gpu, in.method, in.hiz, size, stream);
         });
         check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
@@ -52,10 +52,13 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
     try {
         const Nodes reset = capture(stream, graph, {}, [&] { resetDrawCounters(gpu, stream); });
         // Parallel branch: the proxies do not wait for the sizes of the streamed blocks.
-        Nodes drawn = capture(stream, graph, reset, [&] {
-            rasterizeLod(gpu, in.source, static_cast<unsigned int>(gpu.maxLodActiveAtoms), in.visibility, stream);
-        });
-        const unsigned int maxBlocks = static_cast<unsigned int>(gpu.maxBlocks);
+        Nodes drawn = reset;
+        if (gpu.maxLodNodes > 0)
+            drawn = addBucketSwitch(stream, graph, reset, gpu.lodNodeCount.get(), kSmallestDrawBucket,
+                                    static_cast<unsigned int>(gpu.maxLodNodes), [&](unsigned int size) {
+                rasterizeLod(gpu, in.source, size, in.visibility, stream);
+            });
+        const unsigned int maxBlocks = static_cast<unsigned int>(gpu.maxVisibleBlocks);
         const Nodes blocks = addBucketSwitch(stream, graph, reset, gpu.filteredCount.get(), kSmallestDrawBucket,
                                              maxBlocks, [&](unsigned int size) {
             rasterizeBlocks(gpu, in.source, size, in.visibility, stream);

@@ -24,6 +24,7 @@
 #include "outofcore/block_file_io.h"
 #include "outofcore/bvh_builder.h"
 #include "outofcore/color_table.h"
+#include "outofcore/hierarchy_levels.h"
 #include "outofcore/octree_builder.h"
 #include "outofcore/parallel_for.h"
 #include "preprocess_internal.h"
@@ -320,16 +321,7 @@ std::vector<Proxy> buildProxies(PreprocessResult& result, const std::vector<uint
 
 int hierarchyDepth(const std::vector<OocOctreeNode>& nodes)
 {
-    std::vector<int> depth(nodes.size(), 0);
-    int deepest = 0;
-    for (size_t i = 0; i < nodes.size(); i++) {
-        deepest = std::max(deepest, depth[i]);
-        if (nodes[i].childBaseIndex < 0) continue;
-        int child = nodes[i].childBaseIndex;
-        for (int bit = 0; bit < 8; bit++)
-            if (nodes[i].childMask & (1u << bit)) depth[child++] = depth[i] + 1;
-    }
-    return deepest;
+    return std::max(static_cast<int>(nodesPerLevel(nodes).size()) - 1, 0);
 }
 
 void measure(PreprocessResult& result)

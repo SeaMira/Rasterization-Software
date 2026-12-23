@@ -28,6 +28,7 @@ static constexpr int OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS  = 2048;
 static constexpr int OOC_DEFAULT_MAX_REQUESTS_PER_FRAME = 1024;
 static constexpr float OOC_DEFAULT_VISIBILITY_THRESHOLD = 0.01f;
 static constexpr int   OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE = 64;
+static constexpr int   OOC_DEFAULT_MAX_VISIBLE_BLOCKS = 1 << 18;  ///< First room of the lists of visible blocks; they grow
 static constexpr int   OOC_DEFAULT_IO_THREADS         = 32;     ///< Blocks read from the disk at the same time
 static constexpr float OOC_DEFAULT_LOD_AREA_THRESHOLD = 0.005f; ///< Projected area fraction below which LOD is used
 
@@ -100,6 +101,7 @@ struct OocConfig {
     int   maxOctreeDepth      = OOC_DEFAULT_MAX_OCTREE_DEPTH;
     int   blocksPerLeaf       = OOC_DEFAULT_BLOCKS_PER_LEAF;
     int   maxBlockPoolSlots   = OOC_DEFAULT_MAX_BLOCK_POOL_SLOTS;
+    int   maxVisibleBlocks    = OOC_DEFAULT_MAX_VISIBLE_BLOCKS;  ///< 0: the whole scene
     int   maxRequestsPerFrame = OOC_DEFAULT_MAX_REQUESTS_PER_FRAME;
     int   ioThreads       = OOC_DEFAULT_IO_THREADS;
     float visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
