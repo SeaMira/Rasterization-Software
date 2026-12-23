@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -15,6 +17,7 @@
 #include "molecule_loader/trajectory.h"
 #include "render/post_effects.h"
 #include "render/profiling.h"
+#include "render/profiling_navigation.h"
 #include "scene/scene_data.h"
 #include "scene/style.h"
 #include "utils/math_defines.h"
@@ -44,6 +47,27 @@ std::string elementName(const scene::SceneData& scene, uint32_t atom)
     const uint8_t z = atom < scene.atomicNumbers.size() ? scene.atomicNumbers[atom] : uint8_t(0);
     const std::string_view name = SymbolName[z < SymbolName.size() ? z : 0];
     return std::string(name) + " (Z=" + std::to_string(z) + ")";
+}
+
+/** Saves the depth and entity ids of a --screenshot frame as NumPy files next to its BMP. */
+void saveTargets(const RenderTargets& targets, const std::string& shot, bool depth, bool ids, int width, int height)
+{
+    glMemoryBarrier(GL_ALL_BARRIER_BITS);
+    std::vector<uint32_t> values(static_cast<size_t>(width) * height);
+    const GLsizei bytes = static_cast<GLsizei>(values.size() * sizeof(uint32_t));
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    if (depth && targets.viewDepth == 0) std::cerr << "[harness] This pipeline gives no depth" << std::endl;
+    if (depth && targets.viewDepth != 0)
+    {
+        glGetTextureImage(targets.viewDepth, 0, GL_RED, GL_FLOAT, bytes, values.data());
+        harness::saveNpy(harness::siblingPath(shot, "_depth", ".npy"), values.data(), width, height, "<f4", true);
+    }
+    if (ids && targets.entityId == 0) std::cerr << "[harness] This pipeline gives no entity ids" << std::endl;
+    if (ids && targets.entityId != 0)
+    {
+        glGetTextureImage(targets.entityId, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, bytes, values.data());
+        harness::saveNpy(harness::siblingPath(shot, "_id", ".npy"), values.data(), width, height, "<u4", true);
+    }
 }
 
 /// Playback of the frames of the loaded file; absent when the scene cannot be animated.
@@ -101,6 +125,14 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     const bool placed = !scene.placements.empty();
     if (placed && !info.placements) scene::expandPlacements(scene);
     if (const std::string file = harness::checkpointsPath(); !file.empty()) scene.checkpoints = loadCheckpoints(file);
+#if defined(PF_ENABLED)
+    const profiling::Route route = profiling::routeFromOptions(scene.checkpoints);
+    if (!route.checkpoints.empty()) scene.checkpoints = route.checkpoints;
+#else
+    if (!harness::routePath().empty() || !harness::recordRoutePath().empty() ||
+        (!harness::curveName().empty() && harness::curveName() != "linear"))
+        throw std::runtime_error("--route, --curve catmull_rom and --record-route need RASTER_PROFILER=ON");
+#endif
 
     // Before the window loads OpenGL: its compute shaders are then compiled to record by SM.
     PF_SM_RECORD(std::getenv("RS_PROFILE_SM"));
@@ -137,6 +169,10 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     std::cout << info.title << ": " << scene::atomCount(styled) << " spheres, " << cylinderCount << " cylinders" << std::endl;
 
     Benchmark benchmark(cameraController, scene.checkpoints);
+#if defined(PF_ENABLED)
+    benchmark.setCurve(route.curve);
+    harness::setPathLength(route.distance, route.position);
+#endif
     std::filesystem::create_directories(info.csvDirectory);
     Profiler profiler(window, info.csvDirectory + "/frame_times.csv", info.csvDirectory + "/process_times.csv",
                       sphereCount, cylinderCount, settings.downsampleLevel, settings.timerDuration);
@@ -213,8 +249,21 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     static constexpr const char* kCheckpointFile = "media/checkpoints.csv";
     bool savePose = false;
     std::string savedPoses;
+#if defined(PF_ENABLED)
+    // With the profiler a pose also goes to a path (--route), and F9 records every frame of a route.
+    static constexpr const char* kPathFile = "media/checkpoints.json";
+    static constexpr const char* kRouteFolder = "media/routes";
+    profiling::RouteRecorder recorder;       // F9
+    profiling::RouteRecorder timedRecorder;  // --record-route
+    bool recording = false;
+    bool toggleRecording = false;
+    uint64_t recordingStart = 0;
+#endif
     window.addGuiSection("Saved poses", [&] {
         savePose |= ImGui::Button("Save this pose (F8)");
+#if defined(PF_ENABLED)
+        toggleRecording |= ImGui::Button(recording ? "Stop recording the route (F9)" : "Record a route (F9)");
+#endif
         if (!savedPoses.empty()) ImGui::TextUnformatted(savedPoses.c_str());
     });
 
@@ -287,6 +336,8 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
     // Moves the atoms to a frame of the file; false (and no playback from now on) if the
     // file or the pipeline cannot.
     auto showFrame = [&](int frame) {
+        // The new positions go to the GPU here, outside any pass of the pipeline.
+        PF_CUDA("Trajectory frame");
         if (!playback.reader->readPositions(static_cast<size_t>(frame), playback.positions))
         {
             playback.unavailable = "Frame " + std::to_string(frame) + " has a different atom count.";
@@ -397,14 +448,56 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
         cameraController.cameraUpdate();
         benchmark.update();
+        // A path may say which frame of the molecular dynamics goes with each pose.
+        if (const long long md = benchmark.mdFrame(); md >= 0 && playback.reader)
+        {
+            const int frame = static_cast<int>(md % static_cast<long long>(playback.reader->frameCount()));
+            if (frame != playback.frame)
+            {
+                playback.frame = frame;
+                showFrame(frame);
+            }
+        }
+        [[maybe_unused]] const long long mdShown = playback.reader ? playback.frame : -1;
         PF_STEP(harness::timing(), benchmark.getPathPosition());
         PF_POSE(camera.getPosition(), camera.getFront(), camera.getUp(), camera.getFov());
+        PF_MD_FRAME(mdShown);
         if (savePose || window.getInput().isKeyDown(Key::F8))
         {
             savePose = false;
             const bool saved = appendCheckpoint(kCheckpointFile, {camera.getPosition(), camera.getPosition() + camera.getFront()});
             savedPoses = saved ? "Saved in " + std::string(kCheckpointFile) : "Cannot write " + std::string(kCheckpointFile);
+#if defined(PF_ENABLED)
+            const bool inPath = profiling::appendWaypoint(kPathFile, camera.getPosition(), camera.getFront(),
+                                                          camera.getUp(), camera.getFov(), mdShown);
+            savedPoses += inPath ? " and " + std::string(kPathFile) : "; cannot write " + std::string(kPathFile);
+#endif
         }
+#if defined(PF_ENABLED)
+        if (toggleRecording || window.getInput().isKeyDown(Key::F9))
+        {
+            toggleRecording = false;
+            if (recording)
+            {
+                const std::string file = profiling::newRouteFile(kRouteFolder);
+                savedPoses = recorder.write(file) ? "Route of " + std::to_string(recorder.size()) + " frames saved in " + file
+                                                  : "Cannot write " + file;
+                recorder.clear();
+            }
+            else
+            {
+                recordingStart = SDL_GetTicksNS();
+                savedPoses = "Recording a route; F9 stops";
+            }
+            recording = !recording;
+        }
+        if (recording)
+            recorder.add(camera.getPosition(), camera.getFront(), camera.getUp(), camera.getFov(), mdShown,
+                         static_cast<double>(SDL_GetTicksNS() - recordingStart) * 1e-9);
+        if (harness::active() && harness::timing() && !harness::recordRoutePath().empty())
+            timedRecorder.add(camera.getPosition(), camera.getFront(), camera.getUp(), camera.getFov(), mdShown,
+                              static_cast<double>(timedRecorder.size()));
+#endif
         stats = renderer->stats();
         profiler.updateProfiler(benchmark.getCheckpointID(), stats.visibleSpheres, stats.drawnSpheres,
                                 stats.visibleCylinders, stats.drawnCylinders);
@@ -412,12 +505,21 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
 
         // Depth and entity ids cost the pipeline writes: ask for them only when used.
         const bool effectsOn = effects.ambientOcclusion || effects.outlines;
-        options.auxiliaryTargets = effectsOn || pickPending;
+        std::string shot;
+        const bool shotDue = harness::screenshotDue(shot);
+        const bool captureDepth = shotDue && harness::captures("depth");
+        const bool captureIds = shotDue && harness::captures("id");
+        options.auxiliaryTargets = effectsOn || pickPending || captureDepth || captureIds;
         {
             PF_CPU("Render");
             renderer->render(camera, options);
         }
         const RenderTargets targets = renderer->targets();
+        if (captureDepth || captureIds)
+        {
+            PF_CAPTURE();
+            saveTargets(targets, shot, captureDepth, captureIds, width, height);
+        }
 
         if (pickPending)
         {
@@ -458,6 +560,11 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
         glViewport(0, 0, width, height);
         running = window.update();
     }
+#if defined(PF_ENABLED)
+    if (const std::string file = harness::recordRoutePath(); !file.empty())
+        std::cout << (timedRecorder.write(file) ? "[harness] Route saved in " : "[harness] Could not write ") << file << std::endl;
+    if (recording && recorder.size() > 0) recorder.write(profiling::newRouteFile(kRouteFolder));
+#endif
     return 0;
 }
 

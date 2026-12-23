@@ -24,6 +24,7 @@ python -m rastersoft_profiler memory D:/somewhere/hybrid-1    # memory of each l
 python -m rastersoft_profiler values D:/somewhere/hybrid-1    # how busy the GPU was, clocks, power, block pool
 python -m rastersoft_profiler trace D:/somewhere/hybrid-1     # trace.json, for https://ui.perfetto.dev
 python -m rastersoft_profiler poses D:/somewhere/hybrid-1 D:/somewhere/fst-1   # did both draw the same poses?
+python -m rastersoft_profiler route D:/somewhere/hybrid-1 route.json   # its measured frames, as a path for --route
 python -m rastersoft_profiler view D:/somewhere/hybrid-1 D:/somewhere/fst-1    # the viewer (pip install imgui-bundle)
 ```
 
@@ -96,6 +97,26 @@ F8, or the button of the section "Saved poses", adds the current pose to `media/
 no profiler. `--checkpoints <file>` makes that file the camera path, so every pipeline can be measured from the same places;
 all the options of the harness (`--frames`, `--poses`, `--hold`...) count its poses from 0.
 
+## Camera paths and captures
+
+With the profiler (`include/render/profiling_navigation.h`) the camera can also follow a path of the profiler:
+
+| Option or key | What it does |
+|---|---|
+| `--curve catmull_rom` | Joins the checkpoints (of the scene, `--checkpoints` or `--route`) with a smooth curve that passes through each one, at constant speed: `--frames N` gives N steps of the same length. Without it the camera goes in straight lines, each segment in the same number of frames, as always |
+| `--route <path.json>` | The camera path, from a file of the profiler (`docs/formato.md` there): each point may also carry the field of view and the frame of the molecular dynamics |
+| F8 | Also adds the pose, its field of view and the frame of the dynamics to `media/checkpoints.json`, a path for `--route` |
+| F9 | Starts and stops recording every frame into `media/routes/route_<n>.json` |
+| `--record-route <path.json>` | Saves the poses of the timed frames. `--route` with that file and `--frames <points - 1>` shows them again frame by frame |
+| `--capture color,depth,id` | What each `--screenshot` saves: the BMP, and the view depth (float32) and the entity ids (uint32) as NumPy files next to it (`shot_depth.npy`, `shot_id.npy`) |
+
+A path that names frames of the molecular dynamics moves the atoms to them, if the scene was loaded from a file with several
+frames. To compare pipelines keep that frame fixed: reading it costs time.
+
+Reading images back costs time too. Every capture is inside `PF_CAPTURE()`, which marks its frame in `frames.csv`
+(`captured`); `summary` fails if a measured frame has one. The screenshots of the harness happen before the timed frames,
+so they never do; still, measure time and capture images in separate runs, as the proposal of the profiler says.
+
 ## Adding a mark
 
 ```cpp
@@ -104,7 +125,8 @@ all the options of the harness (`--frames`, `--poses`, `--hold`...) count its po
 PF_GL("Clear");   // PF_GL, PF_CUDA or PF_CPU: until the end of the block
 ```
 
-The name must be a string literal, and the mark must be alone on its line. `PF_VALUE("name", number);` records a number
+The name must be a string literal, and the mark must be alone on its line. `PF_CAPTURE();` goes around any read of an
+image back from the GPU. `PF_VALUE("name", number);` records a number
 that changes with time. `dispatchComputeShaderWithLabel` and the
 NVTX ranges of the CUDA pipelines already contain one.
 

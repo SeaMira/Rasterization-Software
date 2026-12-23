@@ -2,6 +2,7 @@
 #define _HARNESS_H_
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 /**
@@ -30,6 +31,17 @@
  *   --checkpoints <path> camera path to follow instead of the one of the scene: a CSV of saved
  *                        poses (F8 in any pipeline, see ux/cinematic/checkpoint_file.h)
  *   --profiler 1         start the application's Profiler when timing starts
+ *
+ * These need RASTER_PROFILER=ON (render/profiling_navigation.h):
+ *   --route <path.json>  camera path to follow: points with their field of view and frame of the
+ *                        molecular dynamics (F8 and F9 save them, see docs/profiler.md)
+ *   --curve <name>       linear (straight lines, each segment in the same time, as without it) or
+ *                        catmull_rom (a smooth curve through every checkpoint, at constant speed);
+ *                        by default the one of the --route file, or linear
+ *   --record-route <path.json>  saves the poses of the timed frames as a path that --route follows
+ *                        frame by frame
+ *   --capture <a,b,..>   what each --screenshot saves: color (the BMP), depth (view depth, float32)
+ *                        and id (entity ids, uint32), the last two as NumPy .npy next to the BMP
  */
 namespace harness {
 
@@ -41,6 +53,22 @@ std::string configPath(const std::string& fallback);
 
 /** @brief The --checkpoints value, empty when not given. */
 std::string checkpointsPath();
+
+/** @brief The --route, --curve and --record-route values, empty when not given. */
+std::string routePath();
+std::string curveName();
+std::string recordRoutePath();
+
+/** @brief True when --capture asks for @p kind (color, depth or id); color when --capture is not given. */
+bool captures(const std::string& kind);
+
+/**
+ * @brief Moves the timed frames at constant speed along the path instead of by equal steps of checkpoints.
+ *
+ * @param distance length of the path from its start to a path position.
+ * @param position the path position at a length; the inverse of @p distance.
+ */
+void setPathLength(std::function<double(double)> distance, std::function<double(double)> position);
 
 /** @brief True when the swap interval must be forced to 0. */
 bool disableVsync();
@@ -57,6 +85,16 @@ bool timing();
 
 /** @brief True when the frame being presented must be saved into @p path. */
 bool screenshotDue(std::string& path);
+
+/**
+ * @brief Writes a width x height image of 4-byte values as a NumPy .npy file, rows from the top.
+ *
+ * @param type "<f4" (float32) or "<u4" (uint32).
+ */
+bool saveNpy(const std::string& path, const void* values, int width, int height, const char* type, bool bottomUp);
+
+/** @brief @p path with @p suffix before its extension: shot.bmp, "_depth", ".npy" gives shot_depth.npy. */
+std::string siblingPath(const std::string& path, const std::string& suffix, const std::string& extension);
 
 /** @brief Writes RGBA8 pixels (rows bottom-up when @p bottomUp) as a BMP. */
 bool saveBmp(const std::string& path, const unsigned char* rgba, int width, int height, bool bottomUp);
