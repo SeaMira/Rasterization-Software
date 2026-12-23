@@ -126,6 +126,10 @@ set(CORE_SOURCES
 )
 
 add_library(lib_core STATIC ${CORE_HEADERS} ${CORE_SOURCES} ${EXTERN_INCLUDE_DIRS})
+if(RASTER_PROFILER)
+    # Camera paths of the profiler: curves, path.json files and recorded routes.
+    target_sources(lib_core PRIVATE ${CMAKE_SOURCE_DIR}/src/render/profiling_navigation.cpp)
+endif()
 
 target_include_directories(lib_core PUBLIC 
     ${CMAKE_SOURCE_DIR}/include

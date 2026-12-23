@@ -238,6 +238,9 @@ public:
      */
     float getFov();
 
+    /** @brief Sets the vertical field of view, in degrees. */
+    void setFov(float degrees) { fov = degrees; }
+
     /**
      * @brief Get the yaw of the camera.
      * 

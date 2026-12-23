@@ -174,7 +174,8 @@ protected:
     void captureHarnessScreenshot()
     {
         std::string path;
-        if (!harness::screenshotDue(path)) return;
+        if (!harness::screenshotDue(path) || !harness::captures("color")) return;
+        PF_CAPTURE();
         std::vector<unsigned char> pixels(static_cast<size_t>(m_width) * m_height * 4);
         GLint previousRead = 0;
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
