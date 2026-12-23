@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -171,6 +172,129 @@ void click(App& app, ImVec2 point)
         app.frame();
     }
     app.fakeInput = nullptr;
+}
+
+/** Leaves the keyboard on a control with ctrl+click, writes over what it had and presses Enter. */
+void type(App& app, ImVec4 rect, const std::string& text)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 point(rect.x + std::min(rect.z * 0.25f, 40.0f), rect.y + rect.w * 0.5f);
+    const std::vector<std::function<void()>> steps = {
+        [&] { io.AddMousePosEvent(point.x, point.y); },
+        [&] { io.AddKeyEvent(ImGuiMod_Ctrl, true); },
+        [&] { io.AddMouseButtonEvent(0, true); },
+        [&] { io.AddMouseButtonEvent(0, false); },
+        [&] { io.AddKeyEvent(ImGuiKey_A, true); },
+        [&] { io.AddKeyEvent(ImGuiKey_A, false); },
+        [&] { io.AddKeyEvent(ImGuiMod_Ctrl, false); },
+        [&] { io.AddInputCharactersUTF8(text.c_str()); },
+        [] {},
+        [&] { io.AddKeyEvent(ImGuiKey_Enter, true); },
+        [&] { io.AddKeyEvent(ImGuiKey_Enter, false); },
+        [] {},
+        [] {},
+    };
+    for (const auto& step : steps)
+    {
+        app.fakeInput = [&] {
+            io.AddMousePosEvent(point.x, point.y);
+            step();
+        };
+        app.frame();
+    }
+    app.fakeInput = nullptr;
+    app.frame();
+}
+
+/** Every option by name, as text. */
+render::ParamTexts allOptions(App& app)
+{
+    render::ParamTexts values;
+    for (const Option& option : app.control().options()) values[option.id] = render::toText(option.get());
+    return values;
+}
+
+/** Another value that the option can take. */
+render::ParamValue otherValue(const render::Param& param)
+{
+    const render::ParamValue now = param.get();
+    if (const bool* flag = std::get_if<bool>(&now)) return !*flag;
+    if (!param.choices.empty()) return param.choices[param.choices.front() == render::toText(now) ? 1 : 0];
+    if (const int* whole = std::get_if<int>(&now))
+        return param.min == param.max || *whole + 1 <= param.max ? *whole + 1 : *whole - 1;
+    if (const float* real = std::get_if<float>(&now))
+        return param.min == param.max || *real * 1.25f + 0.1f <= param.max ? *real * 1.25f + 0.1f : static_cast<float>(param.min);
+    return now;
+}
+
+/** Options that do not rebuild the scene: the panel, --set, a file and undo must all agree. */
+void checkOptions(App& app, Checks& checks, const std::string& version, const std::string& folder, int settle)
+{
+    Session& session = app.session();
+    Control& control = app.control();
+    checks.frames(settle);
+    const render::ParamTexts before = allOptions(app);
+    const Pixels picture = readOutput(session);
+    const std::string kept = folder + "/settings_" + version + ".json", changedFile = folder + "/changed_" + version + ".json";
+    control.push({Command::Action::SaveFile, kept});
+    app.frame();
+
+    // Every option one by one: by text, then back with undo.
+    int tried = 0, wrong = 0;
+    for (const Option& option : control.options())
+    {
+        const std::string section = option.id.substr(0, option.id.find('.'));
+        const bool scene = section == "scene" || section == "grid" || section == "benchmark" || section == "geometry";
+        if (scene || section == "camera" || option.id == "viewer.version" || !option.usedBy(version)) continue;
+        // hiz_level has one value when the map has one level
+        const std::string value = render::toText(otherValue(option)), old = before.at(option.id);
+        if (value == old || !render::check(option, otherValue(option)).empty()) continue;
+        ++tried;
+        control.set(option.id, value);
+        const bool fine = checks.frames(2);
+        const Option* after = control.find(option.id);
+        const std::string got = after ? render::toText(after->get()) : "gone";
+        control.push({Command::Action::Undo});
+        const bool fineBack = checks.frames(2);
+        after = control.find(option.id);
+        const std::string back = after ? render::toText(after->get()) : "gone";
+        if (fine && fineBack && got == value && back == old) continue;
+        ++wrong;
+        std::cout << "option " << option.id << " was " << old << ", asked " << value << ", got " << got << ", undone " << back << std::endl;
+    }
+    checks.row("option_set_and_undo", version, std::to_string(tried) + " options", std::to_string(wrong), wrong == 0 && tried > 0);
+
+    // The same values from --set texts and from a file.
+    std::vector<Command> group;
+    for (const Option& option : control.options())
+    {
+        const std::string section = option.id.substr(0, option.id.find('.'));
+        if (section != "view" && section != "hybrid" && section != "optix" && section != "std" && section != "seq" && option.id != "outofcore.near_tiles")
+            continue;
+        if (option.id != "view.representation" && option.id != "view.spheres" && option.usedBy(version))
+            group.push_back({Command::Action::Set, option.id, render::toText(otherValue(option))});
+    }
+    control.push(group);
+    checks.frames(settle);
+    const render::ParamTexts changed = allOptions(app);
+    const Pixels changedPicture = readOutput(session);
+    control.push({Command::Action::SaveFile, changedFile});
+    app.frame();
+    control.push({Command::Action::LoadFile, kept});
+    bool fine = checks.frames(settle);
+    const Difference same = difference(readOutput(session), picture);
+    checks.row("load_gives_same_options", version, "-", "", fine && allOptions(app) == before);
+    checks.row("load_gives_same_image_pct", version, "-", std::to_string(same.percent), same.percent <= 0.5);
+    app.navigator().orbit(1.0f, 0.3f);  // the camera is also in the file
+    control.push({Command::Action::LoadFile, changedFile});
+    fine = checks.frames(settle);
+    const Difference sameChanged = difference(readOutput(session), changedPicture);
+    checks.row("file_equals_set", version, "-", "", fine && allOptions(app) == changed);
+    checks.row("file_equals_set_image_pct", version, "-", std::to_string(sameChanged.percent), sameChanged.percent <= 0.5);
+    checks.row("changed_image_differs_pct", version, "-", std::to_string(difference(changedPicture, picture).percent),
+               difference(changedPicture, picture).percent > 0.5);
+    control.push({Command::Action::LoadFile, kept});
+    checks.frames(settle);
 }
 
 /** Walks every ordered pair of @p count versions, one step per pair. */
@@ -347,6 +471,95 @@ int selfTest(App& app, const char* folder, int argc, char** argv)
         session.error.clear();
         const bool same = checks.frames(3) && session.atoms() == atoms;
         checks.row("missing_file_keeps_scene", idOf(chosen[0]), "-", std::to_string(toldFile && same), toldFile && same);
+    }
+
+    // --- Options.
+    app.panels().setFixedSize(1024, 1024);
+    for (const size_t version : chosen)
+    {
+        session.wanted.version = version;
+        checkOptions(app, checks, idOf(version), folder, settle(version));
+    }
+    {
+        Control& control = app.control();
+        session.wanted.version = chosen[0];
+        checks.frames(3);
+        auto rejected = [&](const std::string& id, const std::string& text) {
+            const render::ParamTexts before = allOptions(app);
+            control.set(id, text);
+            app.frame();
+            const bool told = !session.error.empty();
+            session.error.clear();
+            checks.row("rejected", id, text, std::to_string(told), told && allOptions(app) == before);
+        };
+        rejected("view.no_such_option", "1");
+        rejected("nothing", "1");
+        rejected("view.ambient_occlusion_radius", "500");
+        rejected("view.ambient_occlusion_radius", "abc");
+        rejected("viewer.version", "none_like_this");
+        control.push({Command::Action::LoadFile, "no_existe.json"});
+        app.frame();
+        const bool told = !session.error.empty();
+        session.error.clear();
+        checks.row("rejected", "missing_file", "-", std::to_string(told), told);
+
+        // A value for a version that is not running waits for it.
+        const auto std_ = std::find_if(chosen.begin(), chosen.end(), [&](size_t v) { return idOf(v) == "std"; });
+        if (std_ != chosen.end() && *std_ != chosen[0])
+        {
+            control.set("std.count_frustum", "true");
+            control.set("viewer.version", "std");
+            const bool fine = checks.frames(3);
+            const Option* option = control.find("std.count_frustum");
+            const bool got = option && render::toText(option->get()) == "true";
+            checks.row("value_waits_for_version", "std", "-", std::to_string(got), fine && got);
+            control.set("std.count_frustum", "false");
+            control.set("viewer.version", idOf(chosen[0]));
+            checks.frames(3);
+        }
+
+        // By hand: a bar, a number and a text.
+        control.set("view.ambient_occlusion", "true");
+        const std::pair<const char*, const char*> typed[] = {
+            {"view.ambient_occlusion_radius", "3.5"}, {"scene.sphere_count", "1234567"}, {"scene.file", "otro.pdb"}};
+        for (const auto& [id, text] : typed)
+        {
+            app.panels().search(id);
+            for (int i = 0; i < 3; ++i) app.frame();
+            const std::string before = allOptions(app)[id];
+            type(app, app.panels().optionRect(id), text);
+            const bool slow = control.find(id)->slow;
+            const std::string now = allOptions(app)[id], waits = app.panels().waitingValue(id);
+            checks.row("typed", id, before, slow ? waits : now, slow ? now == before && waits == text : now == text && waits.empty());
+        }
+        app.panels().search("escena");
+        app.frame();
+        checks.picture("window_search");
+        // The file is not there: its scene stays, and so do the options of the scene. The test scenes read no file,
+        // and may have more atoms with the new limit.
+        const bool reads = session.settings().sceneType == "LOADED_SCENE";
+        const uint64_t atomsBefore = session.atoms();
+        const ImVec4 apply = app.panels().optionRect("apply");
+        click(app, ImVec2(apply.x + apply.z * 0.5f, apply.y + apply.w * 0.5f));
+        const bool toldApply = !session.error.empty();
+        session.error.clear();
+        const std::string file = allOptions(app)["scene.file"];
+        checks.row("apply_missing_file", idOf(chosen[0]), "-", file,
+                   toldApply == reads && checks.frames(3) && (!reads || session.atoms() == atomsBefore) && (file == "otro.pdb") != reads);
+        app.panels().search("");
+        control.set("view.ambient_occlusion", "false");
+
+        // Another molecule and back with undo; both times the viewer reads a file.
+        const uint64_t atoms = session.atoms();
+        const std::string molecule = option(argc, argv, "--other", "");
+        if (!molecule.empty())
+        {
+            app.panels().openFile(molecule);
+            const bool opened = checks.frames(3) && session.atoms() != atoms;
+            control.push({Command::Action::Undo});
+            const bool back = checks.frames(3) && session.atoms() == atoms;
+            checks.row("open_and_undo", molecule, "-", std::to_string(opened) + std::to_string(back), opened && back);
+        }
     }
 
     // --- Gestures: the pivot must not move on the screen, and the scene must follow the pointer.

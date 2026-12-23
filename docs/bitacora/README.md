@@ -34,6 +34,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [27](27-imgui-con-paneles.md) | ImGui 1.93.1 con paneles acoplables, comprobado en los siete programas | hecho |
 | [28](28-visor-molecular.md) | El visor molecular: las siete versiones en una ventana con paneles | hecho |
 | [29](29-video-en-el-celular.md) | Video en el celular por WebRTC: funciona en Wi-Fi, no con un relé lento | prueba hecha |
+| [30](30-opciones-del-visor.md) | Una sola lista de opciones para el visor: panel, `--set`, archivos, buscador y deshacer | hecho |
 
 ## Cómo leer las entradas
 

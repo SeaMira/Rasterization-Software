@@ -37,6 +37,7 @@ public:
     render::RenderTargets targets() const override;
     /** Rays do not cull primitives, so the counters are the number of primitives in the scene. */
     render::RenderStats stats() const override { return m_stats; }
+    std::vector<render::Param> params() override;
     void drawGui() override;
 
 private:
@@ -55,7 +56,7 @@ private:
     int m_device;  ///< Declared first: it must be current when the stream is made
     hybrid::CudaStream m_stream;
     Modes m_modes;
-    Modes m_wantModes;  ///< The checkboxes; applied at the start of the next frame
+    Modes m_wantModes;  ///< What the options ask for; applied at the start of the next frame
     int m_updatesLogged = 0;
     std::unique_ptr<OptixTracer> m_tracer;
 

@@ -22,6 +22,7 @@ struct Version
     bool cuda = false;
     std::string unavailable;  ///< Why it cannot be chosen; empty if it can.
     render::RendererFactory create;
+    std::string section;      ///< Of its options: "section.key". Filled by allVersions().
 };
 
 /** Every version, also the ones this build or this computer cannot run (with the reason). */

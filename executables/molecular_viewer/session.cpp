@@ -80,20 +80,21 @@ std::string format(const char* pattern, Args... args)
 Session::Session(std::vector<Version> versions, const SceneSettings& settings) : m_versions(std::move(versions))
 {
     wanted.style = scene::styleFrom(settings.view);
-    wanted.width = settings.screenWidth;
-    wanted.height = settings.screenHeight;
+    wanted.width = wanted.fixedWidth = settings.screenWidth;
+    wanted.height = wanted.fixedHeight = settings.screenHeight;
     wanted.options.cylinderCaps = settings.view.cylinderCaps;
     wanted.effects.ambientOcclusion = settings.view.ambientOcclusion;
     wanted.effects.ambientOcclusionBlur = settings.view.ambientOcclusionBlur;
     wanted.effects.outlines = settings.view.outlines;
     wanted.occlusion = settings.withOcclusionCulling;
     playback.fps = settings.view.trajectoryFps;
+    m_nextSettings = settings;
     adoptScene(scene::loadScene(settings), settings);
 }
 
 Session::~Session()
 {
-    m_renderer.reset();
+    dropRenderer();
     m_effects.reset();
     glDeleteFramebuffers(1, &m_outputFramebuffer);
     glDeleteTextures(1, &m_outputTexture);
@@ -108,18 +109,56 @@ void Session::log(const std::string& text)
 
 void Session::fail(const std::string& what)
 {
-    error = what;
+    if (error.size() > 2000) error.clear();
+    error += (error.empty() ? "" : "\n") + what;
     log(what);
+}
+
+void Session::dropRenderer()
+{
+    m_renderer.reset();
+    ++m_startNumber;
+}
+
+std::vector<render::Param> Session::versionParams() const
+{
+    std::vector<render::Param> params;
+    if (m_renderer) params = m_renderer->params();
+    for (render::Param& param : params) param.id = version().section + "." + param.id;
+    return params;
+}
+
+void Session::giveKeptValues()
+{
+    const std::string section = version().section + ".";
+    render::ParamTexts mine;
+    for (const auto& [id, text] : keptValues)
+        if (id.rfind(section, 0) == 0) mine[id] = text;
+    for (const render::Param& param : versionParams())
+    {
+        const auto kept = mine.find(param.id);
+        if (kept == mine.end()) continue;
+        std::string wrong;
+        const std::optional<render::ParamValue> value = render::parseValue(param, kept->second, wrong);
+        if (!value)
+        {
+            fail(param.id + " no puede ser \"" + kept->second + "\": " + wrong);
+            keptValues.erase(param.id);
+        }
+        else if (*value != param.get()) param.set(*value);
+        mine.erase(kept);
+    }
+    for (const auto& [id, text] : mine) log(version().name + " no tiene la opción " + id);
 }
 
 std::string Session::slowChange() const
 {
-    if (m_nextScene) return "Abriendo la escena…";
+    if (m_reopen) return "Abriendo la escena…";
     const Version& next = m_versions[wanted.version];
-    const bool newVersion = !m_renderer || wanted.version != m_version;
+    const bool newVersion = !m_renderer || wanted.version != m_version || m_restart;
     const bool newStyle = !sameStyle(wanted.style, m_style);
     if (m_gaveUp && !newVersion) return {};
-    if (next.placements && (newVersion || newStyle || wanted.occlusion != m_occlusion))
+    if (next.placements && (newVersion || newStyle))
         return "Preparando los bloques en el disco. La primera vez puede tardar varios minutos.";
     if (newVersion) return "Cambiando a " + next.name + "…";
     if (newStyle && m_scene.spheres.size() > 1000000) return "Aplicando el aspecto…";
@@ -129,7 +168,7 @@ std::string Session::slowChange() const
 void Session::adoptScene(scene::SceneData&& scene, const SceneSettings& settings)
 {
     if (scene.spheres.empty()) throw std::runtime_error("la escena no tiene átomos");
-    m_renderer.reset();  // it may point to the scene that goes away
+    dropRenderer();  // it may point to the scene that goes away
     m_scene = std::move(scene);
     m_settings = settings;
     m_bounds = boundsOf(m_scene);
@@ -146,14 +185,15 @@ void Session::adoptScene(scene::SceneData&& scene, const SceneSettings& settings
 
 void Session::openNextScene()
 {
-    const SceneSettings settings = *m_nextScene;
-    m_nextScene.reset();
+    const SceneSettings settings = m_nextSettings;
+    m_reopen = false;
     try
     {
         adoptScene(scene::loadScene(settings), settings);
     }
     catch (const std::exception& e)
     {
+        m_nextSettings = m_settings;
         fail("No se pudo abrir la escena: " + std::string(e.what()));
     }
 }
@@ -190,26 +230,24 @@ void Session::startRenderer(size_t index)
     const auto start = Clock::now();
 
     // The old one goes first: two versions never hold memory of the card at once.
-    m_renderer.reset();
+    dropRenderer();
     glFinish();
     const bool placed = !m_scene.placements.empty() && next.placements;
     if (m_styledNumber != m_sceneNumber || placed != m_styledPlaced || !sameStyle(m_style, wanted.style))
         prepareScene(next, wanted.style);
 
-    SceneSettings settings = m_settings;
-    if (next.occlusion == render::OcclusionControl::Flag) settings.withOcclusionCulling = wanted.occlusion;
-    if (next.occlusion == render::OcclusionControl::Method)
-    {
-        if (!wanted.occlusion) settings.oocOcclusionMethod = "none";
-        else if (settings.oocOcclusionMethod == "none") settings.oocOcclusionMethod = "hiz_two_phase";
-    }
+    SceneSettings settings = m_nextSettings;
+    settings.withOcclusionCulling = wanted.occlusion;
     std::unique_ptr<render::Renderer> renderer = next.create(settings);
     renderer->resize(wanted.width, wanted.height);
     renderer->setScene(m_styled);
     resizeOutput(wanted.width, wanted.height);
     m_renderer = std::move(renderer);
     m_version = index;
+    ++m_startNumber;
     m_occlusion = wanted.occlusion;
+    m_settings = m_nextSettings;
+    giveKeptValues();
     m_gaveUp = false;
     m_switchMs = msSince(start);
     log("Versión: " + next.name + format(", lista en %.0f ms", m_switchMs));
@@ -229,7 +267,7 @@ void Session::changeVersion()
     }
     catch (const std::exception& e)
     {
-        m_renderer.reset();
+        dropRenderer();
         fail("No se pudo usar " + m_versions[failed].name + ": " + e.what());
         takeCudaError();
         while (glGetError() != GL_NO_ERROR) {}
@@ -239,6 +277,7 @@ void Session::changeVersion()
         wanted.version = previous;
         wanted.occlusion = previousOcclusion;
         wanted.style = previousStyle;
+        m_nextSettings = m_settings;
         try
         {
             startRenderer(previous);
@@ -246,8 +285,8 @@ void Session::changeVersion()
         }
         catch (const std::exception& e)
         {
-            m_renderer.reset();
-            fail(error + "\nTampoco se pudo volver a " + m_versions[previous].name + ": " + e.what());
+            dropRenderer();
+            fail("Tampoco se pudo volver a " + m_versions[previous].name + ": " + e.what());
         }
     }
     m_gaveUp = true;
@@ -256,14 +295,21 @@ void Session::changeVersion()
 
 void Session::apply()
 {
+    if (!wanted.fitPanel)
+    {
+        wanted.width = wanted.fixedWidth;
+        wanted.height = wanted.fixedHeight;
+    }
     wanted.width = std::clamp(wanted.width, 16, 8192);
     wanted.height = std::clamp(wanted.height, 16, 8192);
-    if (m_nextScene) openNextScene();
-    if (m_gaveUp && wanted.version == m_gaveUpVersion) return;
+    if (m_reopen) openNextScene();
+    const bool restart = m_restart;
+    m_restart = false;
+    if (m_gaveUp && wanted.version == m_gaveUpVersion && !restart) return;
 
     const bool newOcclusion =
-        version().occlusion != render::OcclusionControl::None && wanted.occlusion != m_occlusion;
-    if (!m_renderer || wanted.version != m_version || newOcclusion) changeVersion();
+        version().occlusion == render::OcclusionControl::Flag && wanted.occlusion != m_occlusion;
+    if (!m_renderer || wanted.version != m_version || newOcclusion || restart) changeVersion();
     if (!m_renderer) return;
 
     try
@@ -287,7 +333,7 @@ void Session::apply()
     catch (const std::exception& e)
     {
         fail(version().name + " falló al aplicar el cambio: " + e.what());
-        m_renderer.reset();
+        dropRenderer();
         m_gaveUp = true;
         m_gaveUpVersion = wanted.version;
     }
@@ -343,7 +389,18 @@ void Session::render(Camera& camera)
     };
     waitForGpu();
     const auto start = Clock::now();
-    m_renderer->render(camera, wanted.options);
+    try
+    {
+        m_renderer->render(camera, wanted.options);  // it also rebuilds what its options changed
+    }
+    catch (const std::exception& e)
+    {
+        fail(version().name + " falló al dibujar: " + e.what());
+        dropRenderer();
+        m_gaveUp = true;
+        m_gaveUpVersion = wanted.version;
+        return;
+    }
     const render::RenderTargets targets = m_renderer->targets();
     GLuint source = targets.framebuffer;
     if (effectsOn)

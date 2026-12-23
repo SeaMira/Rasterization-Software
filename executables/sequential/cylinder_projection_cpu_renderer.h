@@ -33,7 +33,7 @@ public:
     void render(Camera& camera, const render::FrameOptions& options) override;
     render::RenderTargets targets() const override;
     render::RenderStats stats() const override { return m_stats; }
-    void drawGui() override;
+    std::vector<render::Param> params() override;
 
 private:
     void releaseTargets();

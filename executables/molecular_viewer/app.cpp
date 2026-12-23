@@ -67,14 +67,19 @@ App::App(std::vector<Version> versions, bool unattended)
     ImGui_ImplOpenGL3_Init("#version 450");
 
     m_session = std::make_unique<Session>(std::move(versions), SceneConfigLoader::loadDefault());
-    m_interface = std::make_unique<Interface>(m_window, *m_session, m_camera, m_navigator);
-    m_interface->vsync = m_vsync;
+    m_session->wanted.vsync = m_vsync;
+    m_control = std::make_unique<Control>(*m_session, m_camera, m_navigator);
+    // The scene is already the one of the file; this adds what only this program saves in it.
+    if (const std::string file = harness::configPath(""); !file.empty()) m_control->loadFile(file, false);
+    m_givenPose = m_control->poseGiven();
+    m_interface = std::make_unique<Interface>(m_window, *m_session, *m_control, m_camera, m_navigator);
     m_lastTime = SDL_GetTicksNS();
 }
 
 App::~App()
 {
     m_interface.reset();
+    m_control.reset();
     m_session.reset();
     if (ImGui::GetCurrentContext())
     {
@@ -103,17 +108,20 @@ bool App::frame()
         m_lastTime = SDL_GetTicksNS();
         return true;
     }
-    if (m_interface->vsync != m_vsync)
-    {
-        m_vsync = m_interface->vsync;
-        SDL_GL_SetSwapInterval(m_vsync ? 1 : 0);
-    }
-
     const uint64_t now = SDL_GetTicksNS();
     const float seconds = static_cast<float>(now - m_lastTime) * 1e-9f;
     m_lastTime = now;
 
-    if (const std::string busy = m_session->slowChange(); !busy.empty())
+    const bool warn = m_control->slowPending();  // some options rebuild while the version draws
+    m_control->apply();
+    if (m_session->wanted.vsync != m_vsync)
+    {
+        m_vsync = m_session->wanted.vsync;
+        SDL_GL_SetSwapInterval(m_vsync ? 1 : 0);
+    }
+    std::string busy = m_session->slowChange();
+    if (busy.empty() && warn) busy = "Aplicando el cambio…";
+    if (!busy.empty())
     {
         present(seconds, busy);
         m_session->apply();
@@ -125,7 +133,9 @@ bool App::frame()
     {
         m_sceneNumber = m_session->sceneNumber();
         m_navigator.adaptTo(m_session->bounds());
-        m_navigator.fitAll(m_session->bounds(), false);
+        if (m_control->poseGiven() || m_givenPose) m_navigator.setPivot(m_session->bounds().center);
+        else m_navigator.fitAll(m_session->bounds(), false);
+        m_givenPose = false;
     }
     m_session->advancePlayback(seconds);
     m_navigator.update(seconds);

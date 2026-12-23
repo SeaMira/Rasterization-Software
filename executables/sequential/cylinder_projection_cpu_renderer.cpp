@@ -5,7 +5,6 @@
 #include <cstring>
 #include <stdexcept>
 
-#include <imgui.h>
 
 #include "algorithms/frustum_cull.h"
 #include "render/profiling.h"
@@ -379,11 +378,18 @@ void CpuRenderer::drawWithOcclusionCulling(Camera& cam, const render::FrameOptio
         drawMipmaps(m_hiz, std::min(m_hizShownLevel, static_cast<int>(m_hiz.size()) - 1), m_color, m_width, m_height);
 }
 
-void CpuRenderer::drawGui()
+std::vector<render::Param> CpuRenderer::params()
 {
-    if (m_occlusionCulling)
-    {
-        ImGui::Checkbox("Show HiZ level", &m_showHiz);
-        if (m_showHiz) ImGui::SliderInt("HiZ level", &m_hizShownLevel, 0, std::max(m_hizLevels, 0));
-    }
+    render::Param show{"show_hiz", "Mostrar el mapa de profundidad", "Dibuja el mapa reducido que usa el descarte de lo oculto.", false};
+    show.get = [this] { return m_showHiz; };
+    show.set = [this](const render::ParamValue& value) { m_showHiz = std::get<bool>(value); };
+    show.enabled = [this] { return m_occlusionCulling; };
+
+    render::Param level{"hiz_level", "Nivel del mapa", "0 es el tamaño completo; cada nivel es la mitad del anterior.",
+                        std::max(m_hizLevels, 0)};
+    level.get = [this] { return m_hizShownLevel; };
+    level.set = [this](const render::ParamValue& value) { m_hizShownLevel = std::get<int>(value); };
+    level.enabled = [this] { return m_occlusionCulling && m_showHiz; };
+    level.max = std::max(m_hizLevels, 0);
+    return {show, level};
 }

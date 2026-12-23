@@ -1,7 +1,8 @@
 #ifndef MOLECULAR_VIEWER_INTERFACE_H
 #define MOLECULAR_VIEWER_INTERFACE_H
 
-#include <mutex>
+#include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -10,6 +11,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 
+#include "control.h"
 #include "navigator.h"
 #include "session.h"
 
@@ -17,25 +19,31 @@ namespace viewer
 {
 
 /**
- * The panels. They read the Session and change Session::wanted and the camera; they never touch
- * a renderer, except to let the live version draw its own widgets.
+ * The panels. They read the Session and change it with orders to the Control, except for the mouse, which
+ * moves the camera at once. The controls of the options are made from their declaration: a new option
+ * appears here by itself.
  */
 class Interface
 {
 public:
-    Interface(SDL_Window* window, Session& session, Camera& camera, Navigator& navigator);
+    Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator);
 
     /** Builds the panels between ImGui::NewFrame() and ImGui::Render(). @p busy is shown over the image. */
     void draw(float seconds, const std::string& busy);
 
     bool quitRequested() const { return m_quit; }
-    bool vsync = true;
 
     /** Rectangle of the image on the window: left, top, width and height. */
     ImVec4 imageRect() const { return m_imageRect; }
     /** Image of a fixed size, or the size of the panel if it is zero. */
-    void setFixedSize(int width, int height) { m_fixedSize = {width, height}; }
+    void setFixedSize(int width, int height);
     void showPanels(bool show) { m_showPanels = show; }
+    /** Writes in the search box of the properties. */
+    void search(const std::string& text) { m_search = text; }
+    /** Rectangle that the control of an option had in the last frame; empty if it was not shown. */
+    ImVec4 optionRect(const std::string& id) const;
+    /** Value of a slow option that waits for «Aplicar», as text; empty if it does not wait. */
+    std::string waitingValue(const std::string& id) const;
     /** Opens a molecule: a name of assets/molecules or a whole path. */
     void openFile(const std::string& path);
 
@@ -52,8 +60,13 @@ private:
     void propertiesPanel();
     void performancePanel();
     void logPanel();
-    void openConfig(const std::string& path);
+    void optionControl(const Option& option);
+    void optionGroup(const std::vector<Option>& options, const std::string& group);
+    void foundOptions(const std::vector<Option>& options);
+    void waitingOptions(const std::vector<Option>& options);
+    std::vector<Command> openCommands(const std::string& path) const;
     void askForFile();
+    void askForSettings(bool save);
     void saveView();
     void saveImage();
     void refreshFiles();
@@ -61,6 +74,7 @@ private:
 
     SDL_Window* m_window;
     Session& m_session;
+    Control& m_control;
     Camera& m_camera;
     Navigator& m_navigator;
 
@@ -71,7 +85,6 @@ private:
     bool m_showScene = true, m_showProperties = true, m_showPerformance = true, m_showLog = true;
     bool m_showHelp = false;
 
-    glm::ivec2 m_fixedSize{0};
     glm::ivec2 m_panelSize{0};
     float m_panelSizeAge = 0.0f;  ///< Seconds since the panel last changed size.
     ImVec4 m_imageRect{0, 0, 1, 1};
@@ -90,13 +103,14 @@ private:
     std::vector<scene::Checkpoint> m_views;
     float m_pathPosition = 0.0f;
 
-    std::mutex m_dialogMutex;
-    std::string m_dialogFile;  ///< Written by the thread of the system dialog.
+    std::string m_search;
+    std::map<std::string, render::ParamValue> m_waiting;  ///< Slow options changed but not applied yet.
+    std::map<std::string, ImVec4> m_optionRects;
 
     // Times of the last frames, only of the version and scene on screen.
     static constexpr size_t kSamples = 240;
     std::vector<float> m_frameMs, m_drawMs;
-    std::pair<const void*, int> m_measured;
+    std::array<int, 3> m_measured{};  ///< Renderer, scene and options they belong to.
 };
 
 }  // namespace viewer
