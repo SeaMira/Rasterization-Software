@@ -14,13 +14,19 @@
 #if defined(PF_ENABLED)
 #include <rastersoft_profiler/marks.h>
 #else
-#define PF_SESSION(folder) ((void)0)
+#define PF_SESSION(folder, loader) ((void)0)
+#define PF_META(key, value) ((void)0)
 #define PF_FRAME() ((void)0)
+#define PF_STEP(measured, pathPosition) ((void)0)
+#define PF_POSE(position, front, up, fovY) ((void)0)
 #define PF_CPU(name) ((void)0)
 #define PF_GL(name) ((void)0)
 #define PF_CUDA(name) ((void)0)
 #define PF_PUSH_CUDA(name) ((void)0)
 #define PF_POP() ((void)0)
+#define PF_VALUE(name, number) ((void)0)
+#define PF_MEMORY(label) ((void)0)
+#define PF_GL_LOADER(loader) (loader)
 #endif
 
 #endif // RENDER_PROFILING_H

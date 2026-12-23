@@ -15,6 +15,7 @@
 #include <optix_stubs.h>
 
 #include "optix/bounds.cuh"
+#include "render/profiling.h"
 
 namespace ox
 {
@@ -48,6 +49,7 @@ std::string readFile(const char* path)
 
 OptixTracer::OptixTracer(Modes modes) : m_modes(modes)
 {
+    PF_MEMORY("pipeline");
     check(optixInit(), "initialization");
     OptixDeviceContextOptions options = {};
     options.logCallbackFunction = logMessage;
@@ -239,6 +241,7 @@ void OptixTracer::make(const glm::vec4* spheres, int sphereCount, const Cylinder
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     };
     const auto start = Clock::now();
+    PF_MEMORY("acceleration structures");
     if (!refit) {
         m_sphereGas = Accel();
         m_cylinderGas = Accel();

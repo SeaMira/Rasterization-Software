@@ -51,6 +51,7 @@ void defineTexture(GLuint texture, GLenum format, int width, int height)
 StandardRenderer::StandardRenderer(const SceneSettings& settings)
     : m_occlusion(settings.withOcclusionCulling), m_settings(settings)
 {
+    PF_MEMORY("counters");
     createPrograms();
     m_emptyVao.recreate();
     createStatsRing();
@@ -121,6 +122,7 @@ void StandardRenderer::setScene(const scene::SceneData& scene)
     m_sphereCount = static_cast<int>(scene.spheres.size());
     m_cylinderCount = static_cast<int>(scene.cylinders.size());
 
+    PF_MEMORY("scene");
     m_spheres.recreate();
     m_visibleSpheres.recreate();
     m_cylinders.recreate();
@@ -158,6 +160,7 @@ void StandardRenderer::resize(int width, int height)
     m_width = width;
     m_height = height;
 
+    PF_MEMORY("screen");
     m_color.recreate();
     m_entityId.recreate();
     m_viewDepth.recreate();
@@ -233,10 +236,13 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
 
     // Integer and float targets are cleared with their own typed commands. A draw buffer that
     // is not enabled ignores its clear.
-    glClearBufferfv(GL_COLOR, 0, clearColor);
-    glClearBufferfv(GL_DEPTH, 0, &clearDepth);
-    glClearBufferuiv(GL_COLOR, 1, noEntity);
-    if (options.auxiliaryTargets) glClearBufferfv(GL_COLOR, 2, farPlane);
+    {
+        PF_GL("Clear");
+        glClearBufferfv(GL_COLOR, 0, clearColor);
+        glClearBufferfv(GL_DEPTH, 0, &clearDepth);
+        glClearBufferuiv(GL_COLOR, 1, noEntity);
+        if (options.auxiliaryTargets) glClearBufferfv(GL_COLOR, 2, farPlane);
+    }
 
     Frustum frustum(camera);
     const glm::ivec2 screen(m_width, m_height);

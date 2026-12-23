@@ -31,6 +31,7 @@ void PostEffects::destroyOutput()
 
 void PostEffects::resize(int width, int height)
 {
+    PF_MEMORY("effects");
     destroyOutput();
     m_width = width;
     m_height = height;

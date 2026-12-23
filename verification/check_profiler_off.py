@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parent.parent
 TREE = ["include", "src", "executables", "kernels"]
 MARK = re.compile(rb"^[ \t]*PF_[A-Z_]+\(.*\);[ \t]*$", re.M)
 ANY_MARK = re.compile(rb"\bPF_[A-Z_]+\(")
+LOADER = re.compile(rb"\bPF_GL_LOADER(\(\w+\))")  # Not a statement: it gives back its argument.
 HEADER = "include/render/profiling.h"
 
 
@@ -44,7 +45,7 @@ def marked_files():
     for folder in TREE:
         for path in (REPO / folder).rglob("*"):
             if path.suffix in (".cpp", ".h", ".cu", ".cuh"):
-                text = path.read_bytes().replace(b"\r\n", b"\n")
+                text = LOADER.sub(rb"\1", path.read_bytes().replace(b"\r\n", b"\n"))
                 name = path.relative_to(REPO).as_posix()
                 if name == HEADER or not ANY_MARK.search(text):
                     continue
@@ -84,10 +85,19 @@ def compile_all(units, commands, tree, out, env):
         command = re.sub(r" -o \S+" if nvcc else r"/Fo\S+",
                          lambda _: f' -o "{tree / target.name}"' if nvcc else f'"/Fo{tree / target.name}"', command)
         command = re.sub(r"-Xcompiler=-Fd\S+|/Fd\S+", "", command).replace("/showIncludes", "")
-        done = subprocess.run(command + (" -Xcompiler=/Brepro" if nvcc else " /Brepro"), cwd=tree, env=env, capture_output=True)
+        if nvcc:
+            # Otherwise its temporary files get random names, and the names of the lambdas depend on them.
+            keep = tree / (target.name + ".keep")
+            keep.mkdir()
+            command += f' --keep --keep-dir "{keep}" -Xcompiler=/Brepro'
+        else:
+            command += " /Brepro"
+        done = subprocess.run(command, cwd=tree, env=env, capture_output=True)
         if done.returncode:
             sys.exit(f"{unit}: cannot compile\n{command}\n{done.stdout.decode(errors='replace')}")
         shutil.move(tree / target.name, target)
+        if nvcc:
+            shutil.rmtree(keep)
         return unit, target.read_bytes()
 
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 4) // 2)) as pool:
@@ -121,7 +131,7 @@ def main():
         # Blank lines instead of none: the line numbers of the rest do not move.
         for name in marked:
             path = tree / name
-            path.write_bytes(MARK.sub(b"", path.read_bytes().replace(b"\r\n", b"\n")))
+            path.write_bytes(MARK.sub(b"", LOADER.sub(rb"\1", path.read_bytes().replace(b"\r\n", b"\n"))))
         stripped = compile_all(units, commands, tree, Path(folder) / "stripped", env)
 
         shutil.rmtree(tree)

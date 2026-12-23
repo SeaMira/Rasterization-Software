@@ -27,6 +27,8 @@
  *                        would (names in viewer.cpp, plus Renderer::toggleOption such as
  *                        cuda_graph, or trajectory to play a multi-frame file, one step per
  *                        drawn frame); exercises switching at run time
+ *   --checkpoints <path> camera path to follow instead of the one of the scene: a CSV of saved
+ *                        poses (F8 in any pipeline, see ux/cinematic/checkpoint_file.h)
  *   --profiler 1         start the application's Profiler when timing starts
  */
 namespace harness {
@@ -37,6 +39,9 @@ bool active();
 /** @brief The --config value, or @p fallback when not given. */
 std::string configPath(const std::string& fallback);
 
+/** @brief The --checkpoints value, empty when not given. */
+std::string checkpointsPath();
+
 /** @brief True when the swap interval must be forced to 0. */
 bool disableVsync();
 
@@ -46,6 +51,9 @@ bool disableVsync();
  * @return false when the application's own camera update must run.
  */
 bool cameraPose(std::size_t checkpointCount, std::size_t& index, float& progress);
+
+/** @brief False in the frames of an unattended run whose time is not recorded: screenshots and warmup. */
+bool timing();
 
 /** @brief True when the frame being presented must be saved into @p path. */
 bool screenshotDue(std::string& path);

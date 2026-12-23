@@ -86,6 +86,9 @@ public:
     /** @brief Places the camera between checkpoint @p index and the next one (verification harness). */
     void setPose(int index, float progress);
 
+    /** @brief Where the camera is on the path: 2.5 is halfway between checkpoints 2 and 3. */
+    inline double pathPosition() const { return static_cast<double>(m_currentIndex) + m_progress; }
+
     inline int checkpointCount() const { return static_cast<int>(m_checkpoints.size()); }
 
     /**
