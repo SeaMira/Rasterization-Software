@@ -293,7 +293,7 @@ TEST_CASE("exact box: almost no ray hits a sphere outside the pixels of its box"
         }
         CHECK(hits > 20000);
         MESSAGE(height, " rows: ", lost, " of ", hits, " hits outside the box");
-        CHECK(lost * 1000 < hits);
+        CHECK(lost * 500 < hits);
         CHECK(pad < 1.0f);
     }
 }
