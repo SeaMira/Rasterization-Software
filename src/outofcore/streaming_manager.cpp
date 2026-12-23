@@ -7,6 +7,7 @@
  */
 
 #include "outofcore/streaming_manager.h"
+#include "outofcore/prefetch_worker.h"
 
 #include <algorithm>
 #include <iostream>
@@ -41,6 +42,8 @@ namespace {
 constexpr uint32_t FREE_SLOT = UINT32_MAX;
 /** A prefetched block may only evict a block that no frame has used for this many frames. */
 constexpr uint64_t PREFETCH_EVICT_AGE = 60;
+/** Blocks around the view are marked as used again after this many frames, before that age. */
+constexpr uint64_t PREFETCH_KEEP_AGE = 20;
 /**
  * Ring size in batches: one per upload set still in the GPU's hands, plus one the
  * I/O thread is filling.
@@ -377,14 +380,6 @@ void StreamingManager::markFrameEnd(cudaStream_t renderStream)
     m_frameEndRecorded = true;
 }
 
-float StreamingManager::priorityKey(uint32_t blockId, const glm::vec3& eye) const
-{
-    const OocBlockMetadata& b = m_blockMeta[blockId];
-    const glm::vec3 toBox = glm::max(glm::max(b.aabbMin - eye, eye - b.aabbMax), glm::vec3(0.0f));
-    const glm::vec3 size = b.aabbMax - b.aabbMin;
-    return glm::dot(toBox, toBox) / std::max(glm::dot(size, size), 1e-12f);
-}
-
 void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const glm::vec3& eye)
 {
     m_frame++;
@@ -396,7 +391,7 @@ void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const 
     const bool ranked = m_priorities && count > slots;
     if (ranked) {
         m_ranked.clear();
-        for (uint32_t i = 0; i < count; i++) m_ranked.push_back({priorityKey(blockIds[i], eye), blockIds[i]});
+        for (uint32_t i = 0; i < count; i++) m_ranked.push_back({blockPriorityKey(m_blockMeta[blockIds[i]], eye), blockIds[i]});
         std::nth_element(m_ranked.begin(), m_ranked.begin() + slots, m_ranked.end(), nearer);
         count = slots;
     }
@@ -417,7 +412,7 @@ void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const 
     const size_t limit = static_cast<size_t>(m_maxRequestsPerFrame);
     if (m_priorities) {
         m_ranked.clear();
-        for (uint32_t id : m_wanted) m_ranked.push_back({priorityKey(id, eye), id});
+        for (uint32_t id : m_wanted) m_ranked.push_back({blockPriorityKey(m_blockMeta[id], eye), id});
         const size_t n = std::min(limit, m_ranked.size());
         std::partial_sort(m_ranked.begin(), m_ranked.begin() + n, m_ranked.end(), nearer);
         m_wanted.clear();
@@ -439,16 +434,24 @@ void StreamingManager::endFrame(const uint32_t* blockIds, uint32_t count, const 
     m_loader.request(m_wanted.data(), m_wanted.size());
 }
 
-void StreamingManager::setPrefetch(const std::vector<uint32_t>& blockIds, const glm::vec3& eye)
+void StreamingManager::setPrefetch(const std::vector<uint32_t>& ahead, const std::vector<uint32_t>& side)
 {
-    m_ranked.clear();
-    for (uint32_t id : blockIds)
-        if (m_blockSlot[id] < 0) m_ranked.push_back({priorityKey(id, eye), id});
-    const size_t n = std::min(static_cast<size_t>(m_maxRequestsPerFrame), m_ranked.size());
-    std::partial_sort(m_ranked.begin(), m_ranked.begin() + n, m_ranked.end(),
-                      [](const Ranked& a, const Ranked& b) { return a.key < b.key; });
+    const size_t limit = static_cast<size_t>(m_maxRequestsPerFrame);
     m_prefetch.clear();
-    for (size_t i = 0; i < n; i++) m_prefetch.push_back(m_ranked[i].blockId);
+    for (uint32_t id : ahead) {
+        if (m_prefetch.size() == limit) break;
+        if (m_blockSlot[id] < 0) m_prefetch.push_back(id);
+    }
+    for (uint32_t id : side) {
+        const int slot = m_blockSlot[id];
+        if (slot < 0) {
+            if (m_prefetch.size() < limit) m_prefetch.push_back(id);
+        } else if (m_lastUsed[slot] + PREFETCH_KEEP_AGE < m_frame) {
+            // Without this the sides would push each other out of the pool.
+            m_lastUsed[slot] = m_frame - 1;
+            moveToMostRecent(slot);
+        }
+    }
 }
 
 } // namespace ooc

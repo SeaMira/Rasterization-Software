@@ -94,10 +94,14 @@ extern "C" void uploadOocRasterConstants(const OocRasterConstants& constants, cu
 extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned int width,
                                       unsigned int height, cudaStream_t stream);
 
-/** Draws entries [*d_first, *d_last) of the filtered list from the pool; @p entryBound sizes the launch. */
+/**
+ * Draws entries [*d_first, *d_last) of the filtered list from the pool; @p entryBound sizes the launch.
+ * A block that is not in the pool is drawn as d_lodAtoms[d_standIn[block]], or not at all when d_standIn is null.
+ */
 extern "C" void launchBlockRaster(
     const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
+    const glm::vec4* d_lodAtoms, const unsigned int* d_standIn, unsigned int firstStandIn,
     unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
     OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     cudaStream_t stream);
@@ -105,7 +109,7 @@ extern "C" void launchBlockRaster(
 /** Draws the spheres that launchBlockRaster() and launchLodRaster() left in the list of near spheres. */
 extern "C" void launchNearRaster(
     const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod,
-    OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_sceneLodAtoms, unsigned int firstStandIn, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
@@ -115,10 +119,11 @@ extern "C" void launchLodRaster(
     unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
-/** Indices below @p firstLod are atoms of the pool, the others LOD proxies. */
+/** Indices below @p firstLod are atoms of the pool, from @p firstStandIn on proxies of the scene, between them those of the frame. */
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility, const glm::vec4* d_pool, const unsigned int* d_poolIds,
     const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstLod,
+    const glm::vec4* d_sceneLodAtoms, const unsigned int* d_sceneLodInfo, unsigned int firstStandIn,
     const unsigned char* d_poolColors, const unsigned int* d_palette, unsigned int width, unsigned int height,
     cudaSurfaceObject_t colorImage, cudaSurfaceObject_t viewDepthImage,
     cudaSurfaceObject_t entityImage, bool auxiliary, cudaStream_t stream);

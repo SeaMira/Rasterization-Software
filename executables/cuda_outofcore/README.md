@@ -81,6 +81,9 @@ include/outofcore/
   async_block_loader.h   – Hilos de E/S + anillo de staging pinned
   streaming_manager.h    – LRU, copy stream, eventos y prioridades
   prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
+  prefetch_worker.h      – Hilo que calcula la precarga
+  stand_ins.h            – Qué proxy se dibuja mientras llega cada bloque
+  data_disk.h            – Discos del equipo y dónde va el archivo de bloques
 
 src/outofcore/
   block_file_io.cpp      – Implementación de I/O binario
@@ -93,6 +96,7 @@ src/outofcore/
   async_block_loader.cpp – Lectura de disco en varios hilos dedicados
   streaming_manager.cpp  – Gestión del pool con LRU
   prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
+  prefetch_worker.cpp, stand_ins.cpp, data_disk.cpp
 
 kernels/outofcore/
   outofcore_kernels.cu   – Kernels: frustum cull, depth/area, oclusión (Hi-Z
@@ -205,6 +209,16 @@ parámetros son los mismos, el arranque siguiente lee el índice y no prepara na
 
 Las cifras están en `docs/bitacora/20-preparar-por-partes.md`.
 
+## Dónde se guardan los datos (`outofcore.data_dir`)
+
+Con `"auto"` (por defecto) se usa el disco más rápido en el que quepa la escena: NVMe, SSD, mecánico y, por
+último, externo. La lista "Disk" de la GUI (o `--toggle disk=S:`) lo cambia en marcha y lo recuerda en
+`ooc_disk.txt`; "Automatic" lo olvida. También se puede poner un disco (`"S:"`) o una carpeta.
+
+Los archivos van a `ooc_data` si es el disco de trabajo, a `%LOCALAPPDATA%/rasterization_ooc/<id>` en el del
+sistema y a `<disco>/rasterization_ooc/<id>` en los demás. `<id>` depende de la carpeta de trabajo, para que dos copias del
+programa no escriban el mismo archivo.
+
 ## Pasos siguientes (no implementados)
 
 El diseño deja listo lo que necesitan dos pasos futuros:
@@ -296,7 +310,7 @@ En Visual Studio: **Propiedades → Depuración → Entorno** → `OOC_VERBOSE=1
 
 El frame de render nunca espera al disco.
 
-1. **Hilos de E/S** (`AsyncBlockLoader`, `outofcore.io_threads`, 8 por defecto): leen a la
+1. **Hilos de E/S** (`AsyncBlockLoader`, `outofcore.io_threads`, 32 por defecto): leen a la
    vez los bloques pedidos a un anillo de staging pinned (`cudaHostAlloc`, `3 × max_requests_per_frame`
    chunks). Cada frame los requests nuevos reemplazan a los que aún no han
    empezado, así que no se lee lo que ya dejó de ser visible.
@@ -307,7 +321,7 @@ El frame de render nunca espera al disco.
 3. **Evento**: `publishUploads()` hace que el render stream espere únicamente
    ese evento y aplica en un kernel las actualizaciones del slot map
    (evicciones y nuevas asignaciones).
-4. Un bloque que no está en el slot map simplemente no se dibuja ese frame.
+4. En lugar de un bloque que no está en el slot map se dibuja la esfera de su grupo, detrás de todo (`stand_ins`).
 
 ### Seguridad de los slots (LRU)
 
@@ -431,12 +445,16 @@ Cambiar de método no reconstruye el renderer ni gasta nada en los que no se usa
 
 * **Prioridades** (`stream_priorities`): se piden primero los bloques que más pantalla ocupan y, si no
   caben todos, se conservan solo los mejores.
-* **Precarga** (`prefetch`): cada 4 frames la CPU extrapola la cámara 12 frames, recorre la jerarquía y
+* **Precarga** (`prefetch`): cada 2 frames un hilo aparte extrapola la cámara 12 frames, recorre la jerarquía y
   pide los bloques que faltarán. Solo usa el espacio que dejan los pedidos normales y slots libres o
   sin usar desde hace 60 frames.
+* **Alrededor de la vista** (`prefetch_around`): pide también lo que queda en el sentido del giro o, si
+  la cámara no gira, justo fuera de la imagen, un lado cada vez.
+* **Esferas de relleno** (`stand_ins`): mientras un bloque no llega se dibuja la esfera de su grupo, con el
+  bit 63 de la palabra de visibilidad encendido. Así queda detrás de cualquier átomo real, y el Hi-Z la toma por vacío.
 * **Carga inicial** (`outofcore.preload`, apagada por defecto): llena el pool antes del primer frame.
 
-Las dos primeras están encendidas por defecto y se cambian en la GUI o con `--toggle`.
+Todas menos la última están encendidas por defecto y se cambian en la GUI o con `--toggle`.
 
 ## Cámara quieta y LOD
 
@@ -471,5 +489,5 @@ Los siguientes parámetros están en `outofcore_types.h`:
 | `OOC_BLOCKS_PER_LEAF`       | 4                 | Bloques máx. por hoja antes de dividir|
 | `outofcore.hierarchy`       | `"bvh"`           | `"bvh"` o `"octree"` (constructor de bloques y jerarquía) |
 | `OOC_MAX_BLOCK_POOL_SLOTS`  | 2048              | Slots en el pool de GPU               |
-| `OOC_MAX_REQUESTS_PER_FRAME`| 256               | Bloques a cargar por frame máximo     |
+| `OOC_MAX_REQUESTS_PER_FRAME`| 1024              | Bloques a cargar por frame máximo     |
 | `OOC_VISIBILITY_THRESHOLD`  | 0.01              | Umbral de visibilidad probabilística  |

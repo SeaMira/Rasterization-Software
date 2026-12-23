@@ -107,11 +107,14 @@ public:
     void endFrame(const uint32_t* blockIds, uint32_t count, const glm::vec3& eye);
 
     /**
-     * Blocks worth loading before they are seen, for the next endFrame() calls until replaced.
-     * They only use what the missing blocks leave free of the queue, and only take slots
-     * that are empty or have not been used for a while.
+     * Blocks worth loading before they are seen, for the next endFrame() calls until replaced. They only
+     * use what the missing blocks leave free of the queue, and only take slots that are empty or have not
+     * been used for a while.
+     *
+     * @param ahead  Where the camera is going, the most urgent ones first.
+     * @param side   Around the camera, asked for after those. The ones already in the pool are kept there.
      */
-    void setPrefetch(const std::vector<uint32_t>& blockIds, const glm::vec3& eye);
+    void setPrefetch(const std::vector<uint32_t>& ahead, const std::vector<uint32_t>& side);
 
     void setPriorities(bool on) { m_priorities = on; }
     bool priorities() const { return m_priorities; }
@@ -194,7 +197,6 @@ private:
     uint64_t              m_frame = 1;
 
     /** Grows with the distance in block sizes: the lowest value covers most of the screen. */
-    float priorityKey(uint32_t blockId, const glm::vec3& eye) const;
 
     struct Ranked { float key; uint32_t blockId; };
     bool                  m_priorities = true;

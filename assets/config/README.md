@@ -46,8 +46,9 @@ expand the scene in memory and stop above 100 million.
 
 | Key | Values | Default |
 |---|---|---|
-| `io_threads` | blocks read from the disk at the same time, 1 to 64 | `8` |
-| `data_dir` | folder of the block file, relative to the build folder; use an SSD with about 21 bytes free per atom | `ooc_data` |
+| `io_threads` | blocks read from the disk at the same time, 1 to 64 | `32` |
+| `data_dir` | where the block file goes: `auto` (the fastest disk with room, or the one chosen in the "Disk" list of the interface), a disk (`S:`) or a folder. It takes about 21 bytes per atom | `auto` |
+| `max_requests_per_frame` | blocks sent to the GPU per frame at most | `1024` |
 | `atoms_per_part` | atoms prepared at once; more is more RAM | `33554432` |
 
 ## view (optional)

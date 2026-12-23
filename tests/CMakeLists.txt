@@ -40,6 +40,11 @@ add_unit_test(test_preprocessor
     ${SRC}/outofcore/block_file_io.cpp
 )
 
+add_unit_test(test_data_disk
+    test_data_disk.cpp
+    ${SRC}/outofcore/data_disk.cpp
+)
+
 add_unit_test(test_async_block_loader
     test_async_block_loader.cpp
     ${SRC}/outofcore/async_block_loader.cpp
@@ -58,6 +63,7 @@ add_unit_test(test_bvh_builder
 add_unit_test(test_preprocess_parts
     test_preprocess_parts.cpp
     ${SRC}/outofcore/preprocess_parts.cpp
+    ${SRC}/outofcore/stand_ins.cpp
     ${SRC}/outofcore/atom_source.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
@@ -69,6 +75,7 @@ add_unit_test(test_preprocess_parts
 add_unit_test(test_prefetch
     test_prefetch.cpp
     ${SRC}/outofcore/prefetch.cpp
+    ${SRC}/outofcore/prefetch_worker.cpp
     ${SRC}/outofcore/preprocessor.cpp
     ${SRC}/outofcore/octree_builder.cpp
     ${SRC}/outofcore/color_table.cpp

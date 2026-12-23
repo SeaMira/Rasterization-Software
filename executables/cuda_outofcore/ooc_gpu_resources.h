@@ -57,6 +57,7 @@ struct GpuResources
     // The always-resident LOD proxies and the ones of this frame
     DeviceBuffer<glm::vec4>    lodAtoms;
     DeviceBuffer<unsigned int> lodInfo;
+    DeviceBuffer<unsigned int> standIn;  ///< Per block, the proxy drawn until it arrives
     DeviceBuffer<glm::vec4>    lodActiveAtoms;
     DeviceBuffer<unsigned int> lodActiveInfo;
     DeviceBuffer<unsigned int> lodActiveCount;
