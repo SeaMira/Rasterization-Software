@@ -7,6 +7,7 @@
 #include "doctest/doctest.h"
 #include "glm_approx.h"
 #include "common/raycast.cuh"
+#include "outofcore/ooc_raster_constants.h"
 
 namespace {
 
@@ -263,4 +264,36 @@ TEST_CASE("resolve: native cylinders are shaded as capsules with the true radius
     REQUIRE(hit.valid);
     const glm::vec3 native = rc::resolvePixel(cam, word, px, py, spheres, bonds, nullptr, false, {false, true});
     CHECK_VEC3(native, rc::shadeLambert(rc::bondColor(), hit.normal, rd));
+}
+
+TEST_CASE("exact box: almost no ray hits a sphere outside the pixels of its box")
+{
+    // Spheres of about a pixel are where rounding moves the border most. All near the axis, where the
+    // border on screen is a circle of rad / (distance * pxScale) pixels. A hit beyond it is an error of the
+    // ray and not a part of the sphere: the margin keeps nearly all, so that the picture does not change.
+    for (const int height : {512, 1024, 2160}) {
+        const rc::RayCamera cam = makeCamera(height, height);
+        const float pad = oocExactBoxPad(cam.pxScale);
+        const int middle = height / 2;
+        int hits = 0;
+        int lost = 0;
+        for (int i = 0; i < 20000; i++) {
+            const float distance = 50.0f + 0.37f * i;
+            const float pixel = distance * cam.pxScale;
+            const glm::vec2 offset((i % 97) / 97.0f, (i % 89) / 89.0f);
+            const glm::vec3 center(offset * pixel, -distance);
+            const float rad = rc::effectiveSphereRadius(cam, center, 0.1f);
+            for (int py = middle - 4; py < middle + 5; py++)
+                for (int px = middle - 4; px < middle + 5; px++) {
+                    if (!rc::intersectSphere(cam.position, rc::primaryRay(cam, px, py), center, rad).valid) continue;
+                    hits++;
+                    const glm::vec2 away = glm::abs(glm::vec2(px - middle, py - middle) + 0.5f - offset);
+                    if (std::max(away.x, away.y) - rad / pixel > pad + 0.5f) lost++;
+                }
+        }
+        CHECK(hits > 20000);
+        MESSAGE(height, " rows: ", lost, " of ", hits, " hits outside the box");
+        CHECK(lost * 1000 < hits);
+        CHECK(pad < 1.0f);
+    }
 }
