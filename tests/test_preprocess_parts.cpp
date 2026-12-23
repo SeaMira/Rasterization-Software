@@ -10,6 +10,7 @@
 #include "doctest/doctest.h"
 #include "outofcore/block_file_io.h"
 #include "outofcore/preprocess_parts.h"
+#include "outofcore/hierarchy_levels.h"
 #include "outofcore/stand_ins.h"
 #include "synthetic_atoms.h"
 #include "temp_dir.h"
@@ -199,6 +200,30 @@ TEST_CASE("every block has a proxy of its own to stand for it") {
     leaf.childBaseIndex = -1;
     leaf.blockRangeEnd = 2;
     CHECK(ooc::standInProxies({leaf}, {0, 1}, 2) == std::vector<uint32_t>(2, ooc::OOC_NO_STAND_IN));
+}
+
+TEST_CASE("the levels of the hierarchy hold every node, and no traversal step needs more room") {
+    const Placed s;
+    TempDir dir;
+    const auto r = ooc::preprocessInParts(s.source(), dir.path.string(), s.config, 700);
+    const auto levels = ooc::nodesPerLevel(r.octreeNodes);
+    REQUIRE(levels.size() == static_cast<size_t>(r.treeDepth) + 1);
+    CHECK(levels[0] == 1);
+
+    // The widest traversal: every node of a level goes on to its children.
+    std::vector<int> level{0};
+    for (const unsigned int expected : levels) {
+        CHECK(level.size() == expected);
+        std::vector<int> next;
+        for (const int n : level) {
+            int child = r.octreeNodes[n].childBaseIndex;
+            for (int bit = 0; child >= 0 && bit < 8; bit++)
+                if (r.octreeNodes[n].childMask & (1u << bit)) next.push_back(child++);
+        }
+        level = next;
+    }
+    CHECK(level.empty());
+    CHECK(ooc::nodesPerLevel({}).empty());
 }
 
 TEST_CASE("the same scene gives the same file every time") {
