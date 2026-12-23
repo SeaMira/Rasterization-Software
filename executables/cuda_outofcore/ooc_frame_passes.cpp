@@ -221,12 +221,38 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
     }
 }
 
-void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream)
+void resetProxyLists(const GpuResources& gpu, cudaStream_t stream)
+{
+    cudaMemsetAsync(gpu.lodDrawnCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.lodRejectedCount.get(), 0, sizeof(unsigned int), stream);
+}
+
+void cullProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream)
+{
+    Range range("Occlusion Culling LOD");
+    launchLodNodesHiz(gpu.octree.get(), gpu.lodNodes.get(), gpu.lodNodeCount.get(), bound, hiz.texture, hiz.width,
+                      hiz.height, gpu.lodDrawn.get(), gpu.lodDrawnCount.get(), gpu.lodRejected.get(),
+                      gpu.lodRejectedCount.get(), stream);
+}
+
+void testRejectedProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream)
+{
+    cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);  // the ones of the blocks are drawn
+    cudaMemcpyAsync(gpu.lodFirstPhaseCount.get(), gpu.lodDrawnCount.get(), sizeof(unsigned int),
+                    cudaMemcpyDeviceToDevice, stream);
+    Range range("Occlusion Culling LOD, second phase");
+    launchLodNodesHiz(gpu.octree.get(), gpu.lodRejected.get(), gpu.lodRejectedCount.get(), bound, hiz.texture, hiz.width,
+                      hiz.height, gpu.lodDrawn.get(), gpu.lodDrawnCount.get(), nullptr, nullptr, stream);
+}
+
+void resetDrawCounters(const GpuResources& gpu, const DrawSource& source, cudaStream_t stream)
 {
     cudaMemsetAsync(gpu.missingCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.activeCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.rasterAtomCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.firstPhaseCount.get(), 0, sizeof(unsigned int), stream);
+    if (source.cullProxies)
+        cudaMemsetAsync(gpu.lodFirstPhaseCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);
 }
 
@@ -255,7 +281,8 @@ void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned in
                   unsigned long long* visibility, cudaStream_t stream)
 {
     Range range("Sphere Raster OOC LOD");
-    launchLodRaster(gpu.octree.get(), gpu.lodNodes.get(), bound, gpu.lodNodeCount.get(),
+    launchLodRaster(gpu.octree.get(), (source.cullProxies ? gpu.lodDrawn : gpu.lodNodes).get(), gpu.lodFirstPhaseCount.get(),
+                    (source.cullProxies ? gpu.lodDrawnCount : gpu.lodNodeCount).get(), bound,
                     gpu.lodAtoms.get(), source.firstProxy, visibility,
                     gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), source.depthFirst, stream);
 }

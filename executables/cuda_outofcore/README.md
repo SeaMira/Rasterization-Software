@@ -442,6 +442,13 @@ cada píxel se lee antes de calcular su rayo y se salta si ya hay algo más cerc
 encendidos por defecto (GUI o `--toggle`). No cambian la imagen; ganan en escenas densas y `depth_first` pierde un poco
 en las que casi no se tapan (`docs/bitacora/33-caja-exacta-y-profundidad.md`).
 
+### Nodos lejanos (`proxy_occlusion`)
+
+Con `hiz_two_phase`, los nodos que se dibujan con sus proxies pasan las mismas dos fases que los bloques
+(`cullProxies()`, `testRejectedProxies()`). La caja de cada nodo se agranda con el radio de su proxy mayor
+(`OocOctreeNode::lodRadius`), porque los proxies sobresalen. Encendido por defecto (GUI o `--toggle`); en escenas con menos
+de 4096 nodos internos no se lanza (`docs/bitacora/32-oclusion-de-nodos-lejanos.md`).
+
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 
 | Método | Qué hace | Exacto con la cámara en movimiento |

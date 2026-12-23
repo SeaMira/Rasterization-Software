@@ -80,7 +80,7 @@ void buildAt(std::vector<OocOctreeNode>& nodes,
 
     nodes[nodeIdx].aabbMin = aabbMin;
     nodes[nodeIdx].aabbMax = aabbMax;
-    nodes[nodeIdx]._pad0 = 0.0f;
+    nodes[nodeIdx].lodRadius = 0.0f;
     nodes[nodeIdx].lodOffset = -1;
     nodes[nodeIdx].lodCount  = 0;
     nodes[nodeIdx]._reserved[0] = 0;

@@ -24,7 +24,7 @@ void upload(DeviceBuffer<T>& buffer, const std::vector<T>& host)
 
 } // namespace
 
-void GpuResources::create(const PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method)
+void GpuResources::create(PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method)
 {
     PF_MEMORY("hierarchy");
     destroy();
@@ -34,6 +34,11 @@ void GpuResources::create(const PreprocessResult& prep, int visibleBlocks, OocOc
     maxBlocks      = static_cast<int>(numBlocks);
     maxOctreeNodes = static_cast<int>(numNodes);
 
+    for (OocOctreeNode& node : prep.octreeNodes) {
+        node.lodRadius = 0.0f;
+        for (int i = 0; i < node.lodCount; i++)
+            node.lodRadius = std::max(node.lodRadius, prep.lodAtoms[static_cast<std::size_t>(node.lodOffset) + i].w);
+    }
     upload(octree, prep.octreeNodes);
     upload(blockIndexBuffer, prep.blockIndexBuffer);
     upload(blockMeta, prep.blocks);
@@ -60,6 +65,12 @@ void GpuResources::create(const PreprocessResult& prep, int visibleBlocks, OocOc
                                                        [](const OocOctreeNode& n) { return n.childBaseIndex >= 0; }));
     lodNodes.allocate(static_cast<std::size_t>(maxLodNodes));
     lodNodeCount.allocate(1);
+    lodDrawn.allocate(static_cast<std::size_t>(maxLodNodes));
+    lodDrawnCount.allocate(1);
+    lodRejected.allocate(static_cast<std::size_t>(maxLodNodes));
+    lodRejectedCount.allocate(1);
+    lodFirstPhaseCount.allocate(1);
+    cudaCheck(cudaMemset(lodFirstPhaseCount.get(), 0, sizeof(unsigned int)), "clear the first phase");
     activeCount.allocate(1);
     rasterAtomCount.allocate(1);
     missingCount.allocate(1);
@@ -111,7 +122,8 @@ std::size_t GpuResources::deviceBytes() const
            rejected.bytes() + rejectedCount.bytes() + firstPhaseCount.bytes() +
            activeCount.bytes() + rasterAtomCount.bytes() + missingCount.bytes() +
            nearSpheres.bytes() + nearCount.bytes() +
-           lodNodes.bytes() + lodNodeCount.bytes() +
+           lodNodes.bytes() + lodNodeCount.bytes() + lodDrawn.bytes() + lodDrawnCount.bytes() +
+           lodRejected.bytes() + lodRejectedCount.bytes() + lodFirstPhaseCount.bytes() +
            lodAtoms.bytes() + lodInfo.bytes() + standIn.bytes() + lodActiveCount.bytes();
 }
 

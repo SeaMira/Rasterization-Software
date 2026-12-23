@@ -27,11 +27,17 @@ cudaGraphExec_t buildCull(const GraphInputs& in, cudaStream_t stream)
     try {
         const Nodes traversed = capture(stream, graph, {}, [&] {
             traverseOctree(gpu, in.oneOnHost, stream);
+            if (in.source.cullProxies) resetProxyLists(gpu, stream);
         });
         addBucketSwitch(stream, graph, traversed, gpu.visibleBlockCount.get(), kSmallestCullBucket,
                         static_cast<unsigned int>(gpu.maxVisibleBlocks), [&](unsigned int size) {
             cullByOcclusion(gpu, in.method, in.hiz, size, stream);
         });
+        if (in.source.cullProxies && gpu.maxLodNodes > 0)
+            addBucketSwitch(stream, graph, traversed, gpu.lodNodeCount.get(), kSmallestCullBucket,
+                            static_cast<unsigned int>(gpu.maxLodNodes), [&](unsigned int size) {
+                cullProxies(gpu, in.hiz, size, stream);
+            });
         check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
     } catch (...) {
         cudaGraphDestroy(graph);
@@ -50,11 +56,11 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
     cudaGraphExec_t exec = nullptr;
     check(cudaGraphCreate(&graph, 0), "graph");
     try {
-        const Nodes reset = capture(stream, graph, {}, [&] { resetDrawCounters(gpu, stream); });
+        const Nodes reset = capture(stream, graph, {}, [&] { resetDrawCounters(gpu, in.source, stream); });
         // Parallel branch: the proxies do not wait for the sizes of the streamed blocks.
         Nodes drawn = reset;
         if (gpu.maxLodNodes > 0)
-            drawn = addBucketSwitch(stream, graph, reset, gpu.lodNodeCount.get(), kSmallestDrawBucket,
+            drawn = addBucketSwitch(stream, graph, reset, (in.source.cullProxies ? gpu.lodDrawnCount : gpu.lodNodeCount).get(), kSmallestDrawBucket,
                                     static_cast<unsigned int>(gpu.maxLodNodes), [&](unsigned int size) {
                 rasterizeLod(gpu, in.source, size, in.visibility, stream);
             });
@@ -70,12 +76,20 @@ cudaGraphExec_t buildDraw(const GraphInputs& in, cudaStream_t stream)
             const Nodes hizReady = capture(stream, graph, drawn, [&] {
                 beginSecondPhase(gpu, in.hiz, in.visibility, stream);
             });
-            addBucketSwitch(stream, graph, hizReady, gpu.rejectedCount.get(), kSmallestDrawBucket,
-                            maxBlocks, [&](unsigned int size) {
+            const Nodes blocksAdded = addBucketSwitch(stream, graph, hizReady, gpu.rejectedCount.get(), kSmallestDrawBucket,
+                                                      maxBlocks, [&](unsigned int size) {
                 testRejected(gpu, in.hiz, size, stream);
                 rasterizeBlocks(gpu, in.source, size, in.visibility, stream);
                 rasterizeNear(gpu, in.source, in.visibility, stream);
             });
+            // After the blocks and not next to them: both use the list of near spheres.
+            if (in.source.cullProxies && gpu.maxLodNodes > 0)
+                addBucketSwitch(stream, graph, blocksAdded, gpu.lodRejectedCount.get(), kSmallestDrawBucket,
+                                static_cast<unsigned int>(gpu.maxLodNodes), [&](unsigned int size) {
+                    testRejectedProxies(gpu, in.hiz, size, stream);
+                    rasterizeLod(gpu, in.source, size, in.visibility, stream);
+                    rasterizeNear(gpu, in.source, in.visibility, stream);
+                });
         }
         check(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
     } catch (...) {

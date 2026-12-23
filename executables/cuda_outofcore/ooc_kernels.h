@@ -79,6 +79,15 @@ extern "C" void launchHizRetest(
     unsigned int bound, cudaTextureObject_t hizTexture, int hizWidth, int hizHeight,
     unsigned int* d_filteredBlockIds, unsigned int* d_filteredCount, cudaStream_t stream);
 
+/**
+ * Splits the *d_count nodes of @p d_nodes: what the HiZ does not hide is appended to @p d_drawn, the rest to
+ * @p d_rejected, or dropped when it is null.
+ */
+extern "C" void launchLodNodesHiz(
+    const OocOctreeNode* d_octree, const unsigned int* d_nodes, const unsigned int* d_count, unsigned int bound,
+    cudaTextureObject_t hizTexture, int hizWidth, int hizHeight, unsigned int* d_drawn, unsigned int* d_drawnCount,
+    unsigned int* d_rejected, unsigned int* d_rejectedCount, cudaStream_t stream);
+
 extern "C" void launchHizProbabilisticOcclusion(
     const OocBlockDepthInfo* d_depthInfo,
     const unsigned int* d_count, unsigned int maxCount, unsigned int bound,
@@ -111,9 +120,9 @@ extern "C" void launchNearRaster(
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
-/** Draws the proxies of min(*d_count, bound) nodes of @p d_lodNodes; @p bound sizes the launch. */
+/** Draws the proxies of the entries [*d_first, *d_last) of @p d_lodNodes; @p bound sizes the launch. */
 extern "C" void launchLodRaster(
-    const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, unsigned int bound, const unsigned int* d_count,
+    const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, const unsigned int* d_first, const unsigned int* d_last, unsigned int bound,
     const glm::vec4* d_lodAtoms, unsigned int firstProxy,
     unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
     unsigned int* d_rasterAtomCount, bool depthFirst, cudaStream_t stream);

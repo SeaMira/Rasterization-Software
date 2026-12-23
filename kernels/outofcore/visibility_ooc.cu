@@ -192,15 +192,15 @@ extern "C" void launchBlockRaster(
 }
 
 /**
- * The LOD proxies of the listed nodes, read from the scene: OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE threads
+ * The LOD proxies of the entries [*d_first, *d_last) of the list of nodes, read from the scene: OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE threads
  * per node. Most are small on screen.
  */
 template <bool DepthFirst>
 __global__ void lodRasterKernel(
     const OocOctreeNode* __restrict__ octree,
     const unsigned int*  __restrict__ lodNodes,
-    unsigned int                      bound,
-    const unsigned int*  __restrict__ d_count,
+    const unsigned int*  __restrict__ d_first,
+    const unsigned int*  __restrict__ d_last,
     const glm::vec4*     __restrict__ lodAtoms,
     unsigned int                      firstProxy,
     unsigned long long*  __restrict__ visibility,
@@ -210,8 +210,8 @@ __global__ void lodRasterKernel(
 {
     constexpr unsigned int kPerNode = OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE;
     const unsigned int thread = blockIdx.x * blockDim.x + threadIdx.x;
-    const unsigned int entry = thread / kPerNode, i = thread % kPerNode;
-    if (entry >= min(*d_count, bound)) return;
+    const unsigned int entry = *d_first + thread / kPerNode, i = thread % kPerNode;
+    if (entry >= *d_last) return;
     const OocOctreeNode& node = octree[lodNodes[entry]];
     if (i >= node.lodCount) return;
     const unsigned int proxy = static_cast<unsigned int>(node.lodOffset) + i;
@@ -220,7 +220,7 @@ __global__ void lodRasterKernel(
 }
 
 extern "C" void launchLodRaster(
-    const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, unsigned int bound, const unsigned int* d_count,
+    const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, const unsigned int* d_first, const unsigned int* d_last, unsigned int bound,
     const glm::vec4* d_lodAtoms, unsigned int firstProxy,
     unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
     unsigned int* d_rasterAtomCount, bool depthFirst, cudaStream_t stream)
@@ -229,7 +229,7 @@ extern "C" void launchLodRaster(
     constexpr unsigned int kNodesPerGroup = 256 / OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE;
     const auto kernel = depthFirst ? lodRasterKernel<true> : lodRasterKernel<false>;
     kernel<<<(bound + kNodesPerGroup - 1) / kNodesPerGroup, 256, 0, stream>>>(
-        d_octree, d_lodNodes, bound, d_count, d_lodAtoms, firstProxy, d_visibility, d_nearSpheres, d_nearCount,
+        d_octree, d_lodNodes, d_first, d_last, d_lodAtoms, firstProxy, d_visibility, d_nearSpheres, d_nearCount,
         d_rasterAtomCount);
 }
 
