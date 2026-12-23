@@ -1,6 +1,7 @@
 #ifndef CAMERA_CONTROLLED_PATH_H
 #define CAMERA_CONTROLLED_PATH_H
 
+#include <functional>
 #include <vector>
 #include "utils/math_ops.h"
 #include "ux/camera.h"
@@ -33,6 +34,18 @@ public:
          */
         Checkpoint(glm::vec3 pos, glm::vec3 tgt) : position(pos), target(tgt) {}
     };
+
+    /** @brief Where a curve puts the camera: fovY 0 keeps the camera's, mdFrame -1 leaves the molecule as it is. */
+    struct CurvePose
+    {
+        glm::vec3 position;
+        glm::vec3 target;
+        float fovY = 0.0f;
+        long long mdFrame = -1;
+    };
+
+    /** @brief Pose at a position on the path (2.5: halfway between checkpoints 2 and 3). */
+    using Curve = std::function<CurvePose(double pathPosition)>;
 
     /**
      * @brief Constructor for the CameraControlledPath class.
@@ -90,6 +103,16 @@ public:
     inline double pathPosition() const { return static_cast<double>(m_currentIndex) + m_progress; }
 
     inline int checkpointCount() const { return static_cast<int>(m_checkpoints.size()); }
+
+    /**
+     * @brief Joins the checkpoints with this curve instead of straight lines (see render/profiling_navigation.h).
+     *
+     * An empty curve gives back the straight lines.
+     */
+    void setCurve(Curve curve) { m_curve = std::move(curve); }
+
+    /** @brief Frame of the molecular dynamics that the curve asked for at the last pose, or -1. */
+    inline long long mdFrame() const { return m_mdFrame; }
 
     /**
      * @brief go to the last checkpoint.
@@ -152,6 +175,11 @@ private:
     int m_currentIndex; ///< the current checkpoint index of the path.
     float m_progress; ///< the progress of the camera along the path of two consecutive checkpoints.
     float m_speed; ///< the speed of the camera along the path.
+    Curve m_curve; ///< empty: straight lines between checkpoints.
+    long long m_mdFrame = -1; ///< what m_curve asked for at the last pose.
+
+    /** @brief Puts the camera at checkpoint @p index plus @p progress of the way to the next one. */
+    void place(int index, float progress);
 };
 
 #endif // CAMERA_CONTROLLED_PATH_H

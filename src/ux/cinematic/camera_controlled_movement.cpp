@@ -28,14 +28,25 @@ void CameraControlledPath::update()
         }
     }
 
-    // Obtener los checkpoints actuales
-    Checkpoint& start = m_checkpoints[m_currentIndex];
-    Checkpoint& end = m_checkpoints[m_currentIndex + 1];
+    place(m_currentIndex, m_progress);
+}
 
+void CameraControlledPath::place(int index, float progress)
+{
+    if (m_curve)
+    {
+        const CurvePose pose = m_curve(static_cast<double>(index) + progress);
+        m_camera->SetPosition(pose.position);
+        m_camera->lookAtTarget(pose.target);
+        if (pose.fovY > 0.0f) m_camera->setFov(pose.fovY);
+        m_mdFrame = pose.mdFrame;
+        return;
+    }
     // Interpolación de posición (LERP)
-    m_camera->SetPosition(glm::mix(start.position, end.position, m_progress));
-    m_camera->lookAtTarget(glm::mix(start.target, end.target, m_progress));
-
+    const Checkpoint& start = m_checkpoints[index];
+    const Checkpoint& end = m_checkpoints[index + 1];
+    m_camera->SetPosition(glm::mix(start.position, end.position, progress));
+    m_camera->lookAtTarget(glm::mix(start.target, end.target, progress));
 }
 
 void CameraControlledPath::nextCheckpoint()
@@ -45,9 +56,8 @@ void CameraControlledPath::nextCheckpoint()
     if (m_currentIndex < m_checkpoints.size() - 1) 
     {
         m_currentIndex++;
-        Checkpoint& pointToCheck = m_checkpoints[m_currentIndex];
-        m_camera->SetPosition(pointToCheck.position);
-        m_camera->lookAtTarget(pointToCheck.target);
+        if (m_currentIndex == m_checkpoints.size() - 1) place(m_currentIndex - 1, 1.0f);
+        else place(m_currentIndex, 0.0f);
     }
 }
 
@@ -58,9 +68,7 @@ void CameraControlledPath::setCheckpoint(int checkpoint_id)
     if (checkpoint_id < m_checkpoints.size() - 1 && checkpoint_id >= 0) 
     {
         m_currentIndex = checkpoint_id;
-        Checkpoint& pointToCheck = m_checkpoints[checkpoint_id];
-        m_camera->SetPosition(pointToCheck.position);
-        m_camera->lookAtTarget(pointToCheck.target);
+        place(m_currentIndex, 0.0f);
     }
 }
 
@@ -69,10 +77,7 @@ void CameraControlledPath::setPose(int index, float progress)
     if (m_checkpoints.size() < 2) return;
     m_currentIndex = std::clamp(index, 0, static_cast<int>(m_checkpoints.size()) - 2);
     m_progress = progress;
-    const Checkpoint& start = m_checkpoints[m_currentIndex];
-    const Checkpoint& end = m_checkpoints[m_currentIndex + 1];
-    m_camera->SetPosition(glm::mix(start.position, end.position, m_progress));
-    m_camera->lookAtTarget(glm::mix(start.target, end.target, m_progress));
+    place(m_currentIndex, m_progress);
 }
 
 void CameraControlledPath::lastCheckpoint()
@@ -82,9 +87,7 @@ void CameraControlledPath::lastCheckpoint()
     if (m_currentIndex > 0) 
     {
         m_currentIndex--;
-        Checkpoint& pointToCheck = m_checkpoints[m_currentIndex];
-        m_camera->SetPosition(pointToCheck.position);
-        m_camera->lookAtTarget(pointToCheck.target);
+        place(m_currentIndex, 0.0f);
     }
 }
 
