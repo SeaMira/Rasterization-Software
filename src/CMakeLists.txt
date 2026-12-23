@@ -67,6 +67,8 @@ set(CORE_HEADERS
     ${CMAKE_SOURCE_DIR}/include/render/renderer.h
     ${CMAKE_SOURCE_DIR}/include/render/viewer.h
     ${CMAKE_SOURCE_DIR}/include/render/post_effects.h
+    ${CMAKE_SOURCE_DIR}/include/render/param.h
+    ${CMAKE_SOURCE_DIR}/include/render/param_widget.h
 
     # Configuration (header-only, used by std_gpu_cull)
 )
@@ -120,6 +122,8 @@ set(CORE_SOURCES
     # Viewer
     ${CMAKE_SOURCE_DIR}/src/render/viewer.cpp
     ${CMAKE_SOURCE_DIR}/src/render/post_effects.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/param.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/param_widget.cpp
 
     # Application
     ${CMAKE_SOURCE_DIR}/src/appSDLGL.cpp

@@ -63,7 +63,7 @@ std::vector<Version> allVersions(int argc, char** argv)
 #endif
 #endif
 
-    return {
+    std::vector<Version> versions = {
         hybrid,
         {"std", "OpenGL estándar", "La tubería de gráficos normal de OpenGL.", OcclusionControl::Flag, false, false,
          "", factoryOf<StandardRenderer>()},
@@ -76,6 +76,9 @@ std::vector<Version> allVersions(int argc, char** argv)
         {"seq", "Secuencial (CPU)", "Dibuja en el procesador. Sirve de referencia; es muy lenta.",
          OcclusionControl::Flag, false, false, "", factoryOf<CpuRenderer>()},
     };
+    // The scene configurations already had a section for one of them, with another name.
+    for (Version& version : versions) version.section = version.id == "ooc" ? "outofcore" : version.id;
+    return versions;
 }
 
 void waitForCuda()

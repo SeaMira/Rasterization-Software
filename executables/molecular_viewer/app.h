@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "control.h"
 #include "interface.h"
 #include "navigator.h"
 #include "session.h"
@@ -31,6 +32,7 @@ public:
     Session& session() { return *m_session; }
     Camera& camera() { return m_camera; }
     Navigator& navigator() { return m_navigator; }
+    Control& control() { return *m_control; }
     Interface& panels() { return *m_interface; }
     SDL_Window* window() { return m_window; }
 
@@ -48,9 +50,11 @@ private:
     uint64_t m_lastTime = 0;
     uint64_t m_frames = 0;
     int m_sceneNumber = 0;
+    bool m_givenPose = false;  ///< The file of --config says where the camera is.
     Camera m_camera;
     Navigator m_navigator;
     std::unique_ptr<Session> m_session;
+    std::unique_ptr<Control> m_control;
     std::unique_ptr<Interface> m_interface;
 };
 

@@ -699,32 +699,78 @@ bool OutOfCoreRenderer::graphWanted(bool drawSpheres)
     return m_graphs.valid();
 }
 
+std::vector<render::Param> OutOfCoreRenderer::params()
+{
+    using render::Param;
+    using render::ParamValue;
+    std::vector<Param> list;
+    const auto flag = [&](const char* id, const char* label, const char* help, auto get, auto set) -> Param& {
+        Param param{id, label, help, true};
+        param.get = get;
+        param.set = [set](const ParamValue& value) { set(std::get<bool>(value)); };
+        list.push_back(std::move(param));
+        return list.back();
+    };
+
+    Param method{"occlusion_method", "Descarte de lo oculto", "Cómo decide qué bloques están tapados y no hace falta dibujar.",
+                 std::string("none")};
+    method.choices = {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"};
+    method.choiceLabels = {"Ninguno", "Probabilístico", "Probabilístico con solape", "Hi-Z", "Hi-Z y probabilístico",
+                           "Hi-Z en dos fases (exacto)"};
+    method.get = [this] { return std::string(methodName(m_config.occlusionMethod)); };
+    method.set = [this](const ParamValue& value) { setOcclusionMethod(parseOcclusionMethod(std::get<std::string>(value))); };
+    method.alias = "occlusion";
+    list.push_back(method);
+
+    Param threshold{"visibility_threshold", "Umbral de visibilidad",
+                    "Los bloques con menos probabilidad de verse no se dibujan. Solo en los métodos probabilísticos y Hi-Z.",
+                    OOC_DEFAULT_VISIBILITY_THRESHOLD};
+    threshold.get = [this] { return m_visibilityThreshold; };
+    threshold.set = [this](const ParamValue& value) { m_visibilityThreshold = std::get<float>(value); };
+    threshold.min = 1e-10;
+    threshold.max = 1.0;
+    threshold.logarithmic = true;
+    threshold.enabled = [this] { return m_config.occlusionMethod != OocOcclusionMethod::NONE; };
+    list.push_back(threshold);
+
+    flag("cuda_graph", "Usar CUDA Graphs", "La CPU no espera a la tarjeta entre las pasadas de un cuadro.",
+         [this] { return m_useGraph; }, [this](bool on) { m_useGraph = on; })
+        .enabled = [this] { return !m_graphFailed; };
+    flag("near_tiles", "Átomos cercanos por zonas", "Reparte por zonas de la pantalla los átomos que se ven muy grandes.",
+         [this] { return m_nearTiles; }, [this](bool on) { setNearTiles(on); });
+    flag("stand_ins", "Esfera mientras llega el bloque", "Dibuja una esfera en lugar de un bloque que todavía se está leyendo.",
+         [this] { return m_standIns; }, [this](bool on) { setStandIns(on); });
+    flag("stream_priorities", "Leer primero lo más cercano", "Pide al disco antes los bloques más cercanos a la cámara.",
+         [this] { return m_streaming.priorities(); }, [this](bool on) { m_streaming.setPriorities(on); });
+    flag("prefetch", "Adelantarse a la cámara", "Lee los bloques que la cámara está por ver.",
+         [this] { return m_prefetchOn; }, [this](bool on) {
+             m_prefetchOn = on;
+             if (!on) m_streaming.setPrefetch({}, {});
+         });
+    flag("prefetch_around", "Leer también alrededor", "Lee los bloques que rodean la vista, por si la cámara gira.",
+         [this] { return m_aroundOn; }, [this](bool on) { m_aroundOn = on; })
+        .enabled = [this] { return m_prefetchOn; };
+
+    Param hierarchy{"hierarchy", "Reparto en bloques", "Cambiarlo prepara otra vez la escena en el disco.", std::string("bvh")};
+    hierarchy.choices = {"bvh", "octree"};
+    hierarchy.choiceLabels = {"BVH", "Octree"};
+    hierarchy.get = [this] { return std::string(hierarchyName(m_config.hierarchy)); };
+    hierarchy.set = [this](const ParamValue& value) {
+        const OocHierarchy wanted = parseHierarchy(std::get<std::string>(value));
+        if (wanted == m_config.hierarchy) return;
+        m_config.hierarchy = wanted;
+        m_rebuildScene = true;  // done at the start of the next frame
+    };
+    hierarchy.slow = true;
+    list.push_back(hierarchy);
+    return list;
+}
+
 bool OutOfCoreRenderer::toggleOption(const std::string& name)
 {
-    if (name == "cuda_graph") {
-        m_useGraph = !m_useGraph;
-    } else if (name == "hierarchy") {
-        m_config.hierarchy = m_config.hierarchy == OocHierarchy::BVH ? OocHierarchy::OCTREE : OocHierarchy::BVH;
-        m_rebuildScene = true;  // done at the start of the next frame
-    } else if (name.rfind("occlusion=", 0) == 0) {
-        setOcclusionMethod(parseOcclusionMethod(name.substr(10)));
-    } else if (name == "near_tiles") {
-        setNearTiles(!m_nearTiles);
-    } else if (name.rfind("disk=", 0) == 0) {
-        if (m_settings.oocDataDir != "auto") return false;
-        chooseDataDisk(name.substr(5));  // "disk=auto" goes back to the automatic choice
-    } else if (name == "stand_ins") {
-        setStandIns(!m_standIns);
-    } else if (name == "prefetch") {
-        m_prefetchOn = !m_prefetchOn;
-        if (!m_prefetchOn) m_streaming.setPrefetch({}, {});
-    } else if (name == "prefetch_around") {
-        m_aroundOn = !m_aroundOn;
-    } else if (name == "stream_priorities") {
-        m_streaming.setPriorities(!m_streaming.priorities());
-    } else {
-        return false;
-    }
+    if (name.rfind("disk=", 0) != 0) return render::applyToggle(params(), name);
+    if (m_settings.oocDataDir != "auto") return false;
+    chooseDataDisk(name.substr(5));  // "disk=auto" goes back to the automatic choice
     return true;
 }
 
@@ -771,34 +817,12 @@ void OutOfCoreRenderer::drawGui()
     ImGui::TextWrapped("Only spheres are drawn. Bonds are not part of the octree: the cylinder and cap "
                        "toggles have no effect and their counters stay at 0. Trajectory playback is not supported.");
     ImGui::Separator();
-    ImGui::BeginDisabled(m_graphFailed);
-    ImGui::Checkbox("CUDA graph (no host sync)", &m_useGraph);
-    ImGui::EndDisabled();
     if (m_graphFailed)
         ImGui::TextUnformatted("The graph could not be built: using the stream path.");
     else if (m_graphs.valid())
         ImGui::Text("Graphs built in %.1f ms (%s)", m_graphs.buildMs(), methodName(m_config.occlusionMethod));
-    int method = static_cast<int>(m_config.occlusionMethod);
-    if (ImGui::Combo("Occlusion", &method, "none\0probabilistic\0probabilistic_overlap\0hiz\0hiz_probabilistic\0hiz_two_phase\0"))
-        setOcclusionMethod(static_cast<OocOcclusionMethod>(method));
-    bool nearTiles = m_nearTiles;
-    if (ImGui::Checkbox("Draw near spheres by tiles", &nearTiles)) setNearTiles(nearTiles);
-    bool standIns = m_standIns;
-    if (ImGui::Checkbox("Draw a sphere until a block arrives", &standIns)) setStandIns(standIns);
-    int hierarchy = static_cast<int>(m_config.hierarchy);
-    if (ImGui::Combo("Hierarchy", &hierarchy, "bvh\0octree\0")) {
-        m_config.hierarchy = static_cast<OocHierarchy>(hierarchy);
-        m_rebuildScene = true;  // done at the start of the next frame
-    }
     ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
     drawDiskGui();
-    bool priorities = m_streaming.priorities();
-    if (ImGui::Checkbox("Load the nearest blocks first", &priorities)) m_streaming.setPriorities(priorities);
-    if (ImGui::Checkbox("Load what the camera is about to see", &m_prefetchOn) && !m_prefetchOn)
-        m_streaming.setPrefetch({}, {});
-    ImGui::BeginDisabled(!m_prefetchOn);
-    ImGui::Checkbox("Load what is around the view", &m_aroundOn);
-    ImGui::EndDisabled();
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();
         ImGui::Text("Uploaded %llu, evicted %llu, dropped %llu",
@@ -806,9 +830,6 @@ void OutOfCoreRenderer::drawGui()
                     static_cast<unsigned long long>(ss.blocksEvicted),
                     static_cast<unsigned long long>(ss.blocksDropped));
     }
-    ImGui::TextUnformatted("visibility_threshold: probabilistic / HiZ tile tests");
-    ImGui::SliderFloat("Visibility threshold", &m_visibilityThreshold, 1e-10f, 1.0f, "%.5f",
-                       ImGuiSliderFlags_Logarithmic);
 }
 
 } // namespace ooc
