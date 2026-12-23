@@ -1,0 +1,62 @@
+{
+  "CS_1st": {
+    "Cleaning Shader": "Cleaning Shader",
+    "Sphere Shader": "Sphere Shader",
+    "Cylinder Shader": "Cylinder Shader",
+    "Blit Framebuffer": "Blit Framebuffer",
+    "Swap Window": "Swap Window"
+  },
+  "CS_2nd": {
+    "Cleaning Shader": "Cleaning Shader",
+    "Sphere Bbox Extraction Shader": "Sphere Bbox Extraction Shader",
+    "Sphere Bbox Intersection Shader": "Sphere Bbox Intersection Shader",
+    "Cylinder Bbox Extraction Shader": "Cylinder Bbox Extraction Shader",
+    "Cylinder Bbox Intersection Shader": "Cylinder Bbox Intersection Shader",
+    "Blit Framebuffer": "Blit Framebuffer",
+    "Swap Window": "Swap Window"
+  },
+  "CS_std": {
+    "Sphere Culling Shader": "Sphere Culling",
+    "Cylinder Culling Shader": "Cylinder Culling",
+    "Draw Spheres": "Draw Spheres",
+    "Draw Cylinders": "Draw Cylinders",
+    "Blit Framebuffer": "Blit Framebuffer",
+    "Swap Window": "Swap Window"
+  },
+  "CU_HYB_BIN": {
+    "Hybrid Binning Frame": "Hybrid Binning Frame",
+    "Screen Clear": "Clear",
+    "Sphere Pipeline Binning": null,
+    "Sphere: Classify": "Classify",
+    "Sphere: Sort+RLE+TileOffsets": "Sphere: Sort+RLE",
+    "Sphere: Expand WorkGroups": "Sphere: Tiled Raster",
+    "Sphere: Tiled Raster WG": "Sphere: Tiled Raster",
+    "Sphere: Small Raster": "Sphere: Small Raster",
+    "Cylinder Pipeline Binning": null,
+    "Cylinder: Classify": "Classify",
+    "Cylinder: Sort+RLE+TileOffsets": "Cylinder: Sort+RLE",
+    "Cylinder: Expand WorkGroups": "Cylinder: Tiled Raster",
+    "Cylinder: Tiled Raster WG": "Cylinder: Tiled Raster",
+    "Cylinder: Small Raster": "Cylinder: Small Raster",
+    "cub::DeviceRadixSort": null,
+    "cub::DeviceRunLengthEncode::Encode": null,
+    "cub::DeviceScan::ExclusiveSum": null,
+    "Blit Framebuffer": "Blit Framebuffer",
+    "Swap Window": "Swap Window"
+  },
+  "CU_OOC": {
+    "OOC Frame": "OOC Frame",
+    "Screen Clear": null,
+    "Octree BFS Frustum Culling": "Octree BFS Frustum Culling",
+    "Compute Block Depth+Area": "Compute Block Depth+Area",
+    "Thrust Sort (Depth)": "Depth Sort",
+    "cub::DeviceRadixSort": null,
+    "Occlusion Culling": "Occlusion Culling",
+    "Request Generation": null,
+    "Build Active Atom List": null,
+    "Sphere Raster OOC": "Sphere Raster OOC",
+    "HiZ Downsample": "HiZ Downsample",
+    "Blit Framebuffer": "Blit Framebuffer",
+    "Swap Window": "Swap Window"
+  }
+}
