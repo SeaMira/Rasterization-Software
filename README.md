@@ -88,6 +88,11 @@ The first build prints its time and memory to the log. Off by default: configure
 (`verification/build.ps1 -Optix`), which downloads the [OptiX headers](https://github.com/NVIDIA/optix-dev) (NVIDIA
 license) and needs driver R590 or newer. See [executables/cuda_optix/README.md](executables/cuda_optix/README.md).
 
+### All of them in one window (`molecular_viewer`)
+
+A viewer with dockable panels that holds every version above and switches between them without losing the scene or the
+camera. The separate programs are the ones to measure with. See [docs/molecular_viewer.md](docs/molecular_viewer.md).
+
 ## Requirements
 
 * A C++20 compiler and CMake 3.20 or newer (developed on Windows 10 with Visual Studio 2022 / MSVC).
