@@ -82,11 +82,32 @@ void Navigator::focus(const glm::vec3& point, float away, bool animate)
         setPose(destination, point);
         return;
     }
+    remember();
+    moveTo({destination, point});
+}
+
+void Navigator::moveTo(const View& view)
+{
     m_fromPosition = m_camera.getPosition();
-    m_fromTarget = m_fromPosition + m_camera.getFront() * std::max(glm::distance(point, m_fromPosition), 1e-3f);
-    m_toPosition = destination;
-    m_toTarget = point;
+    m_fromTarget = m_fromPosition + m_camera.getFront() * std::max(glm::distance(view.target, m_fromPosition), 1e-3f);
+    m_toPosition = view.position;
+    m_toTarget = view.target;
     m_time = 0.0f;
+}
+
+void Navigator::remember()
+{
+    const glm::vec3 position = m_camera.getPosition();
+    m_earlier.push_back({position, position + m_camera.getFront() * std::max(glm::distance(m_pivot, position), 1.0f)});
+    if (m_earlier.size() > 50) m_earlier.erase(m_earlier.begin());
+}
+
+void Navigator::goBack()
+{
+    if (m_earlier.empty()) return;
+    const View view = m_earlier.back();
+    m_earlier.pop_back();
+    moveTo(view);
 }
 
 void Navigator::fitAll(const Bounds& bounds, bool animate)

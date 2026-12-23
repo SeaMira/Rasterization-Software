@@ -1,7 +1,7 @@
 # 31. Out-of-core: listas del tamaño de lo que se ve
 
 Fecha: 2026-12-23. Números **medidos**, 1024×1024, `hiz_two_phase`, CUDA Graphs. Se apoya en la
-[entrada 30](30-caja-exacta-y-profundidad.md).
+[entrada 33](33-caja-exacta-y-profundidad.md).
 
 ## El problema
 
@@ -32,7 +32,7 @@ No tiene interruptor: hace lo mismo con menos, y la imagen no cambia.
 ## Resultados
 
 **Imágenes.** 13 cámaras por escena, rejilla y HIV: **0 píxeles distintos** contra `main`. Antes de unirlo con la versión final de
-la entrada 30 se comprobó también sin CUDA Graphs, con el mismo resultado.
+la entrada 33 se comprobó también sin CUDA Graphs, con el mismo resultado.
 
 **Crecimiento de las listas.** Con un límite de prueba de 300 bloques crecieron una o dos veces por ejecución, y cada una
 tardó entre 0,3 y 2,9 ms, sin contar la reconstrucción del grafo. Hasta que crecen, uno o dos cuadros pueden salir sin algunos
@@ -45,13 +45,13 @@ bloques.
 | Antes | 1.778 MB |
 | Ahora | **970 MB** (−45 %) |
 
-**Vuelo sobre la célula**, tres vuelos de 12.000 cuadros con la caché del disco vaciada, intercalados con los de la entrada 30:
+**Vuelo sobre la célula**, tres vuelos de 12.000 cuadros con la caché del disco vaciada, intercalados con los de la entrada 33:
 
 | Versión | Mediana (ms) | Media | p95 | Bloques que faltan (media) |
 |---|---|---|---|---|
 | `main` | 1,95 / 1,95 / 1,95 | 2,03 | 2,82 | 28,1 |
-| entrada 30 | 1,89 / 1,89 / 1,90 | 1,92 | 2,46 | 32,1 |
-| **entrada 30 + esta** | 1,82 / 1,82 / 1,82 | 1,84 | 2,30 | 30,7 |
+| entrada 33 | 1,89 / 1,89 / 1,90 | 1,92 | 2,46 | 32,1 |
+| **entrada 33 + esta** | 1,82 / 1,82 / 1,82 | 1,84 | 2,30 | 30,7 |
 
 En la rejilla y HIV el tiempo no cambia (1,155 y 0,795 ms, frente a 1,152 y 0,791).
 

@@ -12,6 +12,7 @@ set(KERNELS ${CMAKE_SOURCE_DIR}/kernels)
 add_executable(molecular_viewer
     main.cpp
     app.cpp
+    control.cpp
     interface.cpp
     navigator.cpp
     self_test.cpp
