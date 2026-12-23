@@ -31,7 +31,6 @@ set(imgui_source
 
     ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
     ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_sdlrenderer3.cpp
 )
 
 set(imgui_includes
@@ -45,7 +44,6 @@ set(imgui_includes
 
     ${IMGUI_DIR}/backends/imgui_impl_sdl3.h
     ${IMGUI_DIR}/backends/imgui_impl_opengl3.h
-    ${IMGUI_DIR}/backends/imgui_impl_sdlrenderer3.h
 )
 
 add_library(imgui STATIC
