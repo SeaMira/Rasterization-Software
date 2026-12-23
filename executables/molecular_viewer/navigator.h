@@ -1,6 +1,8 @@
 #ifndef MOLECULAR_VIEWER_NAVIGATOR_H
 #define MOLECULAR_VIEWER_NAVIGATOR_H
 
+#include <vector>
+
 #include <glm/glm.hpp>
 
 #include "session.h"
@@ -39,6 +41,13 @@ public:
     /** Looks at a point from a distance; @p animate moves there in half a second. */
     void focus(const glm::vec3& point, float distance, bool animate = true);
     void fitAll(const Bounds& bounds, bool animate = true);
+    /** Keeps the current view for goBack(). focus() and fitAll() already do it when they animate. */
+    void remember();
+    bool canGoBack() const { return !m_earlier.empty(); }
+    /** Returns to the view before the last jump. */
+    void goBack();
+    /** Ends the animation where it is. */
+    void stop() { m_time = 1.0f; }
     void setPose(const glm::vec3& position, const glm::vec3& target);
     /** Far plane that holds the scene. */
     void adaptTo(const Bounds& bounds);
@@ -46,11 +55,14 @@ public:
     bool update(float seconds);
 
 private:
+    struct View { glm::vec3 position, target; };
+    void moveTo(const View& view);
     void turn(float yaw, float pitch);
     float distance();
 
     Camera& m_camera;
     glm::vec3 m_pivot{0.0f};
+    std::vector<View> m_earlier;
     float m_time = 1.0f;  ///< 0..1 of the animation
     glm::vec3 m_fromPosition{0.0f}, m_toPosition{0.0f}, m_fromTarget{0.0f}, m_toTarget{0.0f};
 };

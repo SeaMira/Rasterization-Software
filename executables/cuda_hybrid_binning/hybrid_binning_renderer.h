@@ -46,7 +46,7 @@ public:
     render::RenderTargets targets() const override;
     render::RenderStats stats() const override;
     void drawGui() override;
-    bool toggleOption(const std::string& name) override;
+    std::vector<render::Param> params() override;
 
 private:
     /** Owns the buffers of one primitive type. */

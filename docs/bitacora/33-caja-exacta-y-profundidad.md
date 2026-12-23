@@ -1,4 +1,4 @@
-# 30. Out-of-core: probar menos píxeles por esfera
+# 33. Out-of-core: probar menos píxeles por esfera
 
 Fecha: 2026-12-23. Números **medidos**, 1024×1024, `hiz_two_phase`, CUDA Graphs.
 
@@ -66,7 +66,7 @@ apagado. A 2048×2048, con el margen anterior al definitivo, cambiaban 417 píxe
 | `main` | 1,95 / 1,95 / 1,95 | 2,03 | 2,82 | 28,1 |
 | **las dos** | 1,89 / 1,89 / 1,90 | 1,92 | 2,46 | 32,1 |
 
-**Qué se ahorra**, contado con una versión especial del programa ([parche](30-material/contadores.patch)):
+**Qué se ahorra**, contado con una versión especial del programa ([parche](33-material/contadores.patch)):
 
 | Escena | Píxeles probados por esfera, antes | Ahora | Saltados sin rayo |
 |---|---|---|---|

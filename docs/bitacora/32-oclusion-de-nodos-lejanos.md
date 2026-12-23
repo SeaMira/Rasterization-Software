@@ -4,7 +4,7 @@ Fecha: 2026-12-23. Números **medidos**, 1024×1024, `hiz_two_phase`, CUDA Graph
 
 ## El problema
 
-Los contadores de la [entrada 30](30-caja-exacta-y-profundidad.md) dieron una sorpresa. En la célula de 3.803 millones de átomos, los
+Los contadores de la [entrada 33](33-caja-exacta-y-profundidad.md) dieron una sorpresa. En la célula de 3.803 millones de átomos, los
 proxies (las esferas que representan un grupo lejano) probaban **el doble** de píxeles que los átomos: 434 mil millones contra 223 mil
 millones en un vuelo. En la mitad de los cuadros hay más de 284.000, y se tapan entre ellos.
 
@@ -40,7 +40,7 @@ da 0 contra el dibujo **sin ninguna oclusión**.
 | esta, apagada | 1,81 / 1,82 / 1,82 | 1,83 | 2,30 | 31,8 |
 | **esta, encendida** | **1,51 / 1,51 / 1,51** | 1,54 | 2,03 | 41,1 |
 
-Contra el `main` de partida (1,95 y 2,82 ms, medido antes, en la tanda de la entrada 30), las tres entradas juntas bajan la mediana un 23 % y el
+Contra el `main` de partida (1,95 y 2,82 ms, medido antes, en la tanda de la entrada 33), las tres entradas juntas bajan la mediana un 23 % y el
 p95 un 28 %.
 
 En las escenas pequeñas los dos pasos nuevos costaban 0,03 ms sin ganar nada, porque casi no tienen nodos lejanos. Por eso no se lanzan

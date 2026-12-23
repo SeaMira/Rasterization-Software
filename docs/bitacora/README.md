@@ -34,9 +34,10 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [27](27-imgui-con-paneles.md) | ImGui 1.93.1 con paneles acoplables, comprobado en los siete programas | hecho |
 | [28](28-visor-molecular.md) | El visor molecular: las siete versiones en una ventana con paneles | hecho |
 | [29](29-video-en-el-celular.md) | Video en el celular por WebRTC: funciona en Wi-Fi, no con un relé lento | prueba hecha |
-| [30](30-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho, [PR #47](https://github.com/SeaMira/Rasterization-Software/pull/47) |
+| [30](30-opciones-del-visor.md) | Una sola lista de opciones para el visor: panel, `--set`, archivos, buscador y deshacer | hecho |
 | [31](31-listas-de-lo-visible.md) | Out-of-core: listas del tamaño de lo que se ve, 808 MB menos en la célula | hecho, [PR #46](https://github.com/SeaMira/Rasterization-Software/pull/46) |
-| [32](32-oclusion-de-nodos-lejanos.md) | Out-of-core: los nodos lejanos también pasan la oclusión, y por qué no hay niveles de detalle por píxeles | hecho |
+| [32](32-oclusion-de-nodos-lejanos.md) | Out-of-core: los nodos lejanos también pasan la oclusión, y por qué no hay niveles de detalle por píxeles | hecho, [PR #48](https://github.com/SeaMira/Rasterization-Software/pull/48) |
+| [33](33-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho, [PR #47](https://github.com/SeaMira/Rasterization-Software/pull/47) |
 
 ## Cómo leer las entradas
 

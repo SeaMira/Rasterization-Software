@@ -440,7 +440,7 @@ para el redondeo del rayo que depende de la resolución (`oocExactBoxPad()`). La
 que tienen los rayos (`rayView`), no con la matriz de vista: lejos del origen no coinciden. Con `depth_first`
 cada píxel se lee antes de calcular su rayo y se salta si ya hay algo más cerca que toda la esfera. Los dos están
 encendidos por defecto (GUI o `--toggle`). No cambian la imagen; ganan en escenas densas y `depth_first` pierde un poco
-en las que casi no se tapan (`docs/bitacora/30-caja-exacta-y-profundidad.md`).
+en las que casi no se tapan (`docs/bitacora/33-caja-exacta-y-profundidad.md`).
 
 ### Nodos lejanos (`proxy_occlusion`)
 

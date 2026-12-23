@@ -72,6 +72,8 @@ public:
     render::RenderTargets targets() const override { return m_targets.targets(); }
     render::RenderStats stats() const override { return m_stats; }
     void drawGui() override;
+    std::vector<render::Param> params() override;
+    /** Also "disk=<name>", which is remembered and so is not one of params(). */
     bool toggleOption(const std::string& name) override;
 
 private:

@@ -55,7 +55,7 @@ def main():
                 print("no picture from the separate program:", version, "exit", code)
         code = launch(build, "molecular_viewer/molecular_viewer",
                       ["--config", config, "--self-test", str(out), "--ref", str(out), "--pose", a.pose, "--only", a.only,
-                       "--resizes", a.resizes], out / "viewer.log")
+                       "--resizes", a.resizes, *([] if "1aga" in a.config else ["--other", "1AGA.mmtf"])], out / "viewer.log")
     finally:
         LOCK.rmdir()
 
