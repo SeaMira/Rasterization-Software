@@ -21,6 +21,8 @@ struct OocNearSphere {
     float        nearest;  ///< No point of the sphere has a smaller view depth
 };
 constexpr unsigned int OOC_NEAR_DRAWN = 1u << 31;
+/** In OocNearSphere::index: a proxy drawn in the place of a missing block. The position itself has 30 bits. */
+constexpr unsigned int OOC_NEAR_STAND_IN = 1u << 30;
 /** Spheres the list holds; the ones that do not fit are drawn as the small ones. */
 constexpr unsigned int OOC_NEAR_CAPACITY = 1u << 16;
 /** Side in pixels of the tiles that draw them. */

@@ -108,6 +108,8 @@ private:
     void consumeFinishedFrames(bool waitForOldest);
     void retire(FrameRecord& record);
     void allocateFrameRecords();
+    /** Gives the lists of blocks more room when a finished frame saw more than fit. */
+    void growLists();
     /** The camera moved (or the history is gone): the block list has to settle again. */
     void startView()
     {
@@ -123,6 +125,7 @@ private:
         startView();
         m_lastNumVisible = 0;
         m_lastLodCount = 0;
+        m_lastLodNodes = 0;
     }
     HizView hizView() const;
     DrawSource drawSource() const;
@@ -159,13 +162,13 @@ private:
 
     CudaStream m_stream;
     PinnedBuffer<unsigned int> m_one;        ///< The constant 1, for async host-to-device copies
-    PinnedBuffer<unsigned int> m_syncCounts; ///< Visible blocks and LOD atoms, read after the sync
+    PinnedBuffer<unsigned int> m_syncCounts; ///< Visible blocks, LOD atoms and their nodes, read after the sync
 
     // Scene
     bool m_ready = false;
     uint64_t m_atomCount = 0;
     int  m_totalBlocks = 0;
-    int  m_treeDepth = 0;                    ///< Levels the traversal needs minus one (real depth of the hierarchy)
+    unsigned int m_mostVisible = 0;          ///< Visible blocks of the frame that saw most
     const scene::SceneData* m_scene = nullptr; ///< Last scene given to setScene(); the viewer keeps it alive
     bool m_rebuildScene = false;             ///< Set by the GUI when the hierarchy changes
     int  m_poolSlots = 0;
@@ -225,6 +228,7 @@ private:
     unsigned int m_lastNumVisible = 0;  ///< Upper bound of the length of the last list
     unsigned int m_lastFiltered = 0;    ///< Length of the newest list that reached the host
     unsigned int m_lastLodCount = 0;
+    unsigned int m_lastLodNodes = 0;
 
     float m_visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     render::RenderStats m_stats;

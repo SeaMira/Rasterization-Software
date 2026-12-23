@@ -263,6 +263,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocMaxOctreeDepth      = parseInt(oocSection, "max_octree_depth", settings.oocMaxOctreeDepth);
         settings.oocBlocksPerLeaf       = parseInt(oocSection, "blocks_per_leaf", settings.oocBlocksPerLeaf);
         settings.oocMaxBlockPoolSlots   = parseInt(oocSection, "max_block_pool_slots", settings.oocMaxBlockPoolSlots);
+        settings.oocMaxVisibleBlocks    = parseInt(oocSection, "max_visible_blocks", settings.oocMaxVisibleBlocks);
         settings.oocMaxRequestsPerFrame = parseInt(oocSection, "max_requests_per_frame", settings.oocMaxRequestsPerFrame);
         settings.oocVisibilityThreshold = parseFloat(oocSection, "visibility_threshold", settings.oocVisibilityThreshold);
         settings.oocOcclusionMethod     = parseString(oocSection, "occlusion_method", settings.oocOcclusionMethod);
@@ -368,6 +369,7 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"max_octree_depth\": " << settings.oocMaxOctreeDepth << ",\n";
     file << "        \"blocks_per_leaf\": " << settings.oocBlocksPerLeaf << ",\n";
     file << "        \"max_block_pool_slots\": " << settings.oocMaxBlockPoolSlots << ",\n";
+    file << "        \"max_visible_blocks\": " << settings.oocMaxVisibleBlocks << ",\n";
     file << "        \"max_requests_per_frame\": " << settings.oocMaxRequestsPerFrame << ",\n";
     file << "        \"visibility_threshold\": " << settings.oocVisibilityThreshold << ",\n";
     file << "        \"occlusion_method\": \"" << settings.oocOcclusionMethod << "\",\n";

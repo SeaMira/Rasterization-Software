@@ -32,9 +32,8 @@ extern "C" void launchOctreeFrustumCullLevelLod(
     unsigned int* d_outQueue, unsigned int* d_outCount,
     unsigned int* d_visibleBlockIds, unsigned int* d_visibleBlockCount,
     int maxVisibleBlocks, int maxQueueSize,
-    const glm::vec4* d_lodAtomBuffer, const uint32_t* d_lodInfoBuffer,
-    glm::vec4* d_lodActiveAtoms, uint32_t* d_lodActiveInfo,
-    unsigned int* d_lodActiveCount, int maxLodAtoms, cudaStream_t stream);
+    unsigned int* d_lodNodes, unsigned int* d_lodNodeCount,
+    unsigned int* d_lodActiveCount, cudaStream_t stream);
 
 extern "C" size_t oocDepthSortTempBytes(unsigned int maxBlocks);
 // The stages after the BFS read the number of visible blocks (clamped to maxCount) on the
@@ -101,29 +100,28 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 extern "C" void launchBlockRaster(
     const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
-    const glm::vec4* d_lodAtoms, const unsigned int* d_standIn, unsigned int firstStandIn,
+    const glm::vec4* d_lodAtoms, const unsigned int* d_standIn, unsigned int firstProxy,
     unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
     OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     bool depthFirst, cudaStream_t stream);
 
 /** Draws the spheres that launchBlockRaster() and launchLodRaster() left in the list of near spheres. */
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstLod,
-    const glm::vec4* d_sceneLodAtoms, unsigned int firstStandIn, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstProxy, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
-/** @p count sizes the launch; the kernel stops at min(*d_count, count). */
+/** Draws the proxies of min(*d_count, bound) nodes of @p d_lodNodes; @p bound sizes the launch. */
 extern "C" void launchLodRaster(
-    const glm::vec4* d_atoms, unsigned int count, const unsigned int* d_count, unsigned int firstLod,
+    const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, unsigned int bound, const unsigned int* d_count,
+    const glm::vec4* d_lodAtoms, unsigned int firstProxy,
     unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
     unsigned int* d_rasterAtomCount, bool depthFirst, cudaStream_t stream);
 
-/** Indices below @p firstLod are atoms of the pool, from @p firstStandIn on proxies of the scene, between them those of the frame. */
+/** Indices below @p firstProxy are atoms of the pool, the others proxies of the scene. */
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility, const glm::vec4* d_pool, const unsigned int* d_poolIds,
-    const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstLod,
-    const glm::vec4* d_sceneLodAtoms, const unsigned int* d_sceneLodInfo, unsigned int firstStandIn,
+    const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstProxy,
     const unsigned char* d_poolColors, const unsigned int* d_palette, unsigned int width, unsigned int height,
     cudaSurfaceObject_t colorImage, cudaSurfaceObject_t viewDepthImage,
     cudaSurfaceObject_t entityImage, bool auxiliary, cudaStream_t stream);

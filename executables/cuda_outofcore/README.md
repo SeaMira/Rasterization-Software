@@ -387,14 +387,14 @@ con cámara en movimiento son dos lanzamientos de grafo (`ooc_graph.*`):
 
 1. **Grafo de culling**: el BFS del octree (todos los niveles) y, a continuación, un
    nodo condicional *switch* que elige, según el número de bloques visibles que está en
-   el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxBlocks`):
+   el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxVisibleBlocks`):
    profundidad + área y oclusión (y ordenar por profundidad, solo con los métodos
    probabilísticos).
 2. `publishUploads()` en el stream: el render stream espera al copy stream y aplica el
    slot map, igual que antes.
 3. **Grafo de dibujo**: pone a cero los contadores y, según el número de bloques filtrados,
-   un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo y lee
-   su conteo en el device. Después, las esferas cercanas por tiles. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
+   un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo, con
+   otro *switch* según el número de nodos que se dibujan con proxies. Después, las esferas cercanas por tiles. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
    otro *switch* con el raster de los bloques recuperados (y sus esferas cercanas). Después del resolve, `markFrameEnd()`.
 
 El streaming no entra en el grafo: el host sigue decidiendo qué subir (`beginUploads`,
@@ -406,7 +406,10 @@ dibujo (la lista de bloques y los proxies siguen en el device, y sus conteos tam
 
 Todos los métodos de oclusión caben en el grafo; si el grafo no se puede construir, la
 GUI lo dice y se usa el camino con stream. Los grafos guardan punteros: se reconstruyen tras
-`setScene` y `resize`.
+`setScene`, `resize` y cuando crecen las listas de bloques visibles.
+
+Esas listas empiezan con sitio para `outofcore.max_visible_blocks` (262144; 0 = toda la escena) y crecen solas si un frame
+ve más (`growLists()`). De los proxies visibles solo se guarda el nodo (`lodNodes`).
 
 ## Visibility buffer y HiZ
 
