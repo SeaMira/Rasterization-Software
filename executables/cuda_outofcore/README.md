@@ -203,7 +203,7 @@ parámetros son los mismos, el arranque siguiente lee el índice y no prepara na
 - **Límite**: 2³² − 2 átomos, porque el número de átomo tiene 32 bits.
 - Siempre usa `bvh`; `outofcore.hierarchy` no tiene efecto aquí.
 
-Las cifras están en `docs/bitacora/19-preparar-por-partes.md`.
+Las cifras están en `docs/bitacora/20-preparar-por-partes.md`.
 
 ## Pasos siguientes (no implementados)
 

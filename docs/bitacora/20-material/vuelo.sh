@@ -2,7 +2,7 @@
 #   vuelo.sh <preset> <tag> <config of this folder> <frames> [app args]
 cd "$(dirname "$0")/../../.."
 mkdir -p out/study/$2; cfg=out/study/$2/scale.json; csv=media/csv/cuda_outofcore/study.csv
-python - "docs/bitacora/19-material/$3.json" "$cfg" "$csv" <<'P'
+python - "docs/bitacora/20-material/$3.json" "$cfg" "$csv" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1])); d["outofcore"].update(stats_accumulate_frames=1, stats_csv_path=sys.argv[3])
 json.dump(d, open(sys.argv[2], "w"), indent=2)

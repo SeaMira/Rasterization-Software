@@ -60,10 +60,10 @@ Lo que aporta cada técnica con 1.093 millones:
 
 ## Lo que falta para una escena real de ese tamaño
 
-1. ~~**Preparar por partes.**~~ **Resuelto** en la [entrada 19](19-preparar-por-partes.md). Entonces `preprocess` necesita todos los átomos en RAM: solo las posiciones de mil millones son 16 GB.
+1. ~~**Preparar por partes.**~~ **Resuelto** en la [entrada 20](20-preparar-por-partes.md). Entonces `preprocess` necesitaba todos los átomos en RAM: solo las posiciones de mil millones son 16 GB.
    Habría que partir la escena en trozos que quepan, preparar cada uno y unirlos con un árbol encima. El experimento ya hace
    la segunda mitad.
-2. ~~**Los colores.**~~ **Resuelto** en la [entrada 19](19-preparar-por-partes.md). Se guardaban 4 bytes por átomo en la GPU: 4,4 GB. Aquí **todas las copias comparten los de la primera**, así
+2. ~~**Los colores.**~~ **Resuelto** en la [entrada 20](20-preparar-por-partes.md). Se guardaban 4 bytes por átomo en la GPU: 4,4 GB. Aquí **todas las copias comparten los de la primera**, así
    que el experimento no paga ese costo. Guardar el elemento (1 byte) dentro del bloque lo resolvería.
 3. **Índices.** El número de átomo tiene 32 bits. El programa rechazaba más de 2.147 millones; ahora llega a 4.294. Para varios miles de
    millones haría falta guardar bloque y posición.
@@ -83,4 +83,4 @@ Lo que aporta cada técnica con 1.093 millones:
 ## Cómo repetirlo
 
 En la rama del experimento: `outofcore.copies_x`, `copies_y` y `copies_z` en la configuración, y `11-material/scale.sh` y
-`scale.py` para el recorrido y la tabla. En la versión principal se hace con `scene.copies_x` y `19-material/`. El archivo se escribe en `out/build/<preset>/ooc_data`; conviene que sea un enlace a un disco SSD.
+`scale.py` para el recorrido y la tabla. En la versión principal se hace con `scene.copies_x` y `20-material/`. El archivo se escribe en `out/build/<preset>/ooc_data`; conviene que sea un enlace a un disco SSD.

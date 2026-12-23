@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ooc_kernels.h"
+#include "render/profiling.h"
 
 namespace ooc
 {
@@ -23,6 +24,7 @@ void upload(DeviceBuffer<T>& buffer, const std::vector<T>& host)
 
 void GpuResources::create(const PreprocessResult& prep)
 {
+    PF_MEMORY("hierarchy");
     destroy();
 
     const std::size_t numBlocks = prep.blocks.size();

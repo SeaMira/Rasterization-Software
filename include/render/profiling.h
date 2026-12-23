@@ -24,6 +24,9 @@
 #define PF_CUDA(name) ((void)0)
 #define PF_PUSH_CUDA(name) ((void)0)
 #define PF_POP() ((void)0)
+#define PF_VALUE(name, number) ((void)0)
+#define PF_MEMORY(label) ((void)0)
+#define PF_GL_LOADER(loader) (loader)
 #endif
 
 #endif // RENDER_PROFILING_H

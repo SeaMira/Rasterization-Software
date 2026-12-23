@@ -13,6 +13,8 @@
 
 #include <cuda_runtime.h>
 
+#include "render/profiling_cuda.h"
+
 namespace ooc
 {
 

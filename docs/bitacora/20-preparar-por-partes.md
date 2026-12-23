@@ -1,4 +1,4 @@
-# 19. Out-of-core: preparar escenas que no caben en RAM
+# 20. Out-of-core: preparar escenas que no caben en RAM
 
 Fecha: 2026-12-19. Números **medidos**, 1024×1024, `hiz_two_phase`, CUDA Graphs y precarga. Archivo en un disco NVMe.
 
@@ -42,7 +42,7 @@ posición. El archivo solo evita guardar mil millones de líneas.
 * **Célula**: 16.000 ribosomas (4V6X, 237.685 átomos), girados al azar y muy juntos: **3.803 millones de átomos**. Es el caso
   difícil que la entrada 13 dejó pendiente: ocupa todo el espacio y las partes cortan moléculas.
 
-![La célula desde los seis puntos de prueba](19-material/celula.png)
+![La célula desde los seis puntos de prueba](20-material/celula.png)
 
 Arriba a la izquierda se ve entera; abajo a la derecha, desde dentro de un ribosoma. Las bolas grandes y rosadas son proxies.
 
@@ -128,9 +128,9 @@ mayor en las vistas lejanas, porque lo lejano son esferas que representan bloque
 
 ```bash
 # 4V6X.cif.gz (Protein Data Bank) y el archivo generado van en assets/molecules, junto al ejecutable
-python docs/bitacora/19-material/celula.py <molecules>/celula.assembly 20 580 4V6X.cif.gz     # 2 en vez de 20: la pequeña
-bash docs/bitacora/19-material/vuelo.sh ninja-release celula celula 12000
-python docs/bitacora/19-material/vuelo.py out/study celula
+python docs/bitacora/20-material/celula.py <molecules>/celula.assembly 20 580 4V6X.cif.gz     # 2 en vez de 20: la pequeña
+bash docs/bitacora/20-material/vuelo.sh ninja-release celula celula 12000
+python docs/bitacora/20-material/vuelo.py out/study celula
 ```
 
-La carpeta de los datos es `data_dir` en los `.json` de `19-material`; hace falta cambiarla por una propia, con 80 GB libres.
+La carpeta de los datos es `data_dir` en los `.json` de `20-material`; hace falta cambiarla por una propia, con 80 GB libres.

@@ -12,6 +12,9 @@
 #include <iostream>
 #include <numeric>
 
+#include "render/profiling.h"
+#include "render/profiling_cuda.h"
+
 #define OOC_CUDA_CHECK(call)                                                   \
     do {                                                                       \
         cudaError_t e = (call);                                                \
@@ -72,15 +75,19 @@ void StreamingManager::initialize(int numSlots,
     const size_t mr            = static_cast<size_t>(maxRequestsPerFrame);
     const size_t stagingAtoms  = mr * atomsPerBlock;
 
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_atomPool, atomPoolBytes));
-    OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, atomPoolBytes));
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
-    OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_colorPool, slotAtoms));
-    OOC_CUDA_CHECK(cudaMemset(m_d_colorPool, 0, slotAtoms));
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
-    OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
+    {
+        PF_MEMORY("block pool");
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_atomPool, atomPoolBytes));
+        OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, atomPoolBytes));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_colorPool, slotAtoms));
+        OOC_CUDA_CHECK(cudaMemset(m_d_colorPool, 0, slotAtoms));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
+        OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
+    }
 
+    PF_MEMORY("staging");
     OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     stagingAtoms * sizeof(glm::vec4)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingIds,  stagingAtoms * sizeof(uint32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingColors, stagingAtoms));
