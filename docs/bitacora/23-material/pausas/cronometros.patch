@@ -1,0 +1,198 @@
+diff --git a/executables/cuda_outofcore/outofcore_renderer.cpp b/executables/cuda_outofcore/outofcore_renderer.cpp
+index 0b8d99c..e3e893d 100644
+--- a/executables/cuda_outofcore/outofcore_renderer.cpp
++++ b/executables/cuda_outofcore/outofcore_renderer.cpp
+@@ -18,6 +18,7 @@
+ #include "outofcore/preprocess_parts.h"
+ #include "outofcore/preprocessor.h"
+ #include "render/profiling.h"
++#include "diag_gpu.h"
+ 
+ namespace ooc
+ {
+@@ -400,6 +401,7 @@ void OutOfCoreRenderer::consumeFinishedFrames(bool waitForOldest)
+             record.done.synchronize();
+             waitForOldest = false;
+         }
++        diag::retire();
+         retire(record);
+         m_frameFirst = (m_frameFirst + 1) % kFramesInFlight;
+         m_frameCount--;
+@@ -461,6 +463,7 @@ void OutOfCoreRenderer::updateSettled(const FrameRecord& record, unsigned int nu
+ 
+ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& options)
+ {
++    diag::at(0);
+     const auto start = std::chrono::steady_clock::now();
+     const double periodMs = m_hasLastStart ? std::chrono::duration<double, std::milli>(start - m_lastStart).count() : 0.0;
+     m_lastStart = start;
+@@ -491,6 +494,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+ 
+     // Make room for this frame; a frame that finished earlier feeds the LRU and the statistics.
+     consumeFinishedFrames(m_frameCount == kFramesInFlight);
++    diag::at(1);
+     FrameRecord& record = m_frames[(m_frameFirst + m_frameCount) % kFramesInFlight];
+     record.streamed = false;
+     record.graph = false;
+@@ -513,6 +517,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+     const bool twoPhase = m_config.occlusionMethod == OocOcclusionMethod::HIZ_TWO_PHASE && hiz.texture != 0;
+     bool hizUpdated = false;  ///< The second phase leaves the HiZ of this frame
+ 
++    diag::begin(); diag::mark(0,stream);
+     nvtxRangePushA("Upload Constants");
+     PF_PUSH_CUDA("Upload Constants");
+     uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles), stream);
+@@ -521,7 +526,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
+ 
+     if (drawSpheres) {
++        diag::at(2);
+         updatePrefetch(camera);
++        diag::at(3);
+         uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
+                                              m_visibilityThreshold), stream);
+ 
+@@ -548,15 +555,22 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+                 // The list already holds both phases: the second one has nothing to add.
+                 cudaMemsetAsync(m_gpu.rejectedCount.get(), 0, sizeof(unsigned int), stream);
+             }
+-            // The host work below overlaps with the culling on the GPU.
++            diag::mark(1,stream);
++            diag::at(4);
+             consumeFinishedFrames(false);
++            diag::at(5);
+             nvtxRangePushA("Stream Uploads");
+             PF_PUSH_CUDA("Stream Uploads");
+             m_streaming.beginUploads();
+             PF_POP();
+             nvtxRangePop();
++            diag::at(6);
+             m_streaming.publishUploads(stream);
++            diag::mark(2,stream);
++            diag::at(7);
+             m_graphs.launchDraw(stream);
++            diag::mark(3,stream);
++            diag::at(8);
+             hizUpdated = twoPhase;
+             // Upper bounds: the real counts are read back with the frame.
+             listBound = static_cast<unsigned int>(m_gpu.maxBlocks);
+@@ -636,6 +650,8 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+         nvtxRangePushA("Resolve");
+         PF_PUSH_CUDA("Resolve");
+         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
++        diag::mark(4,stream);
++        diag::at(9);
+         const DrawSource source = drawSource();
+         launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, m_gpu.lodActiveAtoms.get(),
+                          m_gpu.lodActiveInfo.get(), source.firstLod, m_gpu.lodAtoms.get(), m_gpu.lodInfo.get(),
+@@ -643,13 +659,14 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+                          options.auxiliaryTargets, stream);
+         // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
+         m_streaming.markFrameEnd(stream);
++        diag::mark(5,stream);
+         m_targets.unmap(stream);
+         record.surfaces = surfaces;  // the kernel may still be running: destroyed in retire()
+         PF_POP();
+         nvtxRangePop();
+     }
+ 
+-    // Results the host needs a frame or two later.
++    diag::at(10);
+     record.lodCount = lodCount;
+     record.streamed = drawSpheres && (graphFrame || listBound > 0);
+     // A graph frame does not know the length: copy some more than the last one had. An entry left
+@@ -670,6 +687,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+     }
+     record.done.record(stream);
+     m_frameCount++;
++    diag::at(11);
+ 
+     if (m_verbose && record.frameId % 60 == 0 && !graphFrame) {
+         const StreamingStats& ss = m_streaming.stats();
+diff --git a/include/appSDLGL.h b/include/appSDLGL.h
+index 60dc8ca..ee89134 100644
+--- a/include/appSDLGL.h
++++ b/include/appSDLGL.h
+@@ -1,6 +1,7 @@
+ #ifndef _APP_SDL_GL_H_
+ #define _APP_SDL_GL_H_
+ 
++#include "diag.h"
+ #include <iostream>
+ #include <string>
+ #include <vector>
+@@ -297,7 +298,9 @@ protected:
+     {
+         PF_CPU("Swap Window");
+         glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, "Swap Window");
++        diag::at(12);
+         SDL_GL_SwapWindow(m_window);
++        diag::at(13);
+         glPopDebugGroup();
+     }
+ 
+diff --git a/include/diag.h b/include/diag.h
+new file mode 100644
+index 0000000..6743823
+--- /dev/null
++++ b/include/diag.h
+@@ -0,0 +1,33 @@
++#pragma once
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <psapi.h>
++#include <cstdio>
++namespace diag {
++constexpr int N=14;
++struct S { LONGLONG t[N+1]={}; ULONG64 c[N+1]={}; DWORD pf=0; long frame=0; FILE* f=nullptr; };
++inline S s;
++inline void at(int k){
++  LARGE_INTEGER q; QueryPerformanceCounter(&q);
++  if(k==0){
++    ULONG64 c; QueryThreadCycleTime(GetCurrentThread(),&c); s.t[N]=q.QuadPart; s.c[N]=c;
++    static double ms=[]{LARGE_INTEGER f;QueryPerformanceFrequency(&f);return 1000.0/f.QuadPart;}();
++    if(!s.f) s.f=fopen("diag.txt","w");
++    double tot=(q.QuadPart-s.t[0])*ms;
++    if(s.frame>0 && tot>16.7){
++      PROCESS_MEMORY_COUNTERS m; K32GetProcessMemoryInfo(GetCurrentProcess(),&m,sizeof(m));
++      fprintf(s.f,"%ld %.3f %.1f pf=%lu",s.frame,s.t[0]*ms,tot,(unsigned long)(m.PageFaultCount-s.pf)); s.pf=m.PageFaultCount;
++      for(int i=0;i<N;i++) fprintf(s.f," %.1f/%.1f",(s.t[i+1]-s.t[i])*ms,(s.c[i+1]-s.c[i])*1e-6);
++      fprintf(s.f,"\n"); fflush(s.f);
++    }
++    s.frame++;
++  }
++  s.t[k]=q.QuadPart; QueryThreadCycleTime(GetCurrentThread(),&s.c[k]);
++  if(k==0) for(int i=1;i<N;i++){s.t[i]=s.t[0];s.c[i]=s.c[0];}
++}
++}
+diff --git a/include/diag_gpu.h b/include/diag_gpu.h
+new file mode 100644
+index 0000000..ac85874
+--- /dev/null
++++ b/include/diag_gpu.h
+@@ -0,0 +1,20 @@
++#pragma once
++#include <cuda_runtime.h>
++#include "diag.h"
++namespace diag {
++// Times of the GPU between marks of a frame. Ring of frames; read when they are retired.
++constexpr int M=6, R=8;
++struct G { cudaEvent_t e[R][M]={}; long id[R]={}; double q[R]={}; bool init=false; FILE* f=nullptr; long n=0; };
++inline G g;
++inline double nowMs(){ LARGE_INTEGER q,h; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&h); return q.QuadPart*1000.0/h.QuadPart; }
++inline void begin(){ if(!g.init){ for(auto&r:g.e) for(auto&e:r) cudaEventCreate(&e); g.f=fopen("diag_gpu.txt","w"); g.init=true; } g.n++; g.id[g.n%R]=s.frame; g.q[g.n%R]=nowMs(); }
++inline void mark(int k,cudaStream_t st){ cudaEventRecord(g.e[g.n%R][k],st); }
++inline long read=0;
++inline void retire(){ // the oldest frame has finished
++  long i=++read; float d[M]={}; 
++  if(i>1) cudaEventElapsedTime(&d[0],g.e[(i-1)%R][M-1],g.e[i%R][0]);
++  for(int k=1;k<M;k++) cudaEventElapsedTime(&d[k],g.e[i%R][k-1],g.e[i%R][k]);
++  float m=0,t=0; for(float x:d){ t+=x; if(x>m)m=x; }
++  if(t>16.7f && i>70){ fprintf(g.f,"%ld %.3f %.1f",g.id[i%R],g.q[i%R],t); for(float x:d) fprintf(g.f," %.1f",x); fprintf(g.f,"\n"); fflush(g.f); }
++}
++}
