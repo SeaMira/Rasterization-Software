@@ -73,10 +73,9 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
     return cst;
 }
 
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles)
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox)
 {
     OocRasterConstants cst{};
-    cst.view = camera.getView();
     cst.proj = camera.getProjection();
     cst.screenWidth  = width;
     cst.screenHeight = height;
@@ -98,7 +97,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     const glm::vec3 corner10 = glm::normalize( halfFovTan * ray.right - fovTan * ray.up + ray.front);
     const glm::vec3 corner01 = glm::normalize(-halfFovTan * ray.right + fovTan * ray.up + ray.front);
 
-    const glm::mat3 viewRot = glm::mat3(cst.view);
+    const glm::mat3 viewRot = glm::mat3(camera.getView());
     const glm::vec3 c00 = viewRot * corner00;
     const glm::vec3 c10 = viewRot * corner10;
     const glm::vec3 c01 = viewRot * corner01;
@@ -107,16 +106,24 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     ray.dx = (c10 - c00) / static_cast<float>(width);
     ray.dy = (c01 - c00) / static_cast<float>(height);
     ray.pxScale = 2.0f * fovTan / static_cast<float>(height);
+    cst.boxPad = exactBox ? oocExactBoxPad(ray.pxScale) : 1.0f;
+
+    // The view matrix takes the front from (position + front) - position. Far from the origin that
+    // rounding turns it by several hundredths of a pixel, and the rays above carry the turn. The box of a
+    // sphere has to be where its rays are, so its camera space is the one those rays really have:
+    // a ray is basis * viewRot * corner, and the corners are written in the basis.
+    const glm::dmat3 basis(glm::dvec3(ray.right), glm::dvec3(ray.up), -glm::dvec3(ray.front));
+    cst.rayView = glm::mat3(glm::inverse(basis) * glm::inverse(basis * glm::dmat3(viewRot)));
     return cst;
 }
 
-void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* oneOnHost,
-                    cudaStream_t stream)
+void traverseOctree(const GpuResources& gpu, const unsigned int* oneOnHost, cudaStream_t stream)
 {
     Range range("Octree BFS Frustum Culling");
 
     cudaMemsetAsync(gpu.visibleBlockCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.lodActiveCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.lodNodeCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.filteredCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.rejectedCount.get(), 0, sizeof(unsigned int), stream);
 
@@ -129,23 +136,22 @@ void traverseOctree(const GpuResources& gpu, int treeDepth, const unsigned int* 
     unsigned int* inCount  = gpu.queueCountA.get();
     unsigned int* outCount = gpu.queueCountB.get();
 
-    const int maxQueueSize = gpu.maxOctreeNodes + 8;
     const bool hasLod = gpu.lodTotalAtoms > 0;
-    for (int level = 0; level < treeDepth + 1; level++) {
+    for (const unsigned int nodes : gpu.levelNodes) {
+        const int launched = static_cast<int>(nodes);
         cudaMemsetAsync(outCount, 0, sizeof(unsigned int), stream);
 
         if (hasLod) {
             launchOctreeFrustumCullLevelLod(
                 gpu.octree.get(), gpu.blockIndexBuffer.get(), inQueue, inCount,
                 outQueue, outCount, gpu.visibleBlockIds.get(), gpu.visibleBlockCount.get(),
-                gpu.maxBlocks, maxQueueSize,
-                gpu.lodAtoms.get(), gpu.lodInfo.get(), gpu.lodActiveAtoms.get(), gpu.lodActiveInfo.get(),
-                gpu.lodActiveCount.get(), gpu.maxLodActiveAtoms, stream);
+                gpu.maxVisibleBlocks, launched,
+                gpu.lodNodes.get(), gpu.lodNodeCount.get(), gpu.lodActiveCount.get(), stream);
         } else {
             launchOctreeFrustumCullLevelIndirect(
                 gpu.octree.get(), gpu.blockIndexBuffer.get(), inQueue, inCount,
                 outQueue, outCount, gpu.visibleBlockIds.get(), gpu.visibleBlockCount.get(),
-                gpu.maxBlocks, maxQueueSize, stream);
+                gpu.maxVisibleBlocks, launched, stream);
         }
         std::swap(inQueue, outQueue);
         std::swap(inCount, outCount);
@@ -157,11 +163,9 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
 {
     if (bound == 0) return;
     const unsigned int* count = gpu.visibleBlockCount.get();
-    const unsigned int maxCount = static_cast<unsigned int>(gpu.maxBlocks);
+    const unsigned int maxCount = static_cast<unsigned int>(gpu.maxVisibleBlocks);
 
-    const bool ordered = method == OocOcclusionMethod::PROBABILISTIC ||
-                         method == OocOcclusionMethod::PROBABILISTIC_OVERLAP ||
-                         method == OocOcclusionMethod::HIZ_PROBABILISTIC;
+    const bool ordered = needsOrder(method);
     if (ordered) {
         Range range("Depth Sort");
         const cudaError_t sortError = launchSortBlocksByDepth(
@@ -217,12 +221,38 @@ void cullByOcclusion(const GpuResources& gpu, OocOcclusionMethod method, const H
     }
 }
 
-void resetDrawCounters(const GpuResources& gpu, cudaStream_t stream)
+void resetProxyLists(const GpuResources& gpu, cudaStream_t stream)
+{
+    cudaMemsetAsync(gpu.lodDrawnCount.get(), 0, sizeof(unsigned int), stream);
+    cudaMemsetAsync(gpu.lodRejectedCount.get(), 0, sizeof(unsigned int), stream);
+}
+
+void cullProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream)
+{
+    Range range("Occlusion Culling LOD");
+    launchLodNodesHiz(gpu.octree.get(), gpu.lodNodes.get(), gpu.lodNodeCount.get(), bound, hiz.texture, hiz.width,
+                      hiz.height, gpu.lodDrawn.get(), gpu.lodDrawnCount.get(), gpu.lodRejected.get(),
+                      gpu.lodRejectedCount.get(), stream);
+}
+
+void testRejectedProxies(const GpuResources& gpu, const HizView& hiz, unsigned int bound, cudaStream_t stream)
+{
+    cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);  // the ones of the blocks are drawn
+    cudaMemcpyAsync(gpu.lodFirstPhaseCount.get(), gpu.lodDrawnCount.get(), sizeof(unsigned int),
+                    cudaMemcpyDeviceToDevice, stream);
+    Range range("Occlusion Culling LOD, second phase");
+    launchLodNodesHiz(gpu.octree.get(), gpu.lodRejected.get(), gpu.lodRejectedCount.get(), bound, hiz.texture, hiz.width,
+                      hiz.height, gpu.lodDrawn.get(), gpu.lodDrawnCount.get(), nullptr, nullptr, stream);
+}
+
+void resetDrawCounters(const GpuResources& gpu, const DrawSource& source, cudaStream_t stream)
 {
     cudaMemsetAsync(gpu.missingCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.activeCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.rasterAtomCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.firstPhaseCount.get(), 0, sizeof(unsigned int), stream);
+    if (source.cullProxies)
+        cudaMemsetAsync(gpu.lodFirstPhaseCount.get(), 0, sizeof(unsigned int), stream);
     cudaMemsetAsync(gpu.nearCount.get(), 0, sizeof(unsigned int), stream);
 }
 
@@ -232,9 +262,10 @@ void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned
     Range range("Sphere Raster OOC");
     launchBlockRaster(source.pool, source.slotMap, gpu.filteredBlockIds.get(), gpu.firstPhaseCount.get(),
                       gpu.filteredCount.get(), gpu.blockAtomCounts.get(),
-                      gpu.lodAtoms.get(), source.standIns ? gpu.standIn.get() : nullptr, source.firstStandIn, bound,
+                      gpu.lodAtoms.get(), source.standIns ? gpu.standIn.get() : nullptr, source.firstProxy, bound,
                       static_cast<unsigned int>(source.atomsPerBlock), visibility,
-                      gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(), stream);
+                      gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(),
+                      source.depthFirst, stream);
 }
 
 void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned long long* visibility,
@@ -242,7 +273,7 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
 {
     if (!source.nearTiles) return;
     Range range("Sphere Raster OOC near");
-    launchNearRaster(source.pool, gpu.lodActiveAtoms.get(), source.firstLod, gpu.lodAtoms.get(), source.firstStandIn, gpu.nearSpheres.get(),
+    launchNearRaster(source.pool, gpu.lodAtoms.get(), source.firstProxy, gpu.nearSpheres.get(),
                      gpu.nearCount.get(), source.width, source.height, visibility, gpu.rasterAtomCount.get(), stream);
 }
 
@@ -250,8 +281,10 @@ void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned in
                   unsigned long long* visibility, cudaStream_t stream)
 {
     Range range("Sphere Raster OOC LOD");
-    launchLodRaster(gpu.lodActiveAtoms.get(), bound, gpu.lodActiveCount.get(), source.firstLod, visibility,
-                    gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), stream);
+    launchLodRaster(gpu.octree.get(), (source.cullProxies ? gpu.lodDrawn : gpu.lodNodes).get(), gpu.lodFirstPhaseCount.get(),
+                    (source.cullProxies ? gpu.lodDrawnCount : gpu.lodNodeCount).get(), bound,
+                    gpu.lodAtoms.get(), source.firstProxy, visibility,
+                    gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), source.depthFirst, stream);
 }
 
 void updateHiz(const HizView& hiz, const unsigned long long* visibility, cudaStream_t stream)

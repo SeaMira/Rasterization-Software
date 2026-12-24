@@ -387,14 +387,14 @@ con cámara en movimiento son dos lanzamientos de grafo (`ooc_graph.*`):
 
 1. **Grafo de culling**: el BFS del octree (todos los niveles) y, a continuación, un
    nodo condicional *switch* que elige, según el número de bloques visibles que está en
-   el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxBlocks`):
+   el device, el cuerpo del tamaño adecuado (potencias de dos entre 64 y `maxVisibleBlocks`):
    profundidad + área y oclusión (y ordenar por profundidad, solo con los métodos
    probabilísticos).
 2. `publishUploads()` en el stream: el render stream espera al copy stream y aplica el
    slot map, igual que antes.
 3. **Grafo de dibujo**: pone a cero los contadores y, según el número de bloques filtrados,
-   un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo y lee
-   su conteo en el device. Después, las esferas cercanas por tiles. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
+   un *switch* con el raster de los bloques; el raster de los proxies LOD va en paralelo, con
+   otro *switch* según el número de nodos que se dibujan con proxies. Después, las esferas cercanas por tiles. Con `hiz_two_phase` siguen el Hi-Z de este frame, la segunda prueba y
    otro *switch* con el raster de los bloques recuperados (y sus esferas cercanas). Después del resolve, `markFrameEnd()`.
 
 El streaming no entra en el grafo: el host sigue decidiendo qué subir (`beginUploads`,
@@ -406,7 +406,10 @@ dibujo (la lista de bloques y los proxies siguen en el device, y sus conteos tam
 
 Todos los métodos de oclusión caben en el grafo; si el grafo no se puede construir, la
 GUI lo dice y se usa el camino con stream. Los grafos guardan punteros: se reconstruyen tras
-`setScene` y `resize`.
+`setScene`, `resize` y cuando crecen las listas de bloques visibles.
+
+Esas listas empiezan con sitio para `outofcore.max_visible_blocks` (262144; 0 = toda la escena) y crecen solas si un frame
+ve más (`growLists()`). De los proxies visibles solo se guarda el nodo (`lodNodes`).
 
 ## Visibility buffer y HiZ
 
@@ -429,6 +432,22 @@ de 256 hilos por tile de 16×16 lee la lista entera, se queda con las que tocan 
 prueba su píxel. Sin esto, los frames con la cámara dentro de la molécula tardan unos 200 ms. Está
 encendido por defecto (GUI o `--toggle near_tiles`); apagado, el paso no se lanza. Si la lista se
 llena (65536), las que sobran se dibujan como las demás. Los proxies LOD grandes siguen el mismo camino.
+
+### Menos píxeles por esfera (`exact_box`, `depth_first`)
+
+Con `exact_box` el raster recorre solo los píxeles cuyo centro puede caer dentro de la esfera, más un margen
+para el redondeo del rayo que depende de la resolución (`oocExactBoxPad()`). La caja se calcula en la cámara
+que tienen los rayos (`rayView`), no con la matriz de vista: lejos del origen no coinciden. Con `depth_first`
+cada píxel se lee antes de calcular su rayo y se salta si ya hay algo más cerca que toda la esfera. Los dos están
+encendidos por defecto (GUI o `--toggle`). No cambian la imagen; ganan en escenas densas y `depth_first` pierde un poco
+en las que casi no se tapan (`docs/bitacora/33-caja-exacta-y-profundidad.md`).
+
+### Nodos lejanos (`proxy_occlusion`)
+
+Con `hiz_two_phase`, los nodos que se dibujan con sus proxies pasan las mismas dos fases que los bloques
+(`cullProxies()`, `testRejectedProxies()`). La caja de cada nodo se agranda con el radio de su proxy mayor
+(`OocOctreeNode::lodRadius`), porque los proxies sobresalen. Encendido por defecto (GUI o `--toggle`); en escenas con menos
+de 4096 nodos internos no se lanza (`docs/bitacora/32-oclusion-de-nodos-lejanos.md`).
 
 ### Métodos (`outofcore.occlusion_method`, combo "Occlusion", `--toggle occlusion=<nombre>`)
 

@@ -1,0 +1,121 @@
+diff --git a/executables/cuda_outofcore/outofcore_renderer.cpp b/executables/cuda_outofcore/outofcore_renderer.cpp
+index c761318..e0f6920 100644
+--- a/executables/cuda_outofcore/outofcore_renderer.cpp
++++ b/executables/cuda_outofcore/outofcore_renderer.cpp
+@@ -88,8 +88,18 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
+     m_syncCounts.allocate(2);
+ }
+ 
++extern "C" void oocDiagPrint();
++static std::vector<unsigned int> g_vis, g_lod;
++
+ OutOfCoreRenderer::~OutOfCoreRenderer()
+ {
++    m_stream.synchronize();
++    oocDiagPrint();
++    for (auto* v : {&g_vis, &g_lod}) if (!v->empty()) {
++        std::sort(v->begin(), v->end());
++        std::cout << (v == &g_vis ? "DIAG visible blocks" : "DIAG active proxies") << " median " << (*v)[v->size() / 2] << " p95 " << (*v)[v->size() * 95 / 100] << " max " << v->back() << std::endl;
++    }
++    for (int l = 0; l < 1; l++) std::cout << "DIAG blocks " << m_totalBlocks << " nodes " << m_nodes.size() << " proxies " << m_gpu.lodTotalAtoms << std::endl;
+     // Let the finished frames reach the statistics file, then free what the GPU may still use.
+     try {
+         m_stream.synchronize();
+@@ -425,6 +435,7 @@ void OutOfCoreRenderer::retire(FrameRecord& record)
+         record.numVisible = std::min(record.counters[4], static_cast<unsigned int>(m_gpu.maxBlocks));
+         record.lodCount = std::min(record.counters[5], static_cast<unsigned int>(m_gpu.maxLodActiveAtoms));
+     }
++    g_vis.push_back(record.numVisible); g_lod.push_back(record.lodCount);
+     unsigned int numFiltered = 0;
+     unsigned int numMissing = 0;
+     unsigned int drawn = 0;
+@@ -524,7 +535,9 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
+ 
+     nvtxRangePushA("Upload Constants");
+     PF_PUSH_CUDA("Upload Constants");
+-    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox), stream);
++    OocRasterConstants diagCst = makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox);
++    diagCst.diagFirstLod = drawSource().firstLod;
++    uploadOocRasterConstants(diagCst, stream);
+     PF_POP();
+     nvtxRangePop();
+     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
+diff --git a/kernels/outofcore/ooc_raster_constants.h b/kernels/outofcore/ooc_raster_constants.h
+index 7938eec..3b12734 100644
+--- a/kernels/outofcore/ooc_raster_constants.h
++++ b/kernels/outofcore/ooc_raster_constants.h
+@@ -51,6 +51,7 @@ struct OocRasterConstants {
+     /** Pixels added to each side of the exact extent of a sphere before it is rounded outwards to whole
+      *  pixels: 1, or oocExactBoxPad() to keep only the pixels whose center can be inside. */
+     float     boxPad;
++    unsigned int diagFirstLod;
+     float     farPlane;  ///< View depth reported where nothing was drawn.
+ };
+ 
+diff --git a/kernels/outofcore/visibility_ooc.cu b/kernels/outofcore/visibility_ooc.cu
+index 1822199..9a02305 100644
+--- a/kernels/outofcore/visibility_ooc.cu
++++ b/kernels/outofcore/visibility_ooc.cu
+@@ -11,6 +11,7 @@
+  * Ray and shading code is shared with the other CUDA pipelines (common/raycast.cuh).
+  */
+ 
++#include <cstdio>
+ #include <cuda_runtime.h>
+ #include <device_launch_parameters.h>
+ #include <glm/glm.hpp>
+@@ -56,6 +57,20 @@ constexpr unsigned long long kStandInBit = 1ull << 63;
+  * old value costs work and never a pixel.
+  * @return true if it owned a pixel when it was drawn.
+  */
++// Counters of the study, [0] atoms and [1] proxies: spheres, pixels tested, skipped by depth, hit, won;
++// then spheres and pixels tested by true diameter in pixels (bin k: 0.25 * 2^k and up).
++__device__ unsigned long long g_diag[2][5 + 2 * 16];
++extern "C" void oocDiagPrint()
++{
++    unsigned long long d[2][5 + 2 * 16];
++    cudaMemcpyFromSymbol(d, g_diag, sizeof(d));
++    for (int k = 0; k < 2; k++) {
++        printf("DIAG %s", k ? "proxies" : "atoms");
++        for (int i = 0; i < 5 + 2 * 16; i++) printf(" %llu", d[k][i]);
++        printf("\n");
++    }
++}
++
+ template <bool DepthFirst>
+ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int index,
+                                              unsigned long long* visibility,
+@@ -109,18 +124,32 @@ __device__ __forceinline__ bool rasterSphere(const glm::vec4& atom, unsigned int
+ 
+     const unsigned long long best = static_cast<unsigned long long>(rc::encodeDepth(nearest)) << 32 | extraBits;
+ 
++    const int kind = index >= oocRasterCst.diagFirstLod;
++    unsigned int skipped = 0, hits = 0, wins = 0;
++    const unsigned int tested = max(0, screenMaxX - screenMinX) * max(0, screenMaxY - screenMinY);
+     bool wrote = false;
+     for (int py = screenMinY; py < screenMaxY; py++) {
+         for (int px = screenMinX; px < screenMaxX; px++) {
+-            if (DepthFirst && best > visibility[py * W + px]) continue;
++            if (DepthFirst && best > visibility[py * W + px]) { skipped++; continue; }
+             const glm::vec3 rd = rc::primaryRay(cam, px, py);
+             const rc::Hit hit = rc::intersectSphere(cam.position, rd, pos, rad);
+             if (!hit.valid) continue;
++            hits++;
+             const unsigned long long word = rc::packVisibility(rc::viewDepth(cam, rd, hit.t), id) | extraBits;
+             const unsigned long long old = atomicMin(&visibility[py * W + px], word);
+             wrote |= word < old;
++            wins += word < old;
+         }
+     }
++    const float px = 2.0f * atom.w / (glm::length(pos - cam.position) * cam.pxScale);
++    const int bin = min(15, max(0, 2 + (int)floorf(log2f(fmaxf(px, 1e-3f)))));
++    atomicAdd(&g_diag[kind][0], 1ull);
++    atomicAdd(&g_diag[kind][1], (unsigned long long)tested);
++    atomicAdd(&g_diag[kind][2], (unsigned long long)skipped);
++    atomicAdd(&g_diag[kind][3], (unsigned long long)hits);
++    atomicAdd(&g_diag[kind][4], (unsigned long long)wins);
++    atomicAdd(&g_diag[kind][5 + bin], 1ull);
++    atomicAdd(&g_diag[kind][21 + bin], (unsigned long long)tested);
+ 
+     return wrote;
+ }

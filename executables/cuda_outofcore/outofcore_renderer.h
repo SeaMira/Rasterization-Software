@@ -85,7 +85,8 @@ private:
     {
         CudaEvent done;
         PinnedBuffer<unsigned int> counters;     ///< filtered, missing, active atoms, drawn atoms,
-                                                 ///< and for a graph frame visible blocks, LOD atoms
+                                                 ///< and for a graph frame visible blocks, LOD atoms;
+                                                 ///< the last one, nodes drawn with proxies
         PinnedBuffer<unsigned int> filteredIds;  ///< Blocks the frame wanted to draw
         unsigned int listCopied = 0;             ///< Entries of filteredIds that were copied
         glm::vec3 eye{0.0f};                     ///< Camera position, for the streaming priorities
@@ -94,6 +95,7 @@ private:
         unsigned int lodCount = 0;
         bool streamed = false;                   ///< Counters and lists above were read back
         bool graph = false;                      ///< numVisible and lodCount are only known once it is done
+        bool culledProxies = false;              ///< The count of drawn nodes was read back
         bool cameraStatic = false;
         bool culledInView = false;               ///< Its list was culled against the depth of this same view
         unsigned int viewId = 0;
@@ -108,6 +110,8 @@ private:
     void consumeFinishedFrames(bool waitForOldest);
     void retire(FrameRecord& record);
     void allocateFrameRecords();
+    /** Gives the lists of blocks more room when a finished frame saw more than fit. */
+    void growLists();
     /** The camera moved (or the history is gone): the block list has to settle again. */
     void startView()
     {
@@ -123,9 +127,12 @@ private:
         startView();
         m_lastNumVisible = 0;
         m_lastLodCount = 0;
+        m_lastLodNodes = 0;
     }
     HizView hizView() const;
     DrawSource drawSource() const;
+    /** The far nodes pass the HiZ: it is on, the method has two phases and the scene has enough of them. */
+    bool cullsProxies() const;
     static bool needsHiz(OocOcclusionMethod method)
     {
         return method == OocOcclusionMethod::HIZ || method == OocOcclusionMethod::HIZ_PROBABILISTIC ||
@@ -135,6 +142,8 @@ private:
     void setOcclusionMethod(OocOcclusionMethod method);
     /** Near spheres by screen tiles, or each by one thread like the others. */
     void setNearTiles(bool on);
+    void setDepthFirst(bool on);
+    void setProxyOcclusion(bool on);
     void setStandIns(bool on);
     /** Moves the block file to the disk @p name (empty: automatic) and prepares the scene again there. */
     void chooseDataDisk(const std::string& name);
@@ -158,13 +167,13 @@ private:
 
     CudaStream m_stream;
     PinnedBuffer<unsigned int> m_one;        ///< The constant 1, for async host-to-device copies
-    PinnedBuffer<unsigned int> m_syncCounts; ///< Visible blocks and LOD atoms, read after the sync
+    PinnedBuffer<unsigned int> m_syncCounts; ///< Visible blocks, LOD atoms and their nodes, read after the sync
 
     // Scene
     bool m_ready = false;
     uint64_t m_atomCount = 0;
     int  m_totalBlocks = 0;
-    int  m_treeDepth = 0;                    ///< Levels the traversal needs minus one (real depth of the hierarchy)
+    unsigned int m_mostVisible = 0;          ///< Visible blocks of the frame that saw most
     const scene::SceneData* m_scene = nullptr; ///< Last scene given to setScene(); the viewer keeps it alive
     bool m_rebuildScene = false;             ///< Set by the GUI when the hierarchy changes
     int  m_poolSlots = 0;
@@ -176,6 +185,9 @@ private:
     // Prefetch: host copy of the hierarchy and the last camera
     bool m_prefetchOn = true;
     bool m_nearTiles = true;
+    bool m_exactBox = true;      ///< Test only the pixels whose center can be inside the sphere
+    bool m_proxyOcclusion = true;  ///< Far nodes pass the two-phase HiZ like the blocks
+    bool m_depthFirst = true;    ///< Read the depth of a pixel before its ray is made
     std::vector<DataDisk> m_disks;
     std::string m_dataDir;       ///< Folder of the block file
     int m_dataDisk = -1;         ///< Its disk in m_disks, -1 when the configuration names a folder
@@ -217,11 +229,13 @@ private:
     unsigned int m_viewId = 0;          ///< Changes whenever the camera moves
     bool m_hasViewCount = false;        ///< m_viewCount holds the list size of a frame with nothing missing
     unsigned int m_viewCount = 0;
+    unsigned int m_viewLodNodes = 0;    ///< The same for the nodes drawn with proxies
     glm::mat4 m_prevViewProj{1.0f};
     float m_prevThreshold = 0.0f;
     unsigned int m_lastNumVisible = 0;  ///< Upper bound of the length of the last list
     unsigned int m_lastFiltered = 0;    ///< Length of the newest list that reached the host
     unsigned int m_lastLodCount = 0;
+    unsigned int m_lastLodNodes = 0;
 
     float m_visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     render::RenderStats m_stats;
