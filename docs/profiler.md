@@ -25,6 +25,7 @@ python -m rastersoft_profiler values D:/somewhere/hybrid-1    # how busy the GPU
 python -m rastersoft_profiler trace D:/somewhere/hybrid-1     # trace.json, for https://ui.perfetto.dev
 python -m rastersoft_profiler poses D:/somewhere/hybrid-1 D:/somewhere/fst-1   # did both draw the same poses?
 python -m rastersoft_profiler route D:/somewhere/hybrid-1 route.json   # its measured frames, as a path for --route
+python -m rastersoft_profiler nsight D:/somewhere/fst-1 --exports <capture folder>   # against a capture of Nsight Graphics
 python -m rastersoft_profiler view D:/somewhere/hybrid-1 D:/somewhere/fst-1    # the viewer (pip install imgui-bundle)
 ```
 
@@ -48,6 +49,10 @@ exact commit.
   In small scenes it is longer than the drawing itself.
 * CUDA is recorded from the tenth frame on: use `--warmup 10` or more. A graph with conditional nodes built later (changing
   the occlusion mode or the size of the window while recording) loses the kernels inside them, and the profiler says so.
+* Nsight Graphics agrees with these times in OpenGL. For CUDA it only measures the first frame of a capture, counts the gaps
+  between kernels, and gives the work of a CUDA graph to the next pass (log entry 34).
+* `benchmark/nsight_analysis/pass_names.json` gives today's name of each pass of the thesis results. Record the hybrid and ooc
+  with `--toggle cuda_graph` to see the same passes. After renaming a pass run `python verification/check_pass_names.py`.
 * The rays of the OptiX pipeline are not recorded: CUPTI does not report `optixLaunch`. The pipeline shows its own timer.
 * With CUDA, frames overlap on the GPU: the CUDA work of a frame begins while OpenGL is still finishing the one before. The
   GPU time of `(frame)` is the time between the ends of two frames, not how long the work of one frame took.
