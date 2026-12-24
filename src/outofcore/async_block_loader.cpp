@@ -40,6 +40,7 @@ bool AsyncBlockLoader::start(const std::string& blockFilePath,
     m_queue.clear();
     m_reading.clear();
     m_pending.assign(blockMeta.size(), 0);
+    m_queued.assign(blockMeta.size(), 0);
     m_filled   = 0;
     m_taken    = 0;
     m_released = 0;
@@ -65,14 +66,22 @@ void AsyncBlockLoader::request(const uint32_t* blockIds, std::size_t count)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        for (uint32_t id : m_queue) m_queued[id] = 0;
         m_queue.clear();
         for (std::size_t i = 0; i < count; i++) {
             const uint32_t id = blockIds[i];
-            if (id < m_pending.size() && !m_pending[id])
+            if (id < m_pending.size() && !m_pending[id]) {
                 m_queue.push_back(id);
+                m_queued[id] = 1;
+            }
         }
     }
     m_wake.notify_all();
+}
+
+void AsyncBlockLoader::setReadTogether(int blocks)
+{
+    m_together = std::clamp(blocks, 1, kMostTogether);
 }
 
 void AsyncBlockLoader::takeCompleted(std::vector<LoadedBlock>& out, std::size_t maxCount)
@@ -109,28 +118,44 @@ void AsyncBlockLoader::run(BlockFileReader& reader)
 
         const uint32_t id = m_queue.front();
         m_queue.pop_front();
-        if (m_pending[id]) continue;
-        m_pending[id] = 1;
+        if (!m_queued[id]) continue;  // it was read together with another one
 
-        const uint64_t ticket = m_filled++;
-        const uint32_t chunk = static_cast<uint32_t>(ticket % m_chunkCount);
-        m_reading.push_back({{id, 0, chunk}});
+        // The other blocks of the queue right before and after it in the file. They stay in the queue, and are
+        // skipped there.
+        const uint64_t room = std::min<uint64_t>(m_chunkCount - (m_filled - m_released), static_cast<uint64_t>(m_together));
+        const auto wanted = [this](uint32_t b) { return m_queued[b] != 0; };
+        uint32_t first = id, end = id + 1;
+        while (end - first < room && end < m_pending.size() && wanted(end)) end++;
+        while (end - first < room && first > 0 && wanted(first - 1)) first--;
+
+        const uint64_t ticket = m_filled;
+        for (uint32_t b = first; b < end; b++) {
+            m_queued[b] = 0;
+            m_pending[b] = 1;
+            m_reading.push_back({{b, 0, static_cast<uint32_t>(m_filled++ % m_chunkCount)}});
+        }
 
         lock.unlock();
-        const OocBlockMetadata& meta = (*m_blockMeta)[id];
-        uint32_t count = 0;
-        if (meta.atomCount <= m_atomsPerChunk) {
-            const std::size_t first = static_cast<std::size_t>(chunk) * m_atomsPerChunk;
-            count = reader.readBlockDirect(meta, m_ring + first, m_ringIds + first, m_ringColors + first);
+        const OocBlockMetadata* metas = m_blockMeta->data() + first;
+        const uint32_t blocks = end - first;
+        uint32_t counts[kMostTogether] = {};
+        const bool read = reader.readTogether(metas, blocks);
+        for (uint32_t i = 0; i < blocks; i++) {
+            if (read && metas[i].atomCount <= m_atomsPerChunk) {
+                const std::size_t at = static_cast<std::size_t>((ticket + i) % m_chunkCount) * m_atomsPerChunk;
+                counts[i] = reader.unpack(metas[i], m_ring + at, m_ringIds + at, m_ringColors + at);
+            }
+            if (counts[i] == 0)
+                std::cerr << "[OOC] Failed to read block " << first + i << std::endl;
         }
-        if (count == 0)
-            std::cerr << "[OOC] Failed to read block " << id << std::endl;
         lock.lock();
 
         // Not taken yet: only finished blocks leave the queue.
-        Reading& mine = m_reading[static_cast<std::size_t>(ticket - m_taken)];
-        mine.block.atomCount = count;
-        mine.done = true;
+        for (uint32_t i = 0; i < blocks; i++) {
+            Reading& mine = m_reading[static_cast<std::size_t>(ticket + i - m_taken)];
+            mine.block.atomCount = counts[i];
+            mine.done = true;
+        }
     }
 }
 

@@ -117,6 +117,10 @@ struct SceneSettings
     std::string oocDataDir = "auto";
     /** Blocks read from the disk at the same time. */
     int oocIoThreads = 32;
+    /** Blocks that follow each other in the file and one read may bring; 1: each on its own. */
+    int oocReadTogether = 8;
+    /** Blocks in the disk in the compact form (positions rounded to 1/4096); false: every float as it is. */
+    bool oocCompactBlocks = true;
     /** Scenes with placements are prepared in parts of at most this many atoms (about 50 B of RAM each). */
     int oocAtomsPerPart = 32 << 20;
 

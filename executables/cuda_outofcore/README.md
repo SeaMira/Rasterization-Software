@@ -168,7 +168,7 @@ contiguos desde `childBaseIndex`, `childMask` con los n bits bajos), así que lo
 
 - Los bloques se numeran y escriben en el orden del árbol, así que el `blockIndexBuffer`
   es la identidad y los vecinos en el espacio son vecinos en disco.
-- Dentro de un bloque los átomos se ordenan por Morton local (coherencia espacial).
+- Dentro de un bloque los átomos van en el orden de su número si está comprimido, y por Morton local si no.
 - Los niveles del BFS de la GPU salen de la profundidad real del árbol
   (`PreprocessResult::treeDepth`), no de `max_octree_depth` (que solo vale para `octree`).
 - Escala como el preprocesado anterior: 4 B por átomo para el orden más 4 B de
@@ -202,7 +202,7 @@ sitio de cada una. Los átomos nunca están todos en RAM:
 El resultado son `parts_blocks.bin` y `parts_index.bin` en `outofcore.data_dir`. Si la escena y los
 parámetros son los mismos, el arranque siguiente lee el índice y no prepara nada.
 
-- **Disco**: unos 21 bytes por átomo. El archivo temporal de una parte se borra antes de
+- **Disco**: unos 21 bytes por átomo mientras se prepara y unos 8 después (21 con `compact_blocks` apagado). El archivo temporal de una parte se borra antes de
   escribir sus bloques, así que el total casi no crece. Se comprueba el espacio antes de empezar. Conviene un SSD.
 - **Límite**: 2³² − 2 átomos, porque el número de átomo tiene 32 bits.
 - Siempre usa `bvh`; `outofcore.hierarchy` no tiene efecto aquí.
@@ -259,8 +259,14 @@ El diseño deja listo lo que necesitan dos pasos futuros:
   ...
 ```
 
-`version` es `OOC_BLOCK_FILE_VERSION` (hoy 3; la 1 no tenía los índices
-originales y la 2 no tenía los colores). El formato no cambia con la jerarquía: solo cambia qué átomos hay en cada
+Con `outofcore.compact_blocks` (por defecto) cada bloque va comprimido, con la forma que describe
+`include/outofcore/block_codec.h`: los átomos en el orden de su número, saltos en vez de posiciones, en pasos de
+1/4096 Å, y una tabla de radios y colores. Uno de 512 átomos de una molécula ocupa menos de una página de 4 KB, y ninguno
+toca más páginas de las que necesita. Un bloque que no cabe en esa forma se guarda exacto: `OocBlockMetadata::fileBytes`
+dice cuál es. Las cifras están en `docs/bitacora/36-bloques-comprimidos.md`.
+
+`version` es `OOC_BLOCK_FILE_VERSION` (hoy 4; la 1 no tenía los índices
+originales, la 2 no tenía los colores y la 3 no tenía bloques comprimidos). El formato no cambia con la jerarquía: solo cambia qué átomos hay en cada
 bloque y en qué orden están los bloques. `BlockFileReader::open` rechaza otras versiones, así que un archivo
 viejo nunca se lee mal. El preprocesado reescribe el archivo en cada arranque o
 `setScene`, salvo el de las escenas por partes, que se reutiliza.
@@ -312,7 +318,8 @@ El frame de render nunca espera al disco.
 
 1. **Hilos de E/S** (`AsyncBlockLoader`, `outofcore.io_threads`, 32 por defecto): leen a la
    vez los bloques pedidos a un anillo de staging pinned (`cudaHostAlloc`, `3 × max_requests_per_frame`
-   chunks). Cada frame los requests nuevos reemplazan a los que aún no han
+   chunks). Los bloques pedidos que son vecinos en el archivo se leen de una vez, hasta `read_together` (8).
+   Cada frame los requests nuevos reemplazan a los que aún no han
    empezado, así que no se lee lo que ya dejó de ser visible.
 2. **Copy stream**: `beginUploads()` copia en una sola transferencia los bloques
    terminados al staging de la GPU y un kernel de scatter los reparte a sus

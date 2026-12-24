@@ -8,6 +8,7 @@
 #endif
 
 #include "outofcore/block_file_io.h"
+#include "outofcore/block_codec.h"
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -70,6 +71,7 @@ bool writeBlockFile(const std::string& path,
         blocks[b].atomCount  = count;
         blocks[b].fileOffset = offset;
         blocks[b].blockId    = b;
+        blocks[b].fileBytes  = static_cast<uint32_t>(oocBlockFileBytes(count));
 
         fwrite(&bboxMin,  sizeof(glm::vec3), 1, f);
         fwrite(&bboxMax,  sizeof(glm::vec3), 1, f);
@@ -93,37 +95,15 @@ bool readBlock(const std::string& path,
                std::vector<glm::vec4>& outAtoms,
                std::vector<uint32_t>* outOriginalIndices)
 {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return false;
-
-#ifdef _MSC_VER
-    _fseeki64(f, static_cast<__int64>(meta.fileOffset), SEEK_SET);
-#else
-    fseeko(f, static_cast<off_t>(meta.fileOffset), SEEK_SET);
-#endif
-
-    glm::vec3 aabbMin, aabbMax;
-    uint32_t count = 0;
-    bool ok = fread(&aabbMin, sizeof(glm::vec3), 1, f) == 1 &&
-              fread(&aabbMax, sizeof(glm::vec3), 1, f) == 1 &&
-              fread(&count,   sizeof(uint32_t),  1, f) == 1 &&
-              count == meta.atomCount;
-
-    if (ok) {
-        outAtoms.resize(count);
-        ok = fread(outAtoms.data(), sizeof(glm::vec4), count, f) == count;
-    }
-    if (ok && outOriginalIndices) {
-        outOriginalIndices->resize(count);
-        ok = fread(outOriginalIndices->data(), sizeof(uint32_t), count, f) == count;
-    }
-    if (!ok) {
-        outAtoms.clear();
-        if (outOriginalIndices) outOriginalIndices->clear();
-    }
-
-    fclose(f);
-    return ok;
+    outAtoms.resize(meta.atomCount);
+    if (outOriginalIndices) outOriginalIndices->resize(meta.atomCount);
+    BlockFileReader reader;
+    if (meta.atomCount > 0 && reader.open(path) &&
+        reader.readBlockDirect(meta, outAtoms.data(), outOriginalIndices ? outOriginalIndices->data() : nullptr) > 0)
+        return true;
+    outAtoms.clear();
+    if (outOriginalIndices) outOriginalIndices->clear();
+    return false;
 }
 
 // ─────────────────── Phase 5: Persistent BlockFileReader ───────────────────
@@ -163,18 +143,33 @@ uint32_t BlockFileReader::readBlockDirect(const OocBlockMetadata& meta,
                                            uint32_t* outOriginalIndices,
                                            uint8_t* outColors)
 {
-    if (!m_file) return 0;
+    return readTogether(&meta, 1) ? unpack(meta, outBuffer, outOriginalIndices, outColors) : 0;
+}
+
+bool BlockFileReader::readTogether(const OocBlockMetadata* metas, uint32_t count)
+{
+    if (!m_file || count == 0) return false;
+    m_scratchOffset = metas[0].fileOffset;
+    const size_t bytes = static_cast<size_t>(metas[count - 1].fileOffset + metas[count - 1].fileBytes - m_scratchOffset);
 
 #ifdef _MSC_VER
-    _fseeki64(m_file, static_cast<__int64>(meta.fileOffset), SEEK_SET);
+    _fseeki64(m_file, static_cast<__int64>(m_scratchOffset), SEEK_SET);
 #else
-    fseeko(m_file, static_cast<off_t>(meta.fileOffset), SEEK_SET);
+    fseeko(m_file, static_cast<off_t>(m_scratchOffset), SEEK_SET);
 #endif
 
-    m_scratch.resize(static_cast<size_t>(oocBlockFileBytes(meta.atomCount)));
-    if (fread(m_scratch.data(), 1, m_scratch.size(), m_file) != m_scratch.size()) return 0;
+    m_scratch.resize(bytes + kDecodePadding);
+    return fread(m_scratch.data(), 1, bytes, m_file) == bytes;
+}
 
-    const unsigned char* from = m_scratch.data() + 2 * sizeof(glm::vec3);  // the box is in the metadata
+uint32_t BlockFileReader::unpack(const OocBlockMetadata& meta, glm::vec4* outBuffer,
+                                 uint32_t* outOriginalIndices, uint8_t* outColors) const
+{
+    const unsigned char* from = m_scratch.data() + (meta.fileOffset - m_scratchOffset);
+    if (meta.fileBytes != oocBlockFileBytes(meta.atomCount))
+        return decodeBlock(from, meta.fileBytes, meta.atomCount, outBuffer, outOriginalIndices, outColors) ? meta.atomCount : 0;
+
+    from += 2 * sizeof(glm::vec3);  // the box is in the metadata
     uint32_t count;
     std::memcpy(&count, from, sizeof(count));
     if (count != meta.atomCount) return 0;

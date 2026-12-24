@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include "doctest/doctest.h"
+#include "outofcore/block_codec.h"
 #include "outofcore/block_file_io.h"
 #include "outofcore/preprocess_parts.h"
 #include "outofcore/hierarchy_levels.h"
@@ -74,7 +75,7 @@ int walk(const ooc::PreprocessResult& r, int at, int depth, std::vector<int>& vi
     return deepest;
 }
 
-void check(const ooc::AtomSource& source, const ooc::PreprocessResult& r) {
+void check(const ooc::AtomSource& source, const ooc::PreprocessResult& r, bool exact = false) {
     const size_t n = static_cast<size_t>(source.size());
     std::vector<glm::vec4> atoms(n);
     std::vector<uint8_t> colors(n);
@@ -94,13 +95,25 @@ void check(const ooc::AtomSource& source, const ooc::PreprocessResult& r) {
         for (uint32_t i = 0; i < block.atomCount; ++i) {
             REQUIRE(ids[i] < n);
             seen[ids[i]]++;
-            CHECK(out[i] == atoms[ids[i]]);
+            if (exact) CHECK(out[i] == atoms[ids[i]]);
+            const glm::vec4 off = glm::abs(out[i] - atoms[ids[i]]);
+            CHECK(std::max({off.x, off.y, off.z}) <= ooc::kPositionStep / 2);
+            CHECK(off.w == 0.0f);
             CHECK(blockColors[i] == colors[ids[i]]);
             const glm::vec3 p(out[i]);
             CHECK(contains(block.aabbMin, block.aabbMax, p - out[i].w, p + out[i].w));
         }
     }
     CHECK(std::all_of(seen.begin(), seen.end(), [](int v) { return v == 1; }));
+    // Several blocks with one read give the same atoms.
+    for (size_t b = 0; b < r.blocks.size(); b += 7) {
+        const uint32_t count = static_cast<uint32_t>(std::min<size_t>(7, r.blocks.size() - b));
+        std::vector<glm::vec4> alone(4096), together(4096);
+        REQUIRE(reader.readBlockDirect(r.blocks[b + count - 1], alone.data()) > 0);
+        REQUIRE(reader.readTogether(&r.blocks[b], count));
+        REQUIRE(reader.unpack(r.blocks[b + count - 1], together.data(), nullptr, nullptr) == r.blocks[b + count - 1].atomCount);
+        CHECK(alone == together);
+    }
 
     // One tree: every node reached once and every block in one leaf.
     std::vector<int> visits(r.octreeNodes.size(), 0), blockVisits(r.blocks.size(), 0);
@@ -126,6 +139,12 @@ TEST_CASE("a scene in many parts holds the same atoms in one valid tree") {
         const auto r = ooc::preprocessInParts(source, dir.path.string(), s.config, limit);
         check(source, r);
         CHECK(temporaryFiles(dir.path) == 0);
+        OocConfig exact = s.config;
+        exact.compactBlocks = false;
+        TempDir other;
+        const auto e = ooc::preprocessInParts(source, other.path.string(), exact, limit);
+        check(source, e, true);
+        CHECK(e.blocks.size() == r.blocks.size());
     }
 }
 
@@ -177,6 +196,8 @@ TEST_CASE("the result is used again only for the same scene and settings") {
     const auto smaller = ooc::preprocessInParts(s.source(), path, s.config, 700);
     CHECK(smaller.blocks[0].atomCount == 16);
     check(s.source(), smaller);
+    s.config.compactBlocks = false;
+    check(s.source(), ooc::preprocessInParts(s.source(), path, s.config, 700), true);
     // A damaged block file is not trusted either.
     std::filesystem::resize_file(smaller.blockFilePath, 1000);
     check(s.source(), ooc::preprocessInParts(s.source(), path, s.config, 700));
@@ -239,7 +260,7 @@ TEST_CASE("the same scene gives the same file every time") {
         std::ifstream file(r.blockFilePath, std::ios::binary);
         const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         if (run == 0) first = bytes;
-        CHECK(bytes.size() > 280000 * 21);
+        CHECK(bytes.size() > 280000 * 8);
         CHECK((bytes == first));
     }
 }

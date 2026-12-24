@@ -36,7 +36,7 @@ constexpr std::size_t kCells = static_cast<std::size_t>(kGrid) * kGrid * kGrid;
 constexpr std::size_t kReadAtoms = 1u << 16;  ///< Atoms asked from the source at once
 constexpr std::size_t kBufferedAtoms = 3072;  ///< Per thread and part, before writing to its file
 constexpr uint64_t    kIndexMagic = 0x4F4F43494E444558ull;  // "OOCINDEX"
-constexpr uint32_t    kIndexVersion = 1;
+constexpr uint32_t    kIndexVersion = 2;
 
 double msSince(Clock::time_point start)
 {
@@ -531,7 +531,7 @@ PreprocessResult preprocessInParts(const AtomSource& source, const std::string& 
     result.blockFilePath = outputDir + "/parts_blocks.bin";
     const std::string indexPath = outputDir + "/parts_index.bin";
     uint64_t signature = source.signature();
-    for (const uint64_t v : {numAtoms, atomsPerPart, uint64_t(config.atomsPerBlock), uint64_t(config.blocksPerLeaf)})
+    for (const uint64_t v : {numAtoms, atomsPerPart, uint64_t(config.atomsPerBlock), uint64_t(config.blocksPerLeaf), uint64_t(config.compactBlocks)})
         signature = (signature ^ v) * 0x100000001B3ull;
 
     const auto start = Clock::now();
@@ -608,7 +608,7 @@ PreprocessResult preprocessInParts(const AtomSource& source, const std::string& 
     // ── 4. Every part as a scene of its own; the next one is read meanwhile ──
     result.palette = source.palette();
     detail::BlockWriter writer;
-    if (!writer.open(result.blockFilePath, config.atomsPerBlock)) throw std::runtime_error("[OOC] no block file");
+    if (!writer.open(result.blockFilePath, config.atomsPerBlock, config.compactBlocks)) throw std::runtime_error("[OOC] no block file");
     std::vector<PartTree> trees(numParts);
     double msWait = 0.0, msOrder = 0.0, msBlocks = 0.0, msTree = 0.0;
     std::future<PartAtoms> next = std::async(std::launch::async, loadPart, files.paths[0]);
