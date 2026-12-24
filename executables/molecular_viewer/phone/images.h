@@ -46,8 +46,8 @@ public:
     PhoneImages(const PhoneImages&) = delete;
     PhoneImages& operator=(const PhoneImages&) = delete;
 
-    /** True while there is no place for another order. */
-    bool busy();
+    /** True while the card still has a copy that nobody took. */
+    bool busy() const { return m_ready != nullptr; }
     /** @param texture GL_RGB8 with row 0 at the bottom, of @p width by @p height. */
     void start(GLuint texture, int width, int height, const Order& order);
     /** Passes to the other thread what the card has copied. Call it every frame. */

@@ -11,7 +11,7 @@ From a VS developer prompt (`vcvars64.bat`) at the repository root:
 
 ```bat
 cmake -S . -B out/build/tests -G "Visual Studio 17 2022"
-cmake --build out/build/tests --config Release --target test_morton test_preprocessor test_preprocess_parts test_async_block_loader test_data_disk test_block_file_io test_camera test_frustum_cull test_occlusion_cull test_scene_config_loader test_style test_param test_ray_intersection test_bvh_builder
+cmake --build out/build/tests --config Release --target test_morton test_preprocessor test_preprocess_parts test_async_block_loader test_data_disk test_block_file_io test_camera test_frustum_cull test_occlusion_cull test_scene_config_loader test_style test_param test_phone_message test_ray_intersection test_bvh_builder
 ctest --test-dir out/build/tests -C Release --output-on-failure
 ```
 

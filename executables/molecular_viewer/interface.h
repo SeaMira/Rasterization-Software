@@ -39,6 +39,7 @@ public:
     /** Image of a fixed size, or the size of the panel if it is zero. */
     void setFixedSize(int width, int height);
     void showPanels(bool show) { m_showPanels = show; }
+    void showPhone(bool show) { m_showPhone = show; }
     /** Writes in the search box of the properties. */
     void search(const std::string& text) { m_search = text; }
     /** Rectangle that the control of an option had in the last frame; empty if it was not shown. */

@@ -130,13 +130,6 @@ void PhoneImages::start(GLuint texture, int width, int height, const Order& orde
     m_order = order;
 }
 
-bool PhoneImages::busy()
-{
-    if (m_ready) return true;
-    std::lock_guard lock(m_mutex);
-    return m_waiting.has_value();
-}
-
 void PhoneImages::collect()
 {
     if (!m_ready) return;
