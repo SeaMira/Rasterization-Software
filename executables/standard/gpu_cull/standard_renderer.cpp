@@ -373,10 +373,17 @@ render::RenderStats StandardRenderer::stats() const
     return m_stats;
 }
 
+std::vector<render::Param> StandardRenderer::params()
+{
+    render::Param count{"count_frustum", "Contar lo que está a la vista",
+                        "Con descarte de lo oculto, cuenta también lo que pasó la primera prueba. Cuesta un poco.", false};
+    count.get = [this] { return m_countFrustum; };
+    count.set = [this](const render::ParamValue& value) { m_countFrustum = std::get<bool>(value); };
+    count.enabled = [this] { return m_occlusion; };
+    return {count};
+}
+
 void StandardRenderer::drawGui()
 {
-    if (m_occlusion)
-        ImGui::Checkbox("Count frustum survivors (extra atomic per entity)", &m_countFrustum);
-    else
-        ImGui::TextUnformatted("Frustum culling only");
+    if (!m_occlusion) ImGui::TextUnformatted("Frustum culling only");
 }

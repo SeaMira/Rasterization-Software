@@ -103,6 +103,8 @@ struct SceneSettings
     int oocMaxOctreeDepth      = 10;
     int oocBlocksPerLeaf       = 4;
     int oocMaxBlockPoolSlots   = 2048;
+    /** Blocks in view the lists have room for at first; they grow when a frame sees more. 0: the whole scene. */
+    int oocMaxVisibleBlocks    = 1 << 18;
     int oocMaxRequestsPerFrame = 1024;
     float oocVisibilityThreshold = 0.01f;
     // "none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"

@@ -269,7 +269,7 @@ void Window::initImGuiContext()
     io = &ImGui::GetIO();
     io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    ImGui::GetIO().FontGlobalScale = 1.5f;
+    ImGui::GetStyle().FontScaleMain = 1.5f;
     ImGui::StyleColorsDark();
 }
 

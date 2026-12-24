@@ -459,20 +459,26 @@ render::RenderTargets HybridBinningRenderer::targets() const
 
 render::RenderStats HybridBinningRenderer::stats() const { return m_stats; }
 
-bool HybridBinningRenderer::toggleOption(const std::string& name)
+std::vector<render::Param> HybridBinningRenderer::params()
 {
-    if (name != "cuda_graph") return false;
-    m_useGraph = !m_useGraph;
-    return true;
+    render::Param graph{"cuda_graph", "Usar CUDA Graphs", "La CPU no espera a la tarjeta entre las pasadas de un cuadro.", true};
+    graph.get = [this] { return m_useGraph; };
+    graph.set = [this](const render::ParamValue& value) { m_useGraph = std::get<bool>(value); };
+    graph.enabled = [this] { return !m_graphFailed; };
+
+    render::Param threshold{"small_entity_threshold", "Umbral de figuras chicas",
+                            "Las que cubren menos bloques de pantalla que esto se dibujan directo, sin repartirlas por zonas.",
+                            static_cast<int>(SMALL_ENTITY_THRESHOLD)};
+    threshold.get = [this] { return m_smallThreshold; };
+    threshold.set = [this](const render::ParamValue& value) { m_smallThreshold = std::get<int>(value); };
+    threshold.min = 1;
+    threshold.max = 2048;
+    return {graph, threshold};
 }
 
 void HybridBinningRenderer::drawGui()
 {
-    ImGui::BeginDisabled(m_graphFailed);
-    ImGui::Checkbox("CUDA graph (no host sync)", &m_useGraph);
-    ImGui::EndDisabled();
     if (m_graph) ImGui::Text("Graph built in %.1f ms", m_graphBuildMs);
-    ImGui::SliderInt("Small entity threshold", &m_smallThreshold, 1, 2048);
     ImGui::Text("Tile size: %d px, %d x %d tiles", TILE_SIZE, m_tilesX, m_tilesY);
     if (m_sphereBinning && m_cylinderBinning) {
         ImGui::Text("Pairs spheres: %u / %u", m_pairs[0], m_sphereBinning->resources.pairCapacity);

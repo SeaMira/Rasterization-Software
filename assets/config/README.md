@@ -48,6 +48,7 @@ expand the scene in memory and stop above 100 million.
 |---|---|---|
 | `io_threads` | blocks read from the disk at the same time, 1 to 64 | `32` |
 | `data_dir` | where the block file goes: `auto` (the fastest disk with room, or the one chosen in the "Disk" list of the interface), a disk (`S:`) or a folder. It takes about 21 bytes per atom | `auto` |
+| `max_visible_blocks` | blocks in view the lists have room for at first; they grow when a frame sees more. `0`: the whole scene | `262144` |
 | `max_requests_per_frame` | blocks sent to the GPU per frame at most | `1024` |
 | `atoms_per_part` | atoms prepared at once; more is more RAM | `33554432` |
 

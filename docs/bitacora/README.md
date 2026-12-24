@@ -29,7 +29,15 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [22](22-vista-por-sm.md) | Vista por SM: fst espera a un solo hilo, snd paga cada tile entero, y lo que cuesta medir | hecho |
 | [23](23-giros-rapidos-y-disco.md) | Out-of-core: giros rápidos sin huecos, y elección automática del disco | hecho, [PR #38](https://github.com/SeaMira/Rasterization-Software/pull/38) |
 | [24](24-visor-del-perfilador.md) | El visor del perfilador: 6 grupos de SM en todos los pipelines, y con CUDA los cuadros se solapan en la GPU | hecho |
+| [25](25-cambio-de-version.md) | Cambiar de versión dentro de un mismo programa: imágenes iguales y sin perder memoria | prueba hecha |
 | [26](26-rutas-de-camara.md) | Rutas de cámara: curva suave a velocidad constante que se repite bit a bit, capturas fuera de los cuadros medidos y cuadro de la dinámica molecular en cada pose | hecho |
+| [27](27-imgui-con-paneles.md) | ImGui 1.93.1 con paneles acoplables, comprobado en los siete programas | hecho |
+| [28](28-visor-molecular.md) | El visor molecular: las siete versiones en una ventana con paneles | hecho |
+| [29](29-video-en-el-celular.md) | Video en el celular por WebRTC: funciona en Wi-Fi, no con un relé lento | prueba hecha |
+| [30](30-opciones-del-visor.md) | Una sola lista de opciones para el visor: panel, `--set`, archivos, buscador y deshacer | hecho |
+| [31](31-listas-de-lo-visible.md) | Out-of-core: listas del tamaño de lo que se ve, 808 MB menos en la célula | hecho, [PR #46](https://github.com/SeaMira/Rasterization-Software/pull/46) |
+| [32](32-oclusion-de-nodos-lejanos.md) | Out-of-core: los nodos lejanos también pasan la oclusión, y por qué no hay niveles de detalle por píxeles | hecho, [PR #48](https://github.com/SeaMira/Rasterization-Software/pull/48) |
+| [33](33-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho, [PR #47](https://github.com/SeaMira/Rasterization-Software/pull/47) |
 
 ## Cómo leer las entradas
 

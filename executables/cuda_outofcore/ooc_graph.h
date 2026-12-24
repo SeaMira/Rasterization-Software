@@ -8,8 +8,8 @@
  *   cull graph: BFS (all levels) -> switch on the visible count { depth sort if needed,
  *               depth + area, occlusion } with one body per power-of-two size
  *   (stream)    publishUploads: the render stream waits for the copy stream
- *   draw graph: reset counters -> switch on the filtered count { raster } in parallel with the
- *               LOD raster -> near spheres by tiles. With the two-phase HiZ, then: HiZ of that picture -> switch on the
+ *   draw graph: reset counters -> switch on the filtered count { raster } in parallel with a
+ *               switch on the LOD nodes { LOD raster } -> near spheres by tiles. With the two-phase HiZ, then: HiZ of that picture -> switch on the
  *               rejected count { test again, raster of what came into view }
  *
  * Streaming stays on the stream between the graphs, where its ordering guarantees are made
@@ -37,7 +37,6 @@ struct GraphInputs
     DrawSource source;
     OocOcclusionMethod method = OocOcclusionMethod::NONE;
     HizView hiz;
-    int treeDepth = 0;  ///< Real depth of the hierarchy (deepest leaf; the root is 0)
     unsigned long long* visibility = nullptr;
     const unsigned int* oneOnHost = nullptr;  ///< Pinned memory holding 1 (see traverseOctree)
 };

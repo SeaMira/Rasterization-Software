@@ -8,6 +8,8 @@
 #include <glad/glad.h>
 #include <glm/glm.hpp>
 
+#include "render/param.h"
+
 #include "scene/scene_data.h"
 #include "ux/camera.h"
 
@@ -92,15 +94,21 @@ public:
     virtual RenderTargets targets() const = 0;
     virtual RenderStats stats() const = 0;
 
-    /** @brief Pipeline specific ImGui widgets, drawn inside the viewer's panel. */
+    /**
+     * @brief The options of this pipeline, declared once: the viewers make their controls, --toggle,
+     *        --set and the saved files from them. They are valid while the renderer is, and are only
+     *        used between two frames.
+     */
+    virtual std::vector<Param> params() { return {}; }
+
+    /** @brief ImGui texts with the state of the pipeline, drawn below the controls of params(). */
     virtual void drawGui() {}
 
     /**
-     * @brief Flips a pipeline specific option by the name the harness option --toggle uses
-     *        (for options that live in drawGui, so unattended runs can switch them too).
+     * @brief Changes an option as --toggle asks: "name" flips it, "name=value" sets it.
      * @return false if the pipeline has no such option.
      */
-    virtual bool toggleOption(const std::string& name) { (void)name; return false; }
+    virtual bool toggleOption(const std::string& name) { return applyToggle(params(), name); }
 };
 
 } // namespace render

@@ -259,10 +259,21 @@ render::RenderTargets OptixRenderer::targets() const
     return {m_framebuffer.id(), m_color.id(), m_viewDepth.id(), m_entityId.id()};
 }
 
+std::vector<render::Param> OptixRenderer::params()
+{
+    render::Param spheres{"builtin_spheres", "Esferas de OptiX", "Usa las esferas propias de OptiX en vez de las del proyecto.", false};
+    spheres.get = [this] { return m_wantModes.builtinSpheres; };
+    spheres.set = [this](const render::ParamValue& value) { m_wantModes.builtinSpheres = std::get<bool>(value); };
+
+    render::Param cylinders{"builtin_cylinders", "Cilindros de OptiX",
+                            "Usa las curvas de OptiX. Los extremos quedan redondos.", false};
+    cylinders.get = [this] { return m_wantModes.builtinCylinders; };
+    cylinders.set = [this](const render::ParamValue& value) { m_wantModes.builtinCylinders = std::get<bool>(value); };
+    return {spheres, cylinders};
+}
+
 void OptixRenderer::drawGui()
 {
-    ImGui::Checkbox("Built-in spheres", &m_wantModes.builtinSpheres);
-    ImGui::Checkbox("Built-in cylinders (curves, round ends)", &m_wantModes.builtinCylinders);
     const BuildReport& r = m_tracer->report();
     ImGui::Text("Structures: %.1f ms, %.1f MB", r.ms, static_cast<double>(r.totalBytes()) / (1024.0 * 1024.0));
 }

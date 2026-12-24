@@ -15,6 +15,7 @@
 
 #include "appSDLGL.h"
 #include "molecule_loader/trajectory.h"
+#include "render/param_widget.h"
 #include "render/post_effects.h"
 #include "render/profiling.h"
 #include "render/profiling_navigation.h"
@@ -353,7 +354,10 @@ int run(const ViewerInfo& info, const RendererFactory& createRenderer)
         }
     };
 
-    window.addGuiSection("Pipeline", [&] { renderer->drawGui(); });
+    window.addGuiSection("Pipeline", [&] {
+        paramWidgets(renderer->params());
+        renderer->drawGui();
+    });
 
     PF_META("pipeline", info.title);
     PF_META("config", harness::configPath(""));
