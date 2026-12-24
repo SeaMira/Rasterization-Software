@@ -78,7 +78,7 @@ El visor completo (`check.py`) también pasa, en las siete versiones y las dos e
 * **Las opciones tapaban la molécula.** Ahora la imagen se acomoda al espacio libre.
 * **Una comprobación no podía fallar nunca** («vista anterior»). Se rehízo: la vista vuelve con 0,02 % de píxeles distintos en 1AGA y 0,37 % en
   `package_552k`, probablemente por el redondeo de la cámara.
-* **Un clic se perdió una vez**, en la versión secuencial, durante la prueba del mouse. No se repitió en las cuatro corridas siguientes con esa escena. **No
+* **Un clic se perdió una vez**, en la versión secuencial, durante la prueba del mouse. No se repitió en las tres corridas siguientes con esa escena. **No
   está explicado.**
 
 ## Además: el visor espera cuando alguien mide
