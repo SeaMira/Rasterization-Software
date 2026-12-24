@@ -38,6 +38,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [31](31-listas-de-lo-visible.md) | Out-of-core: listas del tamaño de lo que se ve, 808 MB menos en la célula | hecho, [PR #46](https://github.com/SeaMira/Rasterization-Software/pull/46) |
 | [32](32-oclusion-de-nodos-lejanos.md) | Out-of-core: los nodos lejanos también pasan la oclusión, y por qué no hay niveles de detalle por píxeles | hecho, [PR #48](https://github.com/SeaMira/Rasterization-Software/pull/48) |
 | [33](33-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho, [PR #47](https://github.com/SeaMira/Rasterization-Software/pull/47) |
+| [34](34-comparacion-con-nsight.md) | Comparación con Nsight: OpenGL coincide, en CUDA solo a medias; y tabla con el nombre de hoy de cada pasada de la tesis | hecho |
 
 ## Cómo leer las entradas
 

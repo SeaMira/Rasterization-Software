@@ -196,6 +196,7 @@ void StandardRenderer::setDrawBuffers(bool auxiliary)
 void StandardRenderer::generateHiZ(int width, int height)
 {
     PF_GL("Hi-Z Pyramid");
+    const DebugGroup label("Hi-Z Pyramid");
     m_hiz->use();
     m_hiz->setVec2("utexelDimensions", glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)));
     glBindTextureUnit(0, m_depth.id());
@@ -238,6 +239,7 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
     // is not enabled ignores its clear.
     {
         PF_GL("Clear");
+        const DebugGroup label("Clear");
         glClearBufferfv(GL_COLOR, 0, clearColor);
         glClearBufferfv(GL_DEPTH, 0, &clearDepth);
         glClearBufferuiv(GL_COLOR, 1, noEntity);
@@ -270,6 +272,7 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
         if (enabled && count > 0)
         {
             PF_GL(spheres ? "Sphere Culling" : "Cylinder Culling");
+            const DebugGroup label(spheres ? "Sphere Culling" : "Cylinder Culling");
             cull.use();
             cull.setInt(spheres ? "sphereCount" : "cylinderCount", count);
             cull.setVec2I("screenResolution", screen);
@@ -298,6 +301,7 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
         if (enabled && count > 0)
         {
             PF_GL(spheres ? "Draw Spheres" : "Draw Cylinders");
+            const DebugGroup label(spheres ? "Draw Spheres" : "Draw Cylinders");
             draw.use();
             draw.setMat4("proj", camera.getProjection());
             draw.setMat4("view", camera.getView());
@@ -316,6 +320,7 @@ void StandardRenderer::render(Camera& camera, const render::FrameOptions& option
     if (m_occlusion)
     {
         PF_GL("Pixel Count");
+        const DebugGroup label("Pixel Count");
         glBindTextureUnit(0, 0);
         // Pixels per entity of this frame feed the next frame's culling.
         glBindImageTexture(0, m_entityId.id(), 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32UI);

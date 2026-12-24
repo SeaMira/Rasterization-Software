@@ -174,4 +174,13 @@ void dispatchComputeShaderWithLabel(GLuint numGroupsX, GLuint numGroupsY, const 
  * 
  */
 void drawArraysWithLabel(GLenum mode, GLint first, GLsizei count, const char* label);
+
+/** Names the OpenGL commands of a scope for external tools (Nsight Graphics, RenderDoc). */
+struct DebugGroup
+{
+    explicit DebugGroup(const char* label) { glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, label); }
+    ~DebugGroup() { glPopDebugGroup(); }
+    DebugGroup(const DebugGroup&) = delete;
+    DebugGroup& operator=(const DebugGroup&) = delete;
+};
 #endif // _AUX_PARALLEL_H_
