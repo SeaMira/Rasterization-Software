@@ -72,13 +72,16 @@ App::App(std::vector<Version> versions, bool unattended)
     // The scene is already the one of the file; this adds what only this program saves in it.
     if (const std::string file = harness::configPath(""); !file.empty()) m_control->loadFile(file, false);
     m_givenPose = m_control->poseGiven();
-    m_interface = std::make_unique<Interface>(m_window, *m_session, *m_control, m_camera, m_navigator);
+    m_phone = std::make_unique<Phone>(*m_session, *m_control, m_camera, m_navigator,
+                                      Phone::Scenes{[this] { return m_interface->sceneNames(); }, [this](size_t i) { m_interface->openScene(i); }});
+    m_interface = std::make_unique<Interface>(m_window, *m_session, *m_control, m_camera, m_navigator, *m_phone);
     m_lastTime = SDL_GetTicksNS();
 }
 
 App::~App()
 {
     m_interface.reset();
+    m_phone.reset();
     m_control.reset();
     m_session.reset();
     if (ImGui::GetCurrentContext())
@@ -102,7 +105,9 @@ bool App::frame()
         if (event.type == SDL_EVENT_DROP_FILE && event.drop.data)
             m_interface->openFile(event.drop.data);
     }
-    if (!m_unattended && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
+    const bool hidden = !m_unattended && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED);
+    m_phone->update();
+    if (hidden && !m_phone->watched())
     {
         SDL_WaitEventTimeout(nullptr, 200);
         m_lastTime = SDL_GetTicksNS();
@@ -111,6 +116,16 @@ bool App::frame()
     const uint64_t now = SDL_GetTicksNS();
     const float seconds = static_cast<float>(now - m_lastTime) * 1e-9f;
     m_lastTime = now;
+
+    if (waitsForMeasurement())
+    {
+        const char* text = "Otro programa está midiendo tiempos en esta tarjeta. El visor espera para no alterar los resultados.";
+        m_phone->tellBusy(text);
+        present(seconds, text);
+        SDL_WaitEventTimeout(nullptr, 250);
+        return !m_interface->quitRequested();
+    }
+    if (m_interface->takeTouched()) m_phone->giveControlBack();
 
     const bool warn = m_control->slowPending();  // some options rebuild while the version draws
     m_control->apply();
@@ -123,6 +138,7 @@ bool App::frame()
     if (busy.empty() && warn) busy = "Aplicando el cambio…";
     if (!busy.empty())
     {
+        m_phone->tellBusy(busy);
         present(seconds, busy);
         m_session->apply();
         m_lastTime = SDL_GetTicksNS();  // the wait is not part of any movement
@@ -140,11 +156,38 @@ bool App::frame()
     m_session->advancePlayback(seconds);
     m_navigator.update(seconds);
     m_session->render(m_camera);
+    m_phone->afterRender(seconds);
     // Asking makes the driver wait, so only now and then.
     if (m_unattended || m_frames % 60 == 0) apiErrors += m_session->takeApiErrors();
     ++m_frames;
-    present(seconds, "");
+    if (!hidden) present(seconds, "");
+    if (m_vsync && !m_unattended) keepPace(now);
     return !m_interface->quitRequested();
+}
+
+/** Windows stops waiting for the screen when nobody sees the window: without this it would draw without limit. */
+void App::keepPace(uint64_t frameStart)
+{
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(m_window));
+    const double rate = mode && mode->refresh_rate >= 24.0f ? mode->refresh_rate : 60.0;
+    // A little faster than the screen, so that it never competes with a wait that does work.
+    const uint64_t shortest = static_cast<uint64_t>(0.95e9 / rate), spent = SDL_GetTicksNS() - frameStart;
+    if (spent < shortest) SDL_DelayPrecise(shortest - spent);
+}
+
+bool App::waitsForMeasurement()
+{
+    // The folder that verification/run_one.ps1 creates while it measures.
+    constexpr const char* lock = "D:/Users/Escritorio/.rs-gpu-lock";
+    if (m_unattended || ignoreMeasurements) return false;
+    const uint64_t now = SDL_GetTicks();
+    if (now - m_lastLook >= 250 || m_lastLook == 0)
+    {
+        std::error_code ignored;
+        m_measuring = std::filesystem::exists(lock, ignored);
+        m_lastLook = now;
+    }
+    return m_measuring;
 }
 
 void App::present(float seconds, const std::string& busy)

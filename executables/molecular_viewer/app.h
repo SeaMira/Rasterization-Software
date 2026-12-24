@@ -11,6 +11,7 @@
 #include "control.h"
 #include "interface.h"
 #include "navigator.h"
+#include "phone/phone.h"
 #include "session.h"
 
 namespace viewer
@@ -34,14 +35,18 @@ public:
     Navigator& navigator() { return m_navigator; }
     Control& control() { return *m_control; }
     Interface& panels() { return *m_interface; }
+    Phone& phone() { return *m_phone; }
     SDL_Window* window() { return m_window; }
 
     int apiErrors = 0;                ///< OpenGL and CUDA errors so far.
     std::string screenshotPath;       ///< If not empty, the next frame saves the window there.
+    bool ignoreMeasurements = false;  ///< Draws even if another program measures times on this card.
     std::function<void()> fakeInput;  ///< Runs just before ImGui reads its input.
 
 private:
     void present(float seconds, const std::string& busy);
+    bool waitsForMeasurement();
+    void keepPace(uint64_t frameStart);
 
     SDL_Window* m_window = nullptr;
     SDL_GLContext m_context = nullptr;
@@ -55,7 +60,10 @@ private:
     Navigator m_navigator;
     std::unique_ptr<Session> m_session;
     std::unique_ptr<Control> m_control;
+    std::unique_ptr<Phone> m_phone;
     std::unique_ptr<Interface> m_interface;
+    bool m_measuring = false;
+    uint64_t m_lastLook = 0;
 };
 
 }  // namespace viewer

@@ -82,6 +82,7 @@ void Control::addOptions()
         };
         option.effect = effect;
         option.slow = effect == Option::Effect::Scene;
+        option.remote = effect == Option::Effect::None;  // the others open scenes or reserve memory
         m_own.push_back(std::move(option));
         return m_own.back();
     };
@@ -119,8 +120,8 @@ void Control::addOptions()
         };
         m_own.push_back(std::move(version));
     }
-    variable("viewer.fit_panel", "Visor", "Imagen del tamaño del panel", "Si no, usa el ancho y el alto fijos.", wanted.fitPanel);
-    variable("viewer.vsync", "Visor", "Vsync", "Espera a la pantalla antes de cada cuadro.", wanted.vsync);
+    variable("viewer.fit_panel", "Visor", "Imagen del tamaño del panel", "Si no, usa el ancho y el alto fijos.", wanted.fitPanel).remote = false;
+    variable("viewer.vsync", "Visor", "Vsync", "Espera a la pantalla antes de cada cuadro.", wanted.vsync).remote = false;
     range(variable("render.screen_width", "Visor", "Ancho fijo", "Píxeles de la imagen cuando no sigue al panel.", wanted.fixedWidth), 16, 8192)
         .initial = SceneSettings{}.screenWidth;
     range(variable("render.screen_height", "Visor", "Alto fijo", "Píxeles de la imagen cuando no sigue al panel.", wanted.fixedHeight), 16, 8192)
@@ -219,6 +220,11 @@ void Control::addOptions()
     variable("camera.fly", "Cámara", "Volar", "Arrastrar gira la mirada en vez de girar alrededor de la escena.", m_navigator.flying);
     range(variable("camera.fly_speed", "Cámara", "Velocidad de vuelo", "Además depende de la distancia al último punto tocado.",
                    m_navigator.flySpeed), 0.1, 10).logarithmic = true;
+
+    for (Option& option : m_own)
+        if (option.id == "render.screen_width" || option.id == "render.screen_height" || option.id == "camera.fly_speed" ||
+            (option.group == "Cámara" && option.advanced))
+            option.remote = false;
 
     // --- What the versions read when they start
     {

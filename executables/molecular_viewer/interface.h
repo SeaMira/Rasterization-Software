@@ -13,6 +13,7 @@
 
 #include "control.h"
 #include "navigator.h"
+#include "phone/phone.h"
 #include "session.h"
 
 namespace viewer
@@ -26,7 +27,7 @@ namespace viewer
 class Interface
 {
 public:
-    Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator);
+    Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator, Phone& phone);
 
     /** Builds the panels between ImGui::NewFrame() and ImGui::Render(). @p busy is shown over the image. */
     void draw(float seconds, const std::string& busy);
@@ -46,6 +47,13 @@ public:
     std::string waitingValue(const std::string& id) const;
     /** Opens a molecule: a name of assets/molecules or a whole path. */
     void openFile(const std::string& path);
+
+    /** What the scene panel offers to open: molecules and then configurations. */
+    std::vector<std::string> sceneNames();
+    /** @p index: position in the last sceneNames(). */
+    void openScene(size_t index);
+    /** True once after the mouse or the keys took the camera. */
+    bool takeTouched() { return std::exchange(m_touched, false); }
 
 private:
     void menu();
@@ -67,16 +75,18 @@ private:
     std::vector<Command> openCommands(const std::string& path) const;
     void askForFile();
     void askForSettings(bool save);
+    void phoneWindow();
     void saveView();
     void saveImage();
     void refreshFiles();
-    glm::vec3 pointUnder(const ImVec2& pointer);
+    glm::vec3 pointUnder(const ImVec2& pointer) const;
 
     SDL_Window* m_window;
     Session& m_session;
     Control& m_control;
     Camera& m_camera;
     Navigator& m_navigator;
+    Phone& m_phone;
 
     bool m_quit = false;
     bool m_showPanels = true;
@@ -84,6 +94,8 @@ private:
     bool m_resetLayout = false;
     bool m_showScene = true, m_showProperties = true, m_showPerformance = true, m_showLog = true;
     bool m_showHelp = false;
+    bool m_showPhone = false;
+    bool m_touched = false;
 
     glm::ivec2 m_panelSize{0};
     float m_panelSizeAge = 0.0f;  ///< Seconds since the panel last changed size.

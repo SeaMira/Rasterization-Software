@@ -18,6 +18,12 @@ add_executable(molecular_viewer
     self_test.cpp
     session.cpp
     versions.cpp
+    phone/images.cpp
+    phone/message.cpp
+    phone/phone.cpp
+    phone/server.cpp
+    phone/tailscale.cpp
+    phone/tailscale_status.cpp
     ${EXE}/standard/gpu_cull/standard_renderer.cpp
     ${EXE}/fst_parallel/gpu_cull/fst_gpu_cylinders_renderer.cpp
     ${EXE}/snd_parallel/gpu_cull/snd_renderer.cpp
@@ -31,6 +37,36 @@ target_link_libraries(molecular_viewer PRIVATE lib_core lib_parallel lib_sequent
 target_compile_definitions(molecular_viewer PRIVATE NOMINMAX)
 if(MSVC)
     target_compile_options(molecular_viewer PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)  # the texts are in Spanish
+endif()
+
+# The page of the phone goes inside the program. Two small libraries are downloaded: a web server with
+# WebSocket (MIT) and the QR code (MIT). Both are pinned by version and by content.
+set(PHONE_LIBRARIES ${CMAKE_BINARY_DIR}/_deps/phone)
+function(viewer_download FILE URL HASH)
+    file(DOWNLOAD ${URL} ${PHONE_LIBRARIES}/${FILE} EXPECTED_HASH SHA256=${HASH} TLS_VERIFY ON)
+endfunction()
+set(QR https://raw.githubusercontent.com/nayuki/QR-Code-generator/v1.8.0/cpp)
+viewer_download(httplib.h https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.72.0/httplib.h
+    f80415b523826eba32ce12cbcea998e90b0af70074216335baa1b61c677e5ed6)
+viewer_download(qrcodegen.hpp ${QR}/qrcodegen.hpp b779c3b156cf7a57ce789d6fee4fc991ccc2913774d26c909d22bb8f26b2a793)
+viewer_download(qrcodegen.cpp ${QR}/qrcodegen.cpp 1f3b3fcdac6954c32cf583ccd02ec9b5901f756a38c461acedc70be4a77d3757)
+
+set(PAGE "")
+foreach(PART html:page.html script:page.js style:page.css)
+    string(REPLACE ":" ";" PART ${PART})
+    list(GET PART 0 NAME)
+    list(GET PART 1 FILE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/phone/${FILE})
+    file(READ phone/${FILE} BYTES HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," BYTES "${BYTES}")
+    string(APPEND PAGE "const unsigned char ${NAME}Bytes[] = {${BYTES}};\n"
+        "std::string_view viewer::page::${NAME}() { return {reinterpret_cast<const char*>(${NAME}Bytes), sizeof ${NAME}Bytes}; }\n")
+endforeach()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/page.cpp CONTENT "#include \"phone/page.h\"\n${PAGE}" @ONLY)
+target_sources(molecular_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/page.cpp ${PHONE_LIBRARIES}/qrcodegen.cpp)
+target_include_directories(molecular_viewer SYSTEM PRIVATE ${PHONE_LIBRARIES})
+if(WIN32)
+    target_link_libraries(molecular_viewer PRIVATE ws2_32 windowscodecs ole32 oleaut32)
 endif()
 
 # viewer_cuda_library(<name> FLAGS <kernel flags> CUDA <sources> CXX <sources> INCLUDES <folders>)

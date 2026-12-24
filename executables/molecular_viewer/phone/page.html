@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0d0f">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Visor molecular</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+
+<canvas id="image" aria-label="Imagen de la escena"></canvas>
+
+<div id="top">
+  <span id="title">Visor molecular</span>
+  <span id="speed"></span>
+</div>
+<button id="control" class="chip" hidden>El control está en el PC. Toca para usarlo aquí.</button>
+<div id="selection" class="chip" hidden><span></span><button id="deselect" aria-label="Soltar la selección">✕</button></div>
+
+<nav id="bar">
+  <button id="fit">Ver todo</button>
+  <button id="back" disabled>Vista anterior</button>
+  <button id="play" hidden>Reproducir</button>
+  <button id="open" aria-expanded="false">Opciones</button>
+</nav>
+
+<section id="sheet" hidden>
+  <header>
+    <div role="tablist">
+      <button role="tab" data-tab="scene">Escena</button>
+      <button role="tab" data-tab="look">Aspecto</button>
+      <button role="tab" data-tab="version">Versión</button>
+      <button role="tab" data-tab="data">Datos</button>
+    </div>
+    <button id="close" aria-label="Cerrar las opciones">✕</button>
+  </header>
+  <div id="content"></div>
+</section>
+
+<div id="message" role="alert" hidden><p></p><button hidden></button></div>
+<div id="toast" role="status"></div>
+
+<script src="page.js"></script>
+</html>
