@@ -32,7 +32,7 @@ namespace fs = std::filesystem;
 
 constexpr const char* kLocalFolder = "ooc_data";
 constexpr const char* kChoiceFile = "ooc_disk.txt";
-constexpr const char* kDataFiles[] = {"block_data.bin", "parts_blocks.bin", "parts_index.bin"};
+constexpr const char* kDataFiles[] = {"block_data.bin", "parts_blocks.bin", "parts_index.bin", "parts_ellipsoids.bin"};
 
 /** "s:\", "S:/" and "S" are the same disk; empty when @p text is not a disk. */
 std::string diskName(const std::string& text)

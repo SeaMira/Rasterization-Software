@@ -52,6 +52,9 @@ expand the scene in memory and stop above 100 million.
 | `read_together` | neighbouring blocks that one read of the disk may bring, 1 to 32 | `8` |
 | `max_visible_blocks` | blocks in view the lists have room for at first; they grow when a frame sees more. `0`: the whole scene | `262144` |
 | `max_requests_per_frame` | blocks sent to the GPU per frame at most | `1024` |
+| `proxies` | what a far group of atoms, or a block on its way, is drawn as: `ellipsoids` or `spheres` (one per block) | `ellipsoids` |
+| `ellipsoids_per_block` | `1`, `2`, `4` or `8`; each takes 16 bytes of GPU memory | `8` |
+| `lod_area` | a group that covers less than this part of the screen is drawn that way; `0`: none | `0.005` |
 | `atoms_per_part` | atoms prepared at once; more is more RAM | `33554432` |
 
 ## view (optional)

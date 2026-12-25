@@ -24,7 +24,7 @@ void upload(DeviceBuffer<T>& buffer, const std::vector<T>& host)
 
 } // namespace
 
-void GpuResources::create(PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method)
+void GpuResources::create(PreprocessResult& prep, const EllipsoidLods* shapes, int visibleBlocks, OocOcclusionMethod method)
 {
     PF_MEMORY("hierarchy");
     destroy();
@@ -34,7 +34,14 @@ void GpuResources::create(PreprocessResult& prep, int visibleBlocks, OocOcclusio
     maxBlocks      = static_cast<int>(numBlocks);
     maxOctreeNodes = static_cast<int>(numNodes);
 
-    for (OocOctreeNode& node : prep.octreeNodes) {
+    for (std::size_t n = 0; n < numNodes; n++) {
+        OocOctreeNode& node = prep.octreeNodes[n];
+        if (shapes) {
+            node.lodOffset = shapes->nodes[n].offset;
+            node.lodCount = static_cast<uint16_t>(shapes->nodes[n].count);
+            node.lodRadius = shapes->nodes[n].outside;
+            continue;
+        }
         node.lodRadius = 0.0f;
         for (int i = 0; i < node.lodCount; i++)
             node.lodRadius = std::max(node.lodRadius, prep.lodAtoms[static_cast<std::size_t>(node.lodOffset) + i].w);
@@ -60,7 +67,7 @@ void GpuResources::create(PreprocessResult& prep, int visibleBlocks, OocOcclusio
     rejectedCount.allocate(1);
     firstPhaseCount.allocate(1);
 
-    lodTotalAtoms     = static_cast<int>(prep.lodAtoms.size());
+    lodTotalAtoms     = static_cast<int>(shapes ? shapes->shapes.size() : prep.lodAtoms.size());
     maxLodNodes       = static_cast<int>(std::count_if(prep.octreeNodes.begin(), prep.octreeNodes.end(),
                                                        [](const OocOctreeNode& n) { return n.childBaseIndex >= 0; }));
     lodNodes.allocate(static_cast<std::size_t>(maxLodNodes));
@@ -76,9 +83,15 @@ void GpuResources::create(PreprocessResult& prep, int visibleBlocks, OocOcclusio
     missingCount.allocate(1);
     nearSpheres.allocate(OOC_NEAR_CAPACITY);
     nearCount.allocate(1);
-    upload(lodAtoms, prep.lodAtoms);
-    upload(lodInfo, prep.lodInfo);
-    upload(standIn, standInProxies(prep.octreeNodes, prep.blockIndexBuffer, numBlocks));
+    if (shapes) {
+        upload(ellipsoids, shapes->shapes);
+        ellipsoidFrame = shapes->frame;
+        ellipsoidsPerBlock = shapes->perBlock;
+    } else {
+        upload(lodAtoms, prep.lodAtoms);
+        upload(lodInfo, prep.lodInfo);
+        upload(standIn, standInProxies(prep.octreeNodes, prep.blockIndexBuffer, numBlocks));
+    }
     lodActiveCount.allocate(1);
 }
 
@@ -124,7 +137,7 @@ std::size_t GpuResources::deviceBytes() const
            nearSpheres.bytes() + nearCount.bytes() +
            lodNodes.bytes() + lodNodeCount.bytes() + lodDrawn.bytes() + lodDrawnCount.bytes() +
            lodRejected.bytes() + lodRejectedCount.bytes() + lodFirstPhaseCount.bytes() +
-           lodAtoms.bytes() + lodInfo.bytes() + standIn.bytes() + lodActiveCount.bytes();
+           lodAtoms.bytes() + lodInfo.bytes() + standIn.bytes() + ellipsoids.bytes() + lodActiveCount.bytes();
 }
 
 } // namespace ooc

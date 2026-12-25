@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 
 #include "ooc_cuda.h"
+#include "outofcore/ellipsoids.h"
 #include "outofcore/ooc_raster_constants.h"
 #include "outofcore/outofcore_types.h"
 #include "outofcore/preprocessor.h"
@@ -24,7 +25,7 @@ namespace ooc
  * Everything the per-frame passes read or write, sized from a preprocessed scene.
  *
  * The streamed atoms are drawn from the block pool (StreamingManager) through the filtered
- * block list, and the LOD proxies from `lodAtoms` through the list of nodes `lodNodes`. The lists of
+ * block list, and the LOD proxies from `lodAtoms` or `ellipsoids` through the list of nodes `lodNodes`. The lists of
  * blocks have room for `maxVisibleBlocks`, which is what the camera sees and not the size of the scene.
  */
 struct GpuResources
@@ -56,7 +57,10 @@ struct GpuResources
     DeviceBuffer<OocNearSphere> nearSpheres;
     DeviceBuffer<unsigned int>  nearCount;
 
-    // The always-resident LOD proxies, and the nodes drawn with theirs in this frame
+    // The always-resident LOD proxies (the ellipsoids, or the spheres), and the nodes drawn with theirs in this frame
+    DeviceBuffer<OocEllipsoid> ellipsoids;
+    OocEllipsoidFrame          ellipsoidFrame{};
+    int                        ellipsoidsPerBlock = 0;
     DeviceBuffer<glm::vec4>    lodAtoms;
     DeviceBuffer<unsigned int> lodInfo;
     DeviceBuffer<unsigned int> standIn;  ///< Per block, the proxy drawn until it arrives
@@ -72,8 +76,11 @@ struct GpuResources
     int lodTotalAtoms    = 0;
     std::vector<unsigned int> levelNodes;  ///< Nodes per level: the most each step of the traversal visits
 
-    /** Allocates and uploads (the copies are synchronous). Sets OocOctreeNode::lodRadius in @p prep. */
-    void create(PreprocessResult& prep, int visibleBlocks, OocOcclusionMethod method);
+    /**
+     * Allocates and uploads (the copies are synchronous). The nodes of @p prep get the range and lodRadius of the
+     * proxies they are drawn with: @p shapes, or the spheres of @p prep when it is null.
+     */
+    void create(PreprocessResult& prep, const EllipsoidLods* shapes, int visibleBlocks, OocOcclusionMethod method);
     /**
      * Gives the lists of blocks room for @p visibleBlocks (at most the scene) and the buffers that
      * @p method needs. What they held is lost, and the GPU must be idle.

@@ -53,6 +53,9 @@
         "occlusion_method": "hiz_probabilistic",
         "hierarchy": "octree",
         "preload": true,
+        "proxies": "spheres",
+        "ellipsoids_per_block": 4,
+        "lod_area": 0.01,
         "stats_accumulate_frames": 90,
         "stats_csv_path": "out/stats.csv",
         "preprocess_stats_csv_path": "out/preprocess.csv"

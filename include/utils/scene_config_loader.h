@@ -121,6 +121,12 @@ struct SceneSettings
     int oocReadTogether = 8;
     /** Blocks in the disk in the compact form (positions rounded to 1/4096); false: every float as it is. */
     bool oocCompactBlocks = true;
+    /** What a far group of atoms, or a block on its way, is drawn as: "ellipsoids" or "spheres" (one per block). */
+    std::string oocProxies = "ellipsoids";
+    /** 1, 2, 4 or 8. */
+    int oocEllipsoidsPerBlock = 8;
+    /** A group that covers less than this part of the screen is drawn that way; 0: none. */
+    float oocLodArea = 0.005f;
     /** Scenes with placements are prepared in parts of at most this many atoms (about 50 B of RAM each). */
     int oocAtomsPerPart = 32 << 20;
 

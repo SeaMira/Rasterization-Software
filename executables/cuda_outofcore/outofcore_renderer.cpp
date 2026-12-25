@@ -72,6 +72,11 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
     m_config.hierarchy           = parseHierarchy(settings.oocHierarchy);
     m_visibilityThreshold        = m_config.visibilityThreshold;
+    if (settings.oocProxies != "ellipsoids" && settings.oocProxies != "spheres")
+        std::cerr << "[OOC] unknown outofcore.proxies \"" << settings.oocProxies << "\": using ellipsoids" << std::endl;
+    m_ellipsoids                 = settings.oocProxies != "spheres";
+    m_ellipsoidsPerBlock         = validEllipsoidsPerBlock(settings.oocEllipsoidsPerBlock);
+    m_lodArea                    = std::max(0.0f, settings.oocLodArea);
     m_useHiz = needsHiz(m_config.occlusionMethod);
     m_verbose = std::getenv("OOC_VERBOSE") != nullptr;
 
@@ -207,14 +212,20 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
     if (prep.blocks.empty())
         throw std::runtime_error("[OOC] preprocessing produced no blocks");
 
+    EllipsoidLods shapes;
+    // Only the scenes in parts keep their hierarchy in the disk; the others are prepared every time.
+    const std::string shapesPath = scene.placements.empty() ? std::string() : m_dataDir + "/parts_ellipsoids.bin";
+    const bool ellipsoids = m_ellipsoids && prepareEllipsoids(prep, m_ellipsoidsPerBlock, shapesPath, shapes);
+    if (m_ellipsoids && !ellipsoids) std::cerr << "[OOC] the far groups are drawn as spheres" << std::endl;
+
     m_totalBlocks = static_cast<int>(prep.blocks.size());
     m_mostVisible = 0;
     m_poolSlots   = std::min(m_config.maxBlockPoolSlots, m_totalBlocks);
     // The visibility buffer has 30 bits for the position in the pool and, after it, the LOD proxies.
-    if (static_cast<std::size_t>(m_poolSlots) * m_config.atomsPerBlock + prep.lodAtoms.size() + 1 >= (std::size_t(1) << 30))
+    if (static_cast<std::size_t>(m_poolSlots) * m_config.atomsPerBlock + (ellipsoids ? shapes.shapes.size() : prep.lodAtoms.size()) + 1 >= (std::size_t(1) << 30))
         throw std::runtime_error("[OOC] the block pool is too large (max_block_pool_slots): 2^30 atoms at most");
 
-    m_gpu.create(prep, m_config.maxVisibleBlocks > 0 ? m_config.maxVisibleBlocks : m_totalBlocks,
+    m_gpu.create(prep, ellipsoids ? &shapes : nullptr, m_config.maxVisibleBlocks > 0 ? m_config.maxVisibleBlocks : m_totalBlocks,
                  m_config.occlusionMethod);
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
                            m_config.atomsPerBlock, m_config.maxRequestsPerFrame, m_config.ioThreads);
@@ -322,8 +333,13 @@ DrawSource OutOfCoreRenderer::drawSource() const
     source.height = m_height;
     source.nearTiles = m_nearTiles;
     source.depthFirst = m_depthFirst;
-    source.firstProxy = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
-    source.standIns = m_standIns;
+    source.proxies.spheres = m_gpu.lodAtoms.get();
+    source.proxies.info = m_gpu.lodInfo.get();
+    source.proxies.standIn = m_gpu.standIn.get();
+    source.proxies.ellipsoids = m_gpu.ellipsoids.get();
+    source.proxies.perBlock = static_cast<unsigned int>(std::max(1, m_gpu.ellipsoidsPerBlock));
+    source.proxies.first = static_cast<unsigned int>(m_poolSlots * m_config.atomsPerBlock);
+    source.proxies.drawStandIns = m_standIns;
     source.cullProxies = cullsProxies();
     return source;
 }
@@ -379,6 +395,23 @@ void OutOfCoreRenderer::setStandIns(bool on)
     m_standIns = on;
 }
 
+void OutOfCoreRenderer::setProxies(bool ellipsoids, int perBlock)
+{
+    perBlock = validEllipsoidsPerBlock(perBlock);
+    if (ellipsoids == m_ellipsoids && perBlock == m_ellipsoidsPerBlock) return;
+    // Another number of them changes nothing while spheres are drawn.
+    m_rebuildScene |= ellipsoids || m_ellipsoids;  // done at the start of the next frame
+    m_ellipsoids = ellipsoids;
+    m_ellipsoidsPerBlock = perBlock;
+}
+
+void OutOfCoreRenderer::setLodArea(float area)
+{
+    if (area == m_lodArea) return;
+    m_lodArea = area;
+    resetTemporalState();  // the list to reuse was made with the other
+}
+
 void OutOfCoreRenderer::chooseDataDisk(const std::string& name)
 {
     m_diskMessage.clear();
@@ -415,7 +448,7 @@ void OutOfCoreRenderer::updatePrefetch(Camera& camera)
                 ? extrapolate(m_lastPose, pose, std::min(kFarFrames, std::tan(glm::radians(sideTurn)) / step))
                 : turned(pose, m_nextSide, sideTurn);
             request.sideBlocks = static_cast<std::size_t>(m_poolSlots) / 8;
-            request.lodAreaThreshold = OOC_DEFAULT_LOD_AREA_THRESHOLD;
+            request.lodAreaThreshold = m_lodArea;
             if (m_prefetch.request(request) && !turning) m_nextSide = (m_nextSide + 1) % 4;
         }
     }
@@ -574,7 +607,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
 
     nvtxRangePushA("Upload Constants");
     PF_PUSH_CUDA("Upload Constants");
-    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox), stream);
+    uploadOocRasterConstants(makeRasterConstants(camera, m_width, m_height, m_nearTiles, m_exactBox, m_gpu.ellipsoidFrame), stream);
     PF_POP();
     nvtxRangePop();
     launchClearVisibility(m_visibility.get(), m_width, m_height, stream);
@@ -582,7 +615,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
     if (drawSpheres) {
         updatePrefetch(camera);
         uploadOocConstants(makeCullConstants(camera, m_width, m_height, m_gpu, m_config, m_poolSlots,
-                                             m_visibilityThreshold), stream);
+                                             m_visibilityThreshold, m_lodArea), stream);
 
         // Exact comparison: at hundreds of frames per second a tolerance per frame would take
         // a slowly turning camera for a still one and never cull again.
@@ -711,8 +744,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         PF_PUSH_CUDA("Resolve");
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
         const DrawSource source = drawSource();
-        launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, m_gpu.lodAtoms.get(), m_gpu.lodInfo.get(),
-                         source.firstProxy, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+        launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, source.proxies, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
         // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
         m_streaming.markFrameEnd(stream);
@@ -817,11 +849,39 @@ std::vector<render::Param> OutOfCoreRenderer::params()
          [this] { return m_exactBox; }, [this](bool on) { m_exactBox = on; });
     flag("depth_first", "Mirar la profundidad antes del rayo", "Se salta el cálculo en los píxeles donde ya hay algo más cerca.",
          [this] { return m_depthFirst; }, [this](bool on) { setDepthFirst(on); });
-    flag("proxy_occlusion", "Descartar también los grupos lejanos", "No dibuja las esferas de los grupos lejanos que quedan tapados. Solo con Hi-Z en dos fases.",
+    flag("proxy_occlusion", "Descartar también los grupos lejanos", "No dibuja las formas de los grupos lejanos que quedan tapados. Solo con Hi-Z en dos fases.",
          [this] { return m_proxyOcclusion; }, [this](bool on) { setProxyOcclusion(on); })
         .enabled = [this] { return m_config.occlusionMethod == OocOcclusionMethod::HIZ_TWO_PHASE; };
-    flag("stand_ins", "Esfera mientras llega el bloque", "Dibuja una esfera en lugar de un bloque que todavía se está leyendo.",
+    flag("stand_ins", "Rellenar mientras llega el bloque", "Dibuja la forma aproximada de un bloque que todavía se está leyendo.",
          [this] { return m_standIns; }, [this](bool on) { setStandIns(on); });
+    Param proxies{"proxies", "Forma de los grupos lejanos",
+                  "Con qué se dibuja un grupo de átomos lejano o que todavía se está leyendo. Cambiarlo carga otra vez la escena.",
+                  std::string("ellipsoids")};
+    proxies.choices = {"ellipsoids", "spheres"};
+    proxies.choiceLabels = {"Elipsoides", "Una esfera por bloque"};
+    proxies.get = [this] { return std::string(m_ellipsoids ? "ellipsoids" : "spheres"); };
+    proxies.set = [this](const ParamValue& value) { setProxies(std::get<std::string>(value) == "ellipsoids", m_ellipsoidsPerBlock); };
+    proxies.slow = true;
+    list.push_back(proxies);
+    Param shapes{"ellipsoids_per_block", "Elipsoides por bloque",
+                 "1, 2, 4 u 8. Más siguen mejor la forma de la molécula y ocupan más memoria. Cambiarlo los calcula otra vez.",
+                 kMostEllipsoidsPerBlock};
+    shapes.get = [this] { return m_ellipsoidsPerBlock; };
+    shapes.set = [this](const ParamValue& value) { setProxies(m_ellipsoids, std::get<int>(value)); };
+    shapes.min = 1;
+    shapes.max = kMostEllipsoidsPerBlock;
+    shapes.slow = shapes.advanced = true;
+    shapes.enabled = [this] { return m_ellipsoids; };
+    list.push_back(shapes);
+    Param area{"lod_area", "Tamaño de un grupo lejano",
+               "Parte de la pantalla por debajo de la cual un grupo se dibuja con su forma aproximada y no átomo por átomo. 0: nunca.",
+               OOC_DEFAULT_LOD_AREA_THRESHOLD};
+    area.get = [this] { return m_lodArea; };
+    area.set = [this](const ParamValue& value) { setLodArea(std::get<float>(value)); };
+    area.min = 0.0;
+    area.max = 0.05;
+    area.advanced = true;
+    list.push_back(area);
     flag("stream_priorities", "Leer primero lo más cercano", "Pide al disco antes los bloques más cercanos a la cámara.",
          [this] { return m_streaming.priorities(); }, [this](bool on) { m_streaming.setPriorities(on); });
     Param together{"read_together", "Bloques por lectura", "Cuántos bloques vecinos en el disco puede traer una sola lectura. 1: de uno en uno.",

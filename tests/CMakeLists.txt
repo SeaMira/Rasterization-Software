@@ -76,6 +76,18 @@ add_unit_test(test_preprocess_parts
     ${SRC}/outofcore/block_file_io.cpp
 )
 
+add_unit_test(test_ellipsoids
+    test_ellipsoids.cpp
+    ${SRC}/outofcore/ellipsoids.cpp
+    ${SRC}/outofcore/preprocessor.cpp
+    ${SRC}/outofcore/octree_builder.cpp
+    ${SRC}/outofcore/color_table.cpp
+    ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_codec.cpp
+    ${SRC}/outofcore/block_file_io.cpp
+)
+target_include_directories(test_ellipsoids PRIVATE ${CMAKE_SOURCE_DIR}/kernels)
+
 add_unit_test(test_prefetch
     test_prefetch.cpp
     ${SRC}/outofcore/prefetch.cpp

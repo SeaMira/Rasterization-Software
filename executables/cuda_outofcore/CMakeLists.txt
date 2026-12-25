@@ -39,6 +39,7 @@ set(CUDA_OOC_SOURCES
     "${CMAKE_SOURCE_DIR}/src/outofcore/block_file_io.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/bvh_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/color_table.cpp"
+    "${CMAKE_SOURCE_DIR}/src/outofcore/ellipsoids.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/octree_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/prefetch.cpp"
     "${CMAKE_SOURCE_DIR}/src/outofcore/prefetch_worker.cpp"
