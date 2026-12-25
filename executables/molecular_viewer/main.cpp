@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -36,6 +37,24 @@ const char* option(int argc, char** argv, const char* name)
     return nullptr;
 }
 
+bool flag(int argc, char** argv, const char* name)
+{
+    return std::any_of(argv + 1, argv + argc, [&](const char* text) { return std::strcmp(text, name) == 0; });
+}
+
+/** Turns the phone on without the window, and writes the link. */
+void phoneFromConsole(viewer::App& app, int argc, char** argv)
+{
+    viewer::Phone& phone = app.phone();
+    phone.settings.onlyHere = flag(argc, argv, "--phone-only-here");
+    if (const char* port = option(argc, argv, "--phone-port")) phone.settings.port = std::stoi(port);
+    if (const char* minutes = option(argc, argv, "--phone-minutes")) phone.settings.keySeconds = 60.0 * std::stod(minutes);
+    phone.turnOn();
+    while (phone.state() == viewer::Phone::State::Starting && app.frame()) {}
+    if (phone.state() == viewer::Phone::State::On) std::cout << "[phone] " << phone.link() << std::endl;
+    else std::cerr << "[phone] " << phone.problem() << std::endl;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -66,6 +85,8 @@ int main(int argc, char** argv)
         }
         app.control().push(std::move(sets));
         if (test) return viewer::selfTest(app, test, argc, argv);
+        app.ignoreMeasurements = flag(argc, argv, "--ignore-measurements");
+        if (flag(argc, argv, "--phone")) phoneFromConsole(app, argc, argv);
         while (app.frame()) {}
         return 0;
     }

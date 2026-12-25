@@ -1,6 +1,7 @@
 #ifndef MOLECULAR_VIEWER_NAVIGATOR_H
 #define MOLECULAR_VIEWER_NAVIGATOR_H
 
+#include <algorithm>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -12,8 +13,8 @@ namespace viewer
 {
 
 /**
- * Moves the camera with gestures, not with keys or windows: the mouse uses it now and the
- * phone can make the same calls later. Speeds follow the distance to the point of interest.
+ * Moves the camera with gestures, not with keys or windows: the mouse and the phone
+ * make the same calls. Speeds follow the distance to the point of interest.
  */
 class Navigator
 {
@@ -31,15 +32,20 @@ public:
     void pan(float right, float up);
     /** Goes towards (> 0) or away from a point; 1 is a notch of the wheel. */
     void zoom(float steps, const glm::vec3& towards);
+    /** Divides the distance to a point by @p factor, so that it looks that many times bigger. */
+    void approach(float factor, const glm::vec3& towards);
     /** Flight: right, world up and forward, each -1..1. */
     void fly(const glm::vec3& direction, float seconds);
 
     /** Point the camera turns around, usually the surface under the pointer. */
     void setPivot(const glm::vec3& point) { m_pivot = point; }
     const glm::vec3& pivot() const { return m_pivot; }
+    /** Point of the plane of the pivot, for the places where there is nothing. @p place: 0..1 from the top left corner. */
+    glm::vec3 pointAt(glm::vec2 place, float aspect) const;
 
     /** Looks at a point from a distance; @p animate moves there in half a second. */
     void focus(const glm::vec3& point, float distance, bool animate = true);
+    void focus(const SelectionInfo& what) { focus(what.center, std::max(what.radius * 10.0f, 3.0f)); }
     void fitAll(const Bounds& bounds, bool animate = true);
     /** Keeps the current view for goBack(). focus() and fitAll() already do it when they animate. */
     void remember();

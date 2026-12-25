@@ -47,12 +47,17 @@ void Navigator::pan(float right, float up)
 
 void Navigator::zoom(float steps, const glm::vec3& towards)
 {
+    approach(std::pow(1.0f / 0.85f, steps), towards);
+}
+
+void Navigator::approach(float factor, const glm::vec3& towards)
+{
     m_time = 1.0f;
     const glm::vec3 offset = towards - m_camera.getPosition();
     const float length = glm::length(offset);
     if (length < 1e-4f) return;
-    // Each notch covers a fixed part of the way, so it slows down near the surface.
-    const float next = std::max(length * std::pow(0.85f, steps), 0.2f);
+    // A part of the way, so it slows down near the surface.
+    const float next = std::max(length / factor, 0.2f);
     m_camera.SetPosition(towards - offset * (next / length));
 }
 
@@ -64,6 +69,14 @@ void Navigator::fly(const glm::vec3& direction, float seconds)
                            direction.z * m_camera.getFront();
     const float speed = flySpeed * std::max(distance(), 2.0f);
     m_camera.SetPosition(m_camera.getPosition() + move * speed * std::min(seconds, 0.1f));
+}
+
+glm::vec3 Navigator::pointAt(glm::vec2 place, float aspect) const
+{
+    const float top = std::tan(glm::radians(m_camera.getFov()) * 0.5f);
+    const float x = (2.0f * place.x - 1.0f) * top * aspect, y = (1.0f - 2.0f * place.y) * top;
+    const float depth = std::max(glm::dot(m_pivot - m_camera.getPosition(), m_camera.getFront()), 0.5f);
+    return m_camera.getPosition() + depth * (m_camera.getFront() + x * m_camera.getRight() + y * m_camera.getUp());
 }
 
 void Navigator::setPose(const glm::vec3& position, const glm::vec3& target)

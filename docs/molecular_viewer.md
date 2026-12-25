@@ -50,6 +50,57 @@ molecular_viewer.exe --version ooc --set outofcore.occlusion_method=hiz --set vi
 A version declares its options in `Renderer::params()` (`include/render/param.h`): name, text, range or choices, and how to read
 and change it. Nothing else has to be written for a new one.
 
+## From the phone
+
+"Teléfono > Usar desde el teléfono…" shows a QR code. The phone needs a browser and [Tailscale](https://tailscale.com),
+with the same account as the computer; nothing else is installed. The page shows the image, moves the same camera and
+changes the same options.
+
+| Gesture | Effect |
+|---|---|
+| One finger | turn around the point that was touched |
+| Two fingers | move and zoom |
+| Tap, double tap | select an atom or bond, go to it. In an empty place: see everything |
+
+While something moves the phone gets small JPEG images that follow the speed of the network; when it stops, a complete one. The
+image has the shape of the phone while it has the control. Using the mouse on the image takes the control back, and the phone
+has a button to ask for it.
+
+From a console: `--phone` turns it on and writes the link; `--phone-minutes <n>` makes the link last longer than two minutes,
+`--phone-port <n>` changes the local port (8765) and `--phone-only-here` leaves Tailscale out, to try the page on the same computer.
+
+**Who may enter.** It is off until someone turns it on, and the status bar says so while it is on. The server listens only to `127.0.0.1`;
+`tailscale serve` brings the phone to it with HTTPS, on port 8443, only from the devices of the user's own network. The entry is
+removed when it is turned off. `Host` and `Origin` must be exactly the ones of the page. The key of the link works once; the phone
+keeps another one to come back after a cut, until the viewer closes or "Desconectar y olvidar" is pressed. One phone at a time.
+
+**What it may ask.** The options marked `Option::remote`, with a value that they accept; the commands `fit`, `back`, `undo`, `redo`, `play`,
+`deselect` and `dismiss`; and the scenes that the "Escena" panel lists, by their number. Never a path. The options that open scenes, reserve
+memory or write to the disk are only on the computer. Messages have at most 64 KB; 120 gestures and 5 orders per second.
+
+**Messages.** JSON texts through a WebSocket, except the images. The first one is `hello` (`protocol`, `key` or `device`) and the answer `welcome`.
+
+| From the phone | |
+|---|---|
+| `viewport`, `visible`, `control` | size in pixels; if someone looks at the page; ask for the control |
+| `gesture` | `n` (one for each time a finger comes or goes), `kind`, start, and all that was moved **since the start**, so a lost message does not matter |
+| `tap`, `set`, `command`, `open` | place; option and value; one of the list; number of the scene |
+| `seen` | bytes received, with which the computer measures the network |
+
+| From the computer | |
+|---|---|
+| `options`, `values` | the declaration of the options, and the values that changed |
+| `scenes`, `status`, `times`, `busy` | list to open; version, selection, control and errors; frames per second; a text while something takes long |
+| `ok`, `err` | answer to an order |
+| images | parts of at most 32 KB. Six little-endian integers go first: number, first byte, total bytes, last gesture it shows, size, and 1 if it is the complete one |
+
+`ping` and `pong` go both ways. The closing codes are 4001 (bad key), 4002 (another phone came) and 4003 (turned off).
+
+## While something is measured
+
+If the folder that `verification/run_one.ps1` uses as a lock exists, the viewer stops drawing, says so, and goes on when it is gone.
+`--ignore-measurements` turns this off.
+
 ## Code
 
 | File | What it does |
@@ -57,9 +108,10 @@ and change it. Nothing else has to be written for a new one.
 | `versions` | The list of versions and how to create each one. A new version is one more entry here. |
 | `session` | Scene, live version and image. `Session::wanted` holds what the user asks for, and `apply()` does it once at the start of a frame. If a version fails, the previous one comes back. Knows nothing of ImGui. |
 | `control` | The options of the viewer, the queue of orders, undo and the files. Any thread may leave an order; they are done at the start of a frame. |
-| `navigator` | Camera gestures (orbit, pan, zoom, fly). Knows nothing of the mouse, so that a phone can use it later. |
+| `navigator` | Camera gestures (orbit, pan, zoom, fly). The mouse and the phone make the same calls. |
 | `interface` | Panels and mouse. |
 | `app` | Window and loop. |
+| `phone/` | `phone`: what the phone asks and gets. `server`: web page, WebSocket, keys and limits. `images`: from the card to JPEG without stopping the drawing. `tailscale`: publishing. `message`: the JSON. `page.*`: the page, which goes inside the program. |
 | `self_test` | The checks below. |
 
 Only one version is alive at a time: the old one is destroyed before the new one is created. Its last image stays on
@@ -75,6 +127,13 @@ Needs the separate programs built. It compares every ordered pair of versions wi
 changes the size 200 times per version (40 in the two slowest), and clicks 25 points of the image comparing the selected
 atom with a search over every sphere. Then it changes every option of each version by text, undoes it, and checks that a file with
 the changes gives the same values and the same picture as the orders did. It also leaves pictures of the window. Exit code 0 means that everything passed.
+
+```powershell
+python tools/molecular_viewer/check_phone.py package_552k out/phone_552k
+```
+
+Talks to the server as an intruder would, and then uses the real page in Chrome with simulated fingers, through a network that it cuts and
+slows down. It needs Pillow and numpy, and does not use Tailscale.
 
 ## Limits
 

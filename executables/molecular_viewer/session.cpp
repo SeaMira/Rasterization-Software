@@ -300,6 +300,11 @@ void Session::apply()
         wanted.width = wanted.fixedWidth;
         wanted.height = wanted.fixedHeight;
     }
+    if (wanted.guestWidth > 0 && wanted.guestHeight > 0)
+    {
+        wanted.width = wanted.guestWidth;
+        wanted.height = wanted.guestHeight;
+    }
     wanted.width = std::clamp(wanted.width, 16, 8192);
     wanted.height = std::clamp(wanted.height, 16, 8192);
     if (m_reopen) openNextScene();
@@ -380,7 +385,8 @@ void Session::render(Camera& camera)
 
     render::PostEffects::Params& effects = wanted.effects;
     const bool effectsOn = effects.ambientOcclusion || effects.outlines;
-    wanted.options.auxiliaryTargets = effectsOn || m_pickPixel.has_value();
+    const bool asked = std::any_of(m_questions.begin(), m_questions.end(), [](const Question& q) { return q.asked.has_value(); });
+    wanted.options.auxiliaryTargets = effectsOn || asked;
 
     auto waitForGpu = [&] {
         if (!measureGpu) return;
@@ -425,39 +431,47 @@ void Session::render(Camera& camera)
     glDisable(GL_SCISSOR_TEST);
     glBlitNamedFramebuffer(source, m_outputFramebuffer, 0, 0, m_width, m_height, 0, 0, m_width, m_height,
                            GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (m_pickPixel) readPick(camera, targets);
+    for (Question& question : m_questions)
+    {
+        if (!question.asked) continue;
+        question.answer = readPick(question.asked->pixel, question.asked->reach, camera, targets);
+        question.asked.reset();
+    }
 }
 
-void Session::readPick(Camera& camera, const render::RenderTargets& targets)
+Pick Session::readPick(glm::ivec2 pixel, int reach, Camera& camera, const render::RenderTargets& targets)
 {
     Pick pick;
-    pick.pixel = *m_pickPixel;
-    m_pickPixel.reset();
-    const bool inside = pick.pixel.x >= 0 && pick.pixel.y >= 0 && pick.pixel.x < m_width && pick.pixel.y < m_height;
-    if (inside && targets.entityId && targets.viewDepth)
-    {
-        float depth = 0.0f;
-        glGetTextureSubImage(targets.entityId, 0, pick.pixel.x, pick.pixel.y, 0, 1, 1, 1, GL_RED_INTEGER,
-                             GL_UNSIGNED_INT, sizeof pick.entity, &pick.entity);
-        glGetTextureSubImage(targets.viewDepth, 0, pick.pixel.x, pick.pixel.y, 0, 1, 1, 1, GL_RED, GL_FLOAT,
-                             sizeof depth, &depth);
-        if (pick.entity != render::NO_ENTITY)
-        {
-            const float top = std::tan(glm::radians(camera.getFov()) * 0.5f);
-            const float x = (2.0f * (pick.pixel.x + 0.5f) / m_width - 1.0f) * top * m_width / m_height;
-            const float y = (2.0f * (pick.pixel.y + 0.5f) / m_height - 1.0f) * top;
-            pick.position =
-                camera.getPosition() + depth * (camera.getFront() + x * camera.getRight() + y * camera.getUp());
-            pick.hit = true;
-        }
-    }
-    m_pick = pick;
-}
+    pick.pixel = pixel;
+    const bool inside = pixel.x >= 0 && pixel.y >= 0 && pixel.x < m_width && pixel.y < m_height;
+    if (!inside || !targets.entityId || !targets.viewDepth) return pick;
 
-std::optional<Pick> Session::takePick()
-{
-    std::optional<Pick> pick;
-    pick.swap(m_pick);
+    const glm::ivec2 low = glm::max(pixel - reach, glm::ivec2(0));
+    const glm::ivec2 size = glm::min(pixel + reach, glm::ivec2(m_width, m_height) - 1) - low + 1;
+    std::vector<GLuint> entities(static_cast<size_t>(size.x) * size.y);
+    glGetTextureSubImage(targets.entityId, 0, low.x, low.y, 0, size.x, size.y, 1, GL_RED_INTEGER, GL_UNSIGNED_INT,
+                         static_cast<GLsizei>(entities.size() * sizeof(GLuint)), entities.data());
+    int nearest = std::numeric_limits<int>::max();
+    for (size_t i = 0; i < entities.size(); ++i)
+    {
+        if (entities[i] == render::NO_ENTITY) continue;
+        const glm::ivec2 here = low + glm::ivec2(static_cast<int>(i) % size.x, static_cast<int>(i) / size.x);
+        const glm::ivec2 away = here - pixel;
+        const int distance = away.x * away.x + away.y * away.y;
+        if (distance >= nearest) continue;
+        nearest = distance;
+        pick.pixel = here;
+        pick.entity = entities[i];
+    }
+    if (pick.entity == render::NO_ENTITY) return pick;
+
+    float depth = 0.0f;
+    glGetTextureSubImage(targets.viewDepth, 0, pick.pixel.x, pick.pixel.y, 0, 1, 1, 1, GL_RED, GL_FLOAT, sizeof depth, &depth);
+    const float top = std::tan(glm::radians(camera.getFov()) * 0.5f);
+    const float x = (2.0f * (pick.pixel.x + 0.5f) / m_width - 1.0f) * top * m_width / m_height;
+    const float y = (2.0f * (pick.pixel.y + 0.5f) / m_height - 1.0f) * top;
+    pick.position = camera.getPosition() + depth * (camera.getFront() + x * camera.getRight() + y * camera.getUp());
+    pick.hit = true;
     return pick;
 }
 

@@ -1,0 +1,73 @@
+check,ok,value
+viewer.starts,1,
+page.own_address,1,
+page.other_host,1,403
+page.other_files,1,404
+socket.other_origin,1,403
+socket.no_origin,1,403
+socket.other_port,1,403
+socket.other_host,1,403
+enter.wrong_key,1,4001
+enter.empty_key,1,4001
+enter.good_key,1,
+enter.used_key,1,4001
+options.offered,1,15 options
+set.out_of_range,1,Ángulo de visión: se esperaba un número entre 10 y 100
+set.not_a_number,1,Ángulo de visión: no es un número
+set.a_text,1,Ángulo de visión: se esperaba un número
+set.bad_choice,1,"Versión: se esperaba uno de estos: hybrid, std, optix, ooc, fst, snd, seq"
+set.unknown,1,Esa opción no se cambia desde el teléfono.
+set.a_path,1,Esa opción no se cambia desde el teléfono.
+set.a_folder,1,Esa opción no se cambia desde el teléfono.
+set.copies,1,Esa opción no se cambia desde el teléfono.
+set.block_memory,1,Esa opción no se cambia desde el teléfono.
+order.unknown_order,1,orden desconocida
+order.unknown_command,1,orden desconocida
+order.scene_out_of_list,1,scene fuera de rango
+order.scene_as_path,1,scene fuera de rango
+order.tap_outside,1,x fuera de rango
+set.good,1,
+set.good_arrives,1,{'camera.fov': '50'}
+limit.orders,1,20 of 60 accepted
+enter.known_device,1,the other one: 4002
+limit.wrong_messages,1,1008
+limit.long_message,1,1009
+limit.silence,1,8.2 s
+alive.after_all,1,
+page.connects,1,
+page.key_leaves_address,1,
+image.size_of_phone,1,"[1081, 2401, 1081, 2401]"
+image.has_something,1,deviation 119.1
+gesture.turn,1,13.9% different
+gesture.delay,1,"median 30 ms, n 57"
+gesture.pinch,1,25.2% different
+gesture.move,1,31.8% different
+button.see_all,1,21.9% different
+button.previous_view,1,0.02% different from before
+tap.selects,1,Enlace 126 | Une los átomos 108 (Carbon) y 113 (Oxygen) | Largo: 1.42
+double_tap.goes,1,"34.2% different, something in the middle"
+button.deselect,1,
+sheet.image_beside,1,"[1081, 1191]"
+option.box,1,false -> true
+option.undo,1,
+option.bar,1,78.58
+version.std,1,"0.0 s, 15 options"
+version.hybrid,1,"0.1 s, 15 options"
+version.optix,1,"0.1 s, 15 options"
+version.fst,1,"0.1 s, 14 options"
+version.ooc,1,"0.0 s, 25 options"
+version.std,1,"0.1 s, 15 options"
+phone.turned,1,
+network.fast,1,"41 ms median, 59 images/s, level 6 of 6, 1081 × 2401"
+network.10_mbps,1,"38 ms median, 59 images/s, level 2 of 6, 378 × 840"
+network.2_mbps,1,"253 ms median, 30 images/s, level 1 of 6, 270 × 600"
+network.cut_is_told,1,
+network.comes_back_alone,1,0.0 s
+network.works_after,1,
+hidden.no_images,1,
+hidden.comes_back,1,
+computer.pace,1,63 frames/s
+page.no_errors,1,[]
+viewer.no_api_errors,1,
+enter.old_key,1,4001
+measurement.viewer_waits,1,Otro programa está midiendo tiempos en esta tarjeta. El visor espera para no alterar los resultados.
