@@ -40,6 +40,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [33](33-caja-exacta-y-profundidad.md) | Out-of-core: probar menos píxeles por esfera | hecho, [PR #47](https://github.com/SeaMira/Rasterization-Software/pull/47) |
 | [34](34-control-desde-el-telefono.md) | El visor desde el teléfono: gestos, opciones y una imagen que sigue a la red | hecho; falta probarlo en un teléfono real |
 | [36](36-bloques-comprimidos.md) | Out-of-core: bloques de 4 KB y lecturas de varios bloques, casi cuatro veces menos huecos | hecho, [PR #51](https://github.com/SeaMira/Rasterization-Software/pull/51) |
+| [37](37-formula-rayo-esfera.md) | Una fórmula rayo-esfera que no pierde decimales lejos de la cámara | hecho; falta medir en la tarjeta |
 
 ## Cómo leer las entradas
 

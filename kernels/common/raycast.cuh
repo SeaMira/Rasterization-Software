@@ -116,18 +116,27 @@ RC_HD float effectiveCylinderRadius(const RayCamera& cam, const glm::vec3& pa,
 
 // ─────────── Intersections ───────────
 
-/** Ray / sphere. rd must be unit length. */
+/**
+ * Ray / sphere. rd must be unit length.
+ *
+ * The usual discriminant, b*b - (dot(oc, oc) - r*r), subtracts two numbers of the size of the
+ * squared distance: far from the camera the float has no digits left for r*r, and edge pixels
+ * flip. Here the distance from the center to the ray is computed first, as a vector of the size
+ * of the sphere, and compared with the radius (Haines et al., "Precision Improvements for
+ * Ray/Sphere Intersection", Ray Tracing Gems, 2019). The normal is built from it for the same reason.
+ */
 RC_HD Hit intersectSphere(const glm::vec3& ro, const glm::vec3& rd,
                           const glm::vec3& center, float radius)
 {
     const glm::vec3 oc = ro - center;
     const float b = glm::dot(oc, rd);
-    const float c = glm::dot(oc, oc) - radius * radius;
-    const float h = b * b - c;
+    const glm::vec3 closest = oc - b * rd;  // from the center to the nearest point of the ray
+    const float h = radius * radius - glm::dot(closest, closest);
+    const float half = sqrtf(fmaxf(h, 0.0f));
 
     Hit hit;
-    hit.t = -b - sqrtf(fmaxf(h, 0.0f));
-    hit.normal = oc + hit.t * rd;
+    hit.t = -b - half;
+    hit.normal = closest - half * rd;
     hit.valid = h >= 0.0f && hit.t > 0.0f;
     return hit;
 }
