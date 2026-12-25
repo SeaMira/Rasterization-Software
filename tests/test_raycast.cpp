@@ -49,6 +49,25 @@ TEST_CASE("sphere: a miss and a sphere behind the origin are invalid")
     CHECK_FALSE(rc::intersectSphere({0, 0, 5}, kForward, {0, 0, 10}, 1.0f).valid);
 }
 
+TEST_CASE("sphere: the edge is right far from the camera")
+{
+    // An atom at 20000: rays that pass just inside and just outside of its edge. The squared distance
+    // is 4e8, where a float steps by 32, more than the squared radius.
+    const glm::vec3 center(3000, -4000, -19365);
+    const float radius = 1.7f;
+    const glm::vec3 toCenter = glm::normalize(center);
+    const glm::vec3 side = glm::normalize(glm::cross(toCenter, glm::vec3(0, 1, 0)));
+    const glm::vec3 other = glm::cross(side, toCenter);
+    for (int i = 0; i < 64; i++) {
+        const float angle = 0.0981748f * static_cast<float>(i);
+        const glm::vec3 out = std::cos(angle) * side + std::sin(angle) * other;
+        const rc::Hit in = rc::intersectSphere(glm::vec3(0), glm::normalize(center + 0.99f * radius * out), center, radius);
+        CHECK(in.valid);
+        CHECK(glm::length(in.normal) == doctest::Approx(radius).epsilon(0.005));
+        CHECK_FALSE(rc::intersectSphere(glm::vec3(0), glm::normalize(center + 1.01f * radius * out), center, radius).valid);
+    }
+}
+
 TEST_CASE("cylinder side: hit from the side, normal points away from the axis")
 {
     // Axis along +y from -1 to 1, radius 0.5.

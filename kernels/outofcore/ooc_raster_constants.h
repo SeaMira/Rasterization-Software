@@ -30,10 +30,10 @@ constexpr int OOC_NEAR_TILE = 16;
 
 /**
  * Pixels added to each side of a sphere to keep only the pixels whose center can be inside: a pixel
- * belongs to a sphere when its center does, half a pixel inside its border. The rest is for rounding: the
- * ray subtracts two squared distances, so near the border of a sphere of about a pixel it is wrong by some
- * ulp / pxScale^2 pixels (pxScale: size of a pixel at distance 1), whatever the distance. 3.5 of them keep
- * every hit and 2.5 lose about one in a thousand (test_raycast), which are pixels that the sphere does not reach.
+ * belongs to a sphere when its center does, half a pixel inside its border. The rest is for rounding. It was
+ * measured (test_raycast) when the ray subtracted two squared distances, which near the border of a sphere of about
+ * a pixel is wrong by some ulp / pxScale^2 pixels (pxScale: size of a pixel at distance 1), whatever the distance.
+ * intersectSphere() is more exact since then, so this has room to spare; it could be made smaller.
  */
 inline float oocExactBoxPad(float pxScale)
 {
