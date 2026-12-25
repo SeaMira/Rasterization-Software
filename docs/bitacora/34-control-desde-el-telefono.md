@@ -1,6 +1,6 @@
 # 34. El visor desde el teléfono
 
-**Fecha:** 23 de diciembre de 2026. **Estado:** hecho (fase 4 de la propuesta de interfaz); **falta usarlo en un teléfono real**.
+**Fecha:** 23 de diciembre de 2026. **Estado:** hecho (fase 4 de la propuesta de interfaz) y **probado en un teléfono real** el 25 de diciembre.
 Números **medidos**, salvo donde se dice otra cosa. **Equipo:** RTX 5070 Ti, Windows 10.
 
 ![Inicio, un enlace elegido y dos pestañas de opciones](34-material/celular.png)
@@ -70,6 +70,12 @@ publicado. La entrada que ya usaba otro programa quedó igual. El código QR se 
 
 El visor completo (`check.py`) también pasa, en las siete versiones y las dos escenas.
 
+## En un teléfono real (25 de diciembre)
+
+Poco X5 5G con Chrome, por la Wi-Fi de casa y Tailscale con conexión directa. La persona que lo usó dijo que todas las pruebas funcionaron, que la imagen
+sigue bien al dedo, que ningún gesto va al revés ni a mala velocidad y que todo se lee bien. Durante la prueba cambió a OptiX y abrió otra molécula, sin
+errores en el registro. **No se midieron tiempos**, y no se probó con datos móviles.
+
 ## Lo que falló o cambió en el camino
 
 * **El visor dibujaba 1.957 cuadros por segundo sin que nadie lo mirara.** Windows no espera a la pantalla si la ventana no se ve. Ahora el
@@ -88,7 +94,7 @@ tarjeta, así que para una medición limpia conviene cerrarlo.
 
 ## Límites
 
-* **No se usó en un teléfono real**, ni con Wi-Fi, ni en un iPhone. Es lo primero que falta.
+* Un solo teléfono y una sola red. No se probó en un iPhone.
 * Recuperar el control con el mouse no tiene prueba automática.
 * No hay vuelo con joystick ni lista de vistas guardadas en el teléfono.
 * Al cerrar el visor, el teléfono necesita un código nuevo.

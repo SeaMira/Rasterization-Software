@@ -27,7 +27,7 @@ using httplib::ws::CloseStatus;
 // Reasons that the page understands, in the range that WebSocket leaves to the programs.
 constexpr int kBadKey = 4001, kReplaced = 4002, kStopped = 4003;
 
-constexpr int kProtocol = 1;
+constexpr int kProtocol = 2;
 constexpr size_t kPart = 32 * 1024;  // of an image, so that a text never waits long
 constexpr size_t kMaxMessage = 64 * 1024;
 constexpr size_t kMaxWaiting = 2000;
@@ -245,7 +245,7 @@ struct PhoneServer::State
                 {
                     if (gestures.allow(lastWord)) leave(mine, std::move(message));
                 }
-                else if (type == "viewport" || type == "visible" || type == "control")
+                else if (type == "viewport" || type == "visible" || type == "control" || type == "watch")
                 {
                     if (others.allow(lastWord)) leave(mine, std::move(message));
                 }
@@ -357,6 +357,7 @@ struct PhoneServer::State
         put(out, sending.image.gesture);
         put(out, static_cast<uint32_t>(sending.image.width) | static_cast<uint32_t>(sending.image.height) << 16);
         put(out, sending.image.sharp ? 1 : 0);
+        put(out, sending.image.time);
         out.append(jpeg, sending.sent, part);
         sending.sent += part;
         to.sentBytes += part;
@@ -523,6 +524,15 @@ void PhoneServer::send(PhoneImage image)
     if (!m_state->client) return;
     m_state->client->next = std::move(image);
     m_state->wake.notify_all();
+}
+
+void PhoneServer::dropSharp()
+{
+    std::lock_guard lock(m_state->mutex);
+    Client* client = m_state->client.get();
+    if (!client) return;
+    if (client->current && client->current->image.sharp) client->current.reset();
+    if (client->next && client->next->sharp) client->next.reset();
 }
 
 PhoneDelivery PhoneServer::delivery()

@@ -31,6 +31,7 @@ public:
         bool sharp = false;
         bool onlyIfChanged = false; ///< Forget it if it looks like the last sharp one.
         uint32_t gesture = 0;
+        uint32_t time = 0;
         size_t window = 0;
     };
 

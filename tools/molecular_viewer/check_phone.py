@@ -6,7 +6,7 @@ First it talks to the server as an intruder and as a wrong program would. Then i
 the size of a phone and simulated fingers, through a network that it can cut or slow down. Everything stays in this
 computer: Tailscale is not used. Needs Chrome or Edge, Pillow and numpy. Holds the GPU lock while it runs.
 """
-import argparse, base64, csv, io, json, os, queue, re, shutil, socket, statistics, struct, subprocess, tempfile, threading, time
+import argparse, base64, collections, csv, io, json, os, queue, random, re, shutil, socket, statistics, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.request
 from pathlib import Path
 
@@ -167,10 +167,69 @@ class Network:
                 pass
 
 
+class VideoWire:
+    """The same for the packets of the video: they are lost instead of waiting. The page is told to call here."""
+
+    def __init__(self):
+        self.cut, self.rate, self.loss, self.target = False, 0.0, 0.0, None
+        self.near, self.far = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+        for link in (self.near, self.far):
+            link.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 22)
+            link.bind(("127.0.0.1", 0))
+        self.browser, self.queue, self.free = None, collections.deque(), 0.0
+        for work in (self.up, self.down, self.leave):
+            threading.Thread(target=work, daemon=True).start()
+
+    def attach(self, page):
+        """Makes the call of the video again, through here."""
+        page.js("send({type: 'video', value: false})")
+        page.js("(() => { hangUp(); const real = handlers.offer; handlers.offer = message => {"
+                "window.wirePort = Number(message.sdp.match(/a=candidate:\\S+ 1 UDP \\d+ \\S+ (\\d+)/i)[1]);"
+                f"message.sdp = message.sdp.replaceAll(` ${{wirePort}} typ`, ' {self.near.getsockname()[1]} typ'); real(message); }}; }})()")
+        time.sleep(0.5)
+        page.js("send({type: 'video', value: true})")
+
+    def follow(self, page):
+        port = page.js("window.wirePort")
+        self.target = ("127.0.0.1", port) if port else None
+
+    def up(self):
+        while True:
+            try:
+                data, self.browser = self.near.recvfrom(4096)
+                if self.target and not self.cut:
+                    self.far.sendto(data, self.target)
+            except OSError:  # Windows tells here that nobody listens
+                continue
+
+    def down(self):
+        while True:
+            try:
+                data = self.far.recv(4096)
+            except OSError:
+                continue
+            now = time.perf_counter()
+            if self.cut or random.random() < self.loss:
+                continue
+            if self.rate:
+                if self.free > now + 0.25:  # the memory of a router, that is full
+                    continue
+                self.free = max(self.free, now) + len(data) * 8 / self.rate
+                self.queue.append((self.free, data))
+            elif self.browser:
+                self.near.sendto(data, self.browser)
+
+    def leave(self):
+        while True:
+            while self.queue and self.queue[0][0] <= time.perf_counter():
+                self.near.sendto(self.queue.popleft()[1], self.browser)
+            time.sleep(0.001)
+
+
 class Viewer:
     def __init__(self, build, args, log):
         self.lines, self.log = [], open(log, "w", encoding="utf8", errors="replace")
-        self.process = subprocess.Popen([str(build / "bin/molecular_viewer/molecular_viewer.exe"), "--phone", "--phone-only-here", "--phone-port",
+        self.process = subprocess.Popen([str(build / "bin/molecular_viewer/molecular_viewer.exe"), "--phone", "--phone-only-here", "--minimized", "--phone-port",
                                          str(PORT), *args], cwd=build, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self.read, daemon=True).start()
         self.link = wait(lambda: next((l.split()[1] for l in self.lines if l.startswith("[phone] http")), None), 120)
@@ -192,7 +251,7 @@ class Viewer:
 
 def enter(key="", device=""):
     link = Socket(PORT, origin=f"http://127.0.0.1:{PORT}")
-    link.send({"type": "hello", "protocol": 1, "key": key, "device": device})
+    link.send({"type": "hello", "protocol": 2, "key": key, "device": device})
     return link, link.next("welcome", 4)
 
 
@@ -238,10 +297,20 @@ def intruder(viewer):
     time.sleep(3)
     for name, message in (("unknown_order", {"type": "run", "id": "x"}), ("unknown_command", {"type": "command", "id": "quit"}),
                           ("scene_out_of_list", {"type": "open", "scene": 9999}), ("scene_as_path", {"type": "open", "scene": "C:/x.pdb"}),
-                          ("tap_outside", {"type": "tap", "x": 5, "y": 0, "twice": False})):
+                          ("tap_outside", {"type": "tap", "x": 5, "y": 0, "twice": False}),
+                          ("watch_not_a_number", {"type": "watch", "received": "x", "lost": 0, "frames": 0})):
         first.send(message)
         answer = first.next("err", 3)
         check("order." + name, answer, answer and answer["text"])
+    first.send({"type": "video", "value": True})
+    offer = first.next("offer", 5)
+    listens = re.findall(r"a=candidate:\S+ 1 UDP \d+ (\S+) \d+ typ (\w+)", offer["sdp"], re.I) if offer else []
+    check("video.only_this_address", listens == [("127.0.0.1", "host")], listens)
+    for name, sdp in (("nonsense", "hello"), ("too_long", "v=0\r\n" + "a=x\r\n" * 7000)):
+        first.send({"type": "answer", "sdp": sdp})
+        answer = first.next("err", 3)
+        check("video.answer_" + name, answer, answer and answer["text"])
+    first.send({"type": "video", "value": False})
     first.send({"type": "set", "id": "camera.fov", "value": "50"})
     check("set.good", first.next("ok", 3, id="camera.fov"))
     changed = first.next("values", 3)
@@ -383,7 +452,67 @@ def different(a, b):
     return 1.0 if a.shape != b.shape else float((np.abs(a - b).max(2) > 24).mean())
 
 
-def person(page, network, versions):
+def moving(page, name, limit, seconds=4.0, settle=0.0):
+    """Moves a finger and says how long the images took to follow it."""
+    middle = (WIDTH / 2, HEIGHT / 2)
+    if settle:
+        page.drag([middle], [(middle[0] + 150, middle[1])], settle, int(settle * 40))
+    page.js("numbers.delay.length = 0; window.first = numbers.total; window.since = performance.now()")
+    page.drag([middle], [(middle[0] - 150, middle[1])], seconds, int(seconds * 40))
+    delay, count = page.js("numbers.delay"), page.js("(numbers.total - first) / ((performance.now() - since) / 1000)")
+    how = "video" if page.js("numbers.video") else f"images, level {page.js('numbers.level') + 1} of 6"
+    late = sorted(delay)[int(len(delay) * 0.95)] if delay else 0
+    check(name, delay and statistics.median(delay) < limit,
+          f"{statistics.median(delay or [0]):.0f} ms median, {late:.0f} ms p95, {count:.0f} images/s, {how}, {page.js('numbers.size')}")
+    return count
+
+
+def live(page, wire):
+    """The video, through a network that loses packets instead of making them wait."""
+    talking = "!!call && call.connectionState === 'connected' && numbers.video"
+    page.press("#fit")
+    time.sleep(1)
+    wire.attach(page)
+    if not check("video.connects", wait(lambda: (wire.follow(page), page.js(talking))[1], 15)):
+        return
+    middle = (WIDTH / 2, HEIGHT / 2)
+    page.drag([middle], [(middle[0] + 100, middle[1])], 6.0, 240)
+    still = page.image()
+    page.touch("Start", middle)
+    page.touch("Move", (middle[0] + 20, middle[1]))
+    for i in range(20):
+        page.touch("Move", (middle[0] + 20 + i % 2 * 0.5, middle[1]))
+        time.sleep(0.03)
+    check("video.shows_what_moves", page.js("canvas.classList.contains('clear')"), page.js("numbers.size"))
+    video = np.asarray(page.picture("10_video")).astype(int)
+    page.touch("End")
+    # The corner is background, and it must have the same color in both ways.
+    corner = [np.median(image[image.shape[0] * 3 // 4 - 10:image.shape[0] * 3 // 4 + 10, 4:24].reshape(-1, 3), 0) for image in (still, video)]
+    check("video.same_colors", np.abs(corner[0] - corner[1]).max() <= 6, [list(map(int, c)) for c in corner])
+    after = page.image()
+    check("video.complete_image_after", after is not None and not page.js("canvas.classList.contains('clear')"))
+
+    view = page.js("status.back")
+    page.js("for (const id of ['back', 'fit']) channel.send(JSON.stringify({type: 'command', id})); channel.send('x'.repeat(5000)); channel.send('{')")
+    time.sleep(0.5)
+    check("video.channel_only_gestures", different(after, page.image()) < 0.002 and page.js("status.back") == view)
+
+    for name, rate, loss, limit in (("free", 0, 0, 100), ("20_mbps", 20e6, 0, 150), ("10_mbps", 10e6, 0, 150), ("2_mbps", 2e6, 0, 300),
+                                    ("loses_3_percent", 0, 0.03, 150)):
+        wire.rate, wire.loss = rate, loss
+        moving(page, "video." + name, limit, 5.0, 8.0)
+    wire.rate = wire.loss = 0
+    # Its packets do not pass, but the page does.
+    wire.cut = True
+    page.drag([middle], [(middle[0] + 150, middle[1])], 5.0, 200)
+    check("video.cut_goes_to_images", not page.js("numbers.video"))
+    moving(page, "video.images_instead", 150)
+    wire.cut = False
+    check("video.comes_back", wait(lambda: (wire.follow(page), page.js(talking))[1], 30))
+    moving(page, "video.works_after", 100, 4.0, 2.0)
+
+
+def person(page, network, versions, wire=None):
     connected = "status.control === true && !!shown"
     if not check("page.connects", wait(lambda: page.js(connected), 30)):
         return
@@ -441,7 +570,7 @@ def person(page, network, versions):
     page.picture("3_ir_al_atomo")
     # Beside the middle, in case that the version draws the mark there.
     center = after[after.shape[0] // 2 - 20:after.shape[0] // 2 + 20, after.shape[1] // 2 - 20:after.shape[1] // 2 + 20]
-    check("double_tap.goes", different(before, after) > 0.02 and (np.abs(center - after[2, 2]).max(2) > 30).mean() > 0.9,
+    check("double_tap.goes", different(before, after) > 0.02 and (np.abs(center - background).max(2) > 30).mean() > 0.9,
           f"{different(before, after):.1%} different, something in the middle")
     if page.js("!document.querySelector('#selection').hidden"):
         page.press("#deselect")
@@ -497,22 +626,25 @@ def person(page, network, versions):
     # A slow network
     page.press("#fit")
     time.sleep(1)
-    for name, rate in (("fast", 0), ("10_mbps", 10e6), ("2_mbps", 2e6)):
-        network.rate = rate
-        page.drag([middle], [(middle[0] + 150, middle[1])], 6.0, 240)
-        page.js("numbers.delay.length = 0; window.first = shownImage; window.since = performance.now()")
-        page.drag([middle], [(middle[0] - 150, middle[1])], 4.0, 160)
-        delay, count = page.js("numbers.delay"), page.js("(shownImage - first) / ((performance.now() - since) / 1000)")
-        check("network." + name, delay and statistics.median(delay) < (150 if name != "2_mbps" else 600),
-              f"{statistics.median(delay):.0f} ms median, {count:.0f} images/s, level {page.js('numbers.level') + 1} of 6, {page.js('numbers.size')}")
-    network.rate = 0
+    if wire:
+        live(page, wire)
+    else:
+        check("images.no_video", not page.js("numbers.video || !!call"))
+        for name, rate, limit in (("free", 0, 150), ("10_mbps", 10e6, 150), ("2_mbps", 2e6, 600)):
+            network.rate = rate
+            moving(page, "images." + name, limit, 5.0, 8.0)
+        network.rate = 0
 
     # The Wi-Fi goes and comes back
     network.cut = True
+    if wire:
+        wire.cut = True
     told = wait(lambda: page.js("!document.querySelector('#message').hidden"), 12)
     page.picture("9_sin_red")
     time.sleep(4)
     network.cut = False
+    if wire:
+        wire.cut = False
     back = time.time()
     check("network.cut_is_told", told)
     check("network.comes_back_alone", wait(lambda: page.js("!!socket && socket.readyState === 1 && document.querySelector('#message').hidden"), 20), f"{time.time() - back:.1f} s")
@@ -528,7 +660,7 @@ def person(page, network, versions):
     check("hidden.no_images", page.js("shownImage") == count)
     page.js("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
     check("hidden.comes_back", wait(lambda: page.js("shownImage") > count, 5))
-    check("computer.pace", 20 < page.js("numbers.fps") < 260, f"{page.js('numbers.fps')} frames/s")
+    check("computer.pace", wait(lambda: 20 < page.js("numbers.fps") < 260, 5), f"{page.js('numbers.fps')} frames/s")
     check("page.no_errors", not page.errors, page.errors[:2])
 
 
@@ -559,12 +691,21 @@ def main():
         check("viewer.starts", viewer.link)
         device = intruder(viewer)
         network = Network()
-        page = Page(f"http://127.0.0.1:{NETWORK}/", device, out)
-        person(page, network, a.versions.split(","))
-        page.end()
-        page = None
-        check("viewer.no_api_errors", not any("Error de " in line for line in viewer.lines))
-        viewer.end()
+        for video in (True, False):  # the images have to work alone where there can be no video
+            print("--- with video" if video else "--- only images", flush=True)
+            if not video:
+                viewer = Viewer(build, [*config, "--phone-no-video", "--ignore-measurements"], out / "viewer_images.log")
+                link, welcome = enter(viewer.key())
+                device = welcome["device"]
+                link.close()
+            folder = out / ("video" if video else "images")
+            folder.mkdir(exist_ok=True)
+            page = Page(f"http://127.0.0.1:{NETWORK}/", device, folder)
+            person(page, network, a.versions.split(",") if video else ["hybrid"], VideoWire() if video else None)
+            page.end()
+            page = None
+            check("viewer.no_api_errors", not any("Error de " in line for line in viewer.lines))
+            viewer.end()
 
         # A link that nobody used in time, and the lock of a measurement.
         viewer = Viewer(build, [*config, "--phone-minutes", "0.03", "--ignore-measurements"], out / "viewer_key.log")

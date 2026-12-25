@@ -18,12 +18,15 @@ add_executable(molecular_viewer
     self_test.cpp
     session.cpp
     versions.cpp
+    phone/call.cpp
     phone/images.cpp
     phone/message.cpp
     phone/phone.cpp
+    phone/rate.cpp
     phone/server.cpp
     phone/tailscale.cpp
     phone/tailscale_status.cpp
+    phone/video.cpp
     ${EXE}/standard/gpu_cull/standard_renderer.cpp
     ${EXE}/fst_parallel/gpu_cull/fst_gpu_cylinders_renderer.cpp
     ${EXE}/snd_parallel/gpu_cull/snd_renderer.cpp
@@ -67,6 +70,24 @@ target_sources(molecular_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/page.cpp ${P
 target_include_directories(molecular_viewer SYSTEM PRIVATE ${PHONE_LIBRARIES})
 if(WIN32)
     target_link_libraries(molecular_viewer PRIVATE ws2_32 windowscodecs ole32 oleaut32)
+endif()
+
+# The live video: WebRTC (libdatachannel, MPL-2.0, used as its own DLL without changes) and the header of NVENC (MIT).
+# The encoder itself comes with the driver of the card. Without CUDA or out of Windows the phone gets JPEG images.
+if(WIN32 AND BUILD_CUDA_VERSION)
+    set(RTC libdatachannel-v0.25.0-windows-x64)
+    viewer_download(${RTC}.zip https://github.com/paullouisageneau/libdatachannel/releases/download/v0.25.0/${RTC}.zip
+        9b7b0bc1446af329290adccde2bc17034991b09ec23321e64115ac8fd9330e52)
+    viewer_download(nvEncodeAPI.h https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.0.19.0/include/ffnvcodec/nvEncodeAPI.h
+        4fe4094541ef0f8a13249d97a8692dc5f835a6e9dd42eeadb3e2f7321d54dc7e)
+    if(NOT EXISTS ${PHONE_LIBRARIES}/${RTC})
+        file(ARCHIVE_EXTRACT INPUT ${PHONE_LIBRARIES}/${RTC}.zip DESTINATION ${PHONE_LIBRARIES})
+    endif()
+    target_compile_definitions(molecular_viewer PRIVATE VIEWER_WITH_VIDEO)
+    target_include_directories(molecular_viewer SYSTEM PRIVATE ${PHONE_LIBRARIES}/${RTC}/include)
+    target_link_libraries(molecular_viewer PRIVATE ${PHONE_LIBRARIES}/${RTC}/lib/datachannel.lib)
+    add_custom_command(TARGET molecular_viewer POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${PHONE_LIBRARIES}/${RTC}/bin/datachannel.dll $<TARGET_FILE_DIR:molecular_viewer>)
 endif()
 
 # viewer_cuda_library(<name> FLAGS <kernel flags> CUDA <sources> CXX <sources> INCLUDES <folders>)

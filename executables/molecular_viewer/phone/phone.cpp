@@ -7,8 +7,7 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
-
-#include "tailscale.h"
+#include <utility>
 
 namespace viewer
 {
@@ -27,10 +26,19 @@ constexpr double kBetweenImages = 0.9 / 60.0;  // more would take quality away f
 constexpr double kKeepSizeFor = 15.0;   // a cut of the Wi-Fi must not change the size twice
 constexpr double kMaxPixels = 2.6e6;    // of the image of the phone
 constexpr float kFinger = 0.012f;       // what a finger may miss, in heights of the image
+constexpr double kCallTime = 10.0;      // seconds to connect the video
+constexpr int kCallTries = 4;
+constexpr double kBetweenKeys = 0.3;    // complete images of the video are large
 
 double now()
 {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/** The clock of the images. It turns around every 13 hours, and the page knows it. */
+uint32_t imageTime()
+{
+    return static_cast<uint32_t>(static_cast<uint64_t>(now() * 90000.0));
 }
 
 std::string number(double value)
@@ -104,7 +112,7 @@ void Phone::turnOn()
     m_problem.clear();
     m_state = State::Starting;
     m_work = std::async(std::launch::async, [chosen = settings] {
-        return chosen.onlyHere ? std::string() : tailscale::publish(chosen.port, chosen.publicPort);
+        return chosen.onlyHere ? tailscale::Place{"", "127.0.0.1"} : tailscale::publish(chosen.port, chosen.publicPort);
     });
 }
 
@@ -112,6 +120,7 @@ void Phone::turnOff()
 {
     if (m_state != State::On) return;
     m_images.reset();  // first: its thread uses the server
+    endVideo("");
     m_server.stop();
     m_connected = m_watched = m_inControl = false;
     m_session.wanted.guestWidth = m_session.wanted.guestHeight = 0;
@@ -119,7 +128,7 @@ void Phone::turnOff()
     m_state = State::Stopping;
     m_work = std::async(std::launch::async, [published = std::exchange(m_published, false), chosen = settings] {
         if (published) tailscale::withdraw(chosen.port, chosen.publicPort);
-        return std::string();
+        return tailscale::Place{};
     });
 }
 
@@ -130,10 +139,11 @@ void Phone::readWork()
     m_state = State::Off;
     try
     {
-        const std::string address = m_work.get();
+        const tailscale::Place place = m_work.get();
         if (!starting) return;
-        m_published = !address.empty();
-        m_server.start({settings.port, address, settings.keySeconds});
+        m_published = !place.page.empty();
+        m_address = place.address;
+        m_server.start({settings.port, place.page, settings.keySeconds});
         m_images = std::make_unique<PhoneImages>([this](PhoneImages::Result result) { sendImage(std::move(result)); });
         m_connection = 0;
         m_state = State::On;
@@ -149,7 +159,7 @@ void Phone::readWork()
             m_state = State::Stopping;
             m_work = std::async(std::launch::async, [chosen = settings] {
                 tailscale::withdraw(chosen.port, chosen.publicPort);
-                return std::string();
+                return tailscale::Place{};
             });
         }
     }
@@ -168,12 +178,21 @@ void Phone::update()
         welcome();
         m_session.log("Teléfono conectado: " + status.device);
     }
-    if (m_connected && !status.connected) m_session.log("Teléfono desconectado");
+    if (m_connected && !status.connected)
+    {
+        m_session.log("Teléfono desconectado");
+        m_videoWanted = false;
+        endVideo("");
+    }
     m_connected = status.connected;
     m_watched = m_connected && m_visible;
     if (!m_connected && status.secondsAway > kKeepSizeFor) m_inControl = false;
 
-    for (const Message& message : m_server.take())
+    updateVideo();
+    std::vector<Message> messages = m_server.take();
+    if (m_call)
+        for (Message& message : m_call->take()) messages.push_back(std::move(message));
+    for (const Message& message : messages)
     {
         const auto id = message.find("id");
         const std::string name = id == message.end() ? "" : id->second;
@@ -205,6 +224,9 @@ void Phone::welcome()
     m_sentValues.clear();
     m_lastState = 0.0;
     m_sharpAsked = false;
+    m_videoWanted = false;
+    m_videoTries = 0;
+    endVideo("");
     const std::vector<std::string> names = m_scenes.names();
     m_sceneCount = names.size();
     m_server.send("{\"type\":\"scenes\",\"names\":" + listOf(names) + "}");
@@ -222,6 +244,17 @@ void Phone::handle(const Message& message)
     else if (type == "visible") m_visible = textOf(message, "value") == "true";
     else if (type == "control") m_inControl = true;
     else if (type == "gesture") gesture(message);
+    else if (type == "watch") watched(message);
+    else if (type == "video")
+    {
+        m_videoWanted = settings.video && PhoneCall::possible() && textOf(message, "value") == "true";
+        if (!m_videoWanted) endVideo("");
+        else if (!m_call) startVideo();
+    }
+    else if (type == "answer")
+    {
+        if (m_call) m_call->answer(textOf(message, "sdp"));
+    }
     else if (type == "tap")
     {
         if (!m_inControl) return;
@@ -247,6 +280,8 @@ void Phone::gesture(const Message& message)
     const glm::vec2 moved(numberOf(message, "dx", -100, 100), numberOf(message, "dy", -100, 100));
     const double scale = numberOf(message, "scale", 1e-3, 1e3);
     const auto sequence = static_cast<uint32_t>(numberOf(message, "sequence", 0, 4e9));
+    // They come by two ways, and one of them does not keep the order.
+    if (number < m_gesture.number || (number == m_gesture.number && sequence <= m_gesture.sequence)) return;
     if (number != m_gesture.number)
     {
         moveCamera();  // the end of the one before
@@ -394,10 +429,13 @@ void Phone::sendImages(float seconds)
     m_pose = pose;
     m_content = content;
     m_check += seconds;
-    if (!m_visible || !m_session.output() || m_images->busy() || !m_server.wantsImage()) return;
+    if (!m_visible || !m_session.output()) return;
+    if (m_still < kStillAfter && videoOn()) return sendVideo();
+    if (m_images->busy() || !m_server.wantsImage()) return;
 
     PhoneImages::Order order;
     order.gesture = m_shownSequence;
+    order.time = imageTime();
     const int width = m_session.width(), height = m_session.height();
     if (m_still < kStillAfter)
     {
@@ -423,6 +461,139 @@ void Phone::sendImages(float seconds)
         m_check = 0.0f;
     }
     m_images->start(m_session.output(), width, height, order);
+}
+
+// ---------------------------------------------------------------- video
+
+void Phone::startVideo()
+{
+    m_callStart = now();
+    m_blind = m_deaf = 0;
+    m_videoSent = false;
+    ++m_videoTries;
+    try
+    {
+        auto call = std::make_shared<PhoneCall>(m_address);
+        std::lock_guard lock(m_callMutex);
+        m_call = std::move(call);
+    }
+    catch (const std::exception& e)
+    {
+        m_videoWanted = false;
+        m_session.log(std::string(e.what()) + ". El teléfono recibirá imágenes sueltas.");
+    }
+}
+
+/** The phone goes on with JPEG. @p reason is written in the log if it is not empty. */
+void Phone::endVideo(const std::string& reason)
+{
+    std::shared_ptr<PhoneCall> old;
+    {
+        std::lock_guard lock(m_callMutex);
+        old = std::exchange(m_call, nullptr);
+    }
+    m_video.reset();
+    if (!old) return;
+    m_nextTry = now() + 3.0 * m_videoTries;
+    if (!reason.empty()) m_session.log(reason);
+}
+
+void Phone::updateVideo()
+{
+    if (!m_call)
+    {
+        if (m_videoWanted && m_connected && m_videoTries < kCallTries && now() > m_nextTry) startVideo();
+        return;
+    }
+    if (const std::string offer = m_call->takeOffer(); !offer.empty()) m_server.send("{\"type\":\"offer\",\"sdp\":" + jsonText(offer) + "}");
+    if (m_call->ended()) return endVideo("Teléfono: se cortó el video");
+    if (!m_call->open())
+    {
+        if (now() - m_callStart > kCallTime) endVideo("Teléfono: el video no pudo conectarse. Sigue con imágenes sueltas.");
+        return;
+    }
+    if (now() - m_callStart > 60.0) m_videoTries = 1;  // it works: a later cut has all the tries again
+    if (const size_t bytes = m_videoBytes.exchange(0))
+    {
+        m_rate.sent(now(), bytes);
+        m_videoSent = true;
+    }
+    if (const double kbps = m_call->takeEstimate(); kbps > 0.0) m_rate.estimate(now(), kbps);
+    if (m_call->takeKeyRequest()) m_keyAsked = true;
+    if (m_video)
+        if (const std::string problem = m_video->problem(); !problem.empty())
+        {
+            m_videoWanted = false;
+            endVideo(problem);
+        }
+}
+
+/** What the phone counted of the video, twice each second. */
+void Phone::watched(const Message& message)
+{
+    VideoRate::Report report;
+    report.received = static_cast<int>(numberOf(message, "received", 0, 1e6));
+    report.lost = static_cast<int>(numberOf(message, "lost", 0, 1e6));
+    const double shown = numberOf(message, "frames", 0, 1e4);
+    if (!videoOn()) return;
+    m_rate.report(now(), report);
+    m_blind = report.received > 0 && shown == 0 ? m_blind + 1 : 0;
+    // The page answers but its video does not come: that way is closed, and noticing it by itself would take long.
+    const bool sent = std::exchange(m_videoSent, false);
+    if (report.received > 0) m_deaf = 0;
+    else if (sent && ++m_deaf >= 3) return endVideo("Teléfono: el video no llega. Sigue con imágenes sueltas.");
+    if (m_blind < 6) return;
+    m_videoWanted = false;
+    endVideo("Teléfono: recibe el video pero no lo puede mostrar. Sigue con imágenes sueltas.");
+}
+
+void Phone::sendVideo()
+{
+    m_server.dropSharp();
+    const double time = now();
+    const int rate = m_rate.framesPerSecond();
+    if (time - m_lastImage < 0.9 / rate || (m_video && m_video->busy())) return;
+    m_lastImage = time;
+    const int width = m_session.width(), height = m_session.height(), side = (std::max(width, height) + 1) & ~1;
+    try
+    {
+        if (!m_video || m_video->most() < side)
+        {
+            m_video.reset();
+            m_video = std::make_unique<PhoneVideo>(side, [this](PhoneVideo::Frame frame) {
+                std::shared_ptr<PhoneCall> call;
+                {
+                    std::lock_guard lock(m_callMutex);
+                    call = m_call;
+                }
+                if (call) call->sendFrame(frame.h264, frame.order.time, frame.order.gesture);
+                m_videoBytes += frame.h264.size();
+                m_waitMs = m_waitMs * 0.95f + static_cast<float>(frame.waitMs) * 0.05f;
+                m_encodeMs = m_encodeMs * 0.95f + static_cast<float>(frame.encodeMs) * 0.05f;
+            });
+        }
+        PhoneVideo::Order order;
+        const float scale = m_rate.scale(time, static_cast<double>(width) * height);
+        const auto even = [scale](int size) { return std::max(static_cast<int>(static_cast<float>(size) * scale) & ~1, 160); };
+        order.width = even(width);
+        order.height = even(height);
+        order.kbps = m_rate.kbps() / 100 * 100;
+        order.framesPerSecond = rate;
+        order.time = imageTime();
+        order.gesture = m_shownSequence;
+        order.key = m_keyAsked && time - m_lastKey > kBetweenKeys;
+        if (order.key)
+        {
+            m_keyAsked = false;
+            m_lastKey = time;
+        }
+        m_video->start(m_session.output(), width, height, order);
+    }
+    catch (const std::exception& e)
+    {
+        m_videoWanted = false;
+        endVideo(std::string(e.what()) + ". El teléfono recibirá imágenes sueltas.");
+    }
 }
 
 /** Changes the size of the moving images with the time that they wait on the way. */
@@ -507,7 +678,9 @@ void Phone::sendState()
     if (time - m_lastTimes >= 1.0)
     {
         const double fps = m_lastTimes > 0.0 ? m_frames / (time - m_lastTimes) : 0.0;
-        m_server.send("{\"type\":\"times\",\"fps\":" + number(std::round(fps)) + ",\"level\":" + std::to_string(m_level) + "}");
+        m_server.send("{\"type\":\"times\",\"fps\":" + number(std::round(fps)) + ",\"level\":" + std::to_string(m_level) + ",\"video\":" + truth(videoOn()) +
+                      ",\"kbps\":" + std::to_string(m_rate.kbps()) + ",\"wait\":" + number(std::round(m_waitMs * 10.0f) / 10.0) + ",\"encode\":" +
+                      number(std::round(m_encodeMs * 10.0f) / 10.0) + "}");
         m_lastTimes = time;
         m_frames = 0;
     }

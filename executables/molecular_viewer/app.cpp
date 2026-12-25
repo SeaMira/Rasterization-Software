@@ -38,7 +38,7 @@ void applyLook(SDL_Window* window)
 
 }  // namespace
 
-App::App(std::vector<Version> versions, bool unattended)
+App::App(std::vector<Version> versions, bool unattended, bool minimized)
     : m_unattended(unattended), m_camera(1024, 1024), m_navigator(m_camera)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
@@ -46,7 +46,12 @@ App::App(std::vector<Version> versions, bool unattended)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (!unattended) flags |= SDL_WINDOW_MAXIMIZED;
+    if (minimized)
+    {
+        flags |= SDL_WINDOW_MINIMIZED;
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    }
+    else if (!unattended) flags |= SDL_WINDOW_MAXIMIZED;
     m_window = SDL_CreateWindow("Visor molecular", 1600, 900, flags);
     if (!m_window) throw std::runtime_error(SDL_GetError());
     m_context = SDL_GL_CreateContext(m_window);

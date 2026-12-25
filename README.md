@@ -102,7 +102,7 @@ camera. The separate programs are the ones to measure with. See [docs/molecular_
   automatically if CUDA is not found.
 
 Libraries used: SDL3, GLM, ImGui and chemfiles (git submodules in `extern/`), GLAD (vendored) and OpenMP.
-For the phone page of the viewer, CMake downloads cpp-httplib and QR-Code-generator (both MIT).
+For the phone page of the viewer, CMake downloads cpp-httplib and QR-Code-generator (both MIT), and for its video the header of NVENC (MIT) and libdatachannel (MPL-2.0, a DLL without changes).
 
 ## Build
 

@@ -59,7 +59,7 @@ std::string localAddress(int port)
 
 }  // namespace
 
-std::string publish(int localPort, int publicPort)
+Place publish(int localPort, int publicPort)
 {
     const Answer status = run({"status", "--json", "--peers=false"});
     const std::string name = status.ok ? ownName(status.text) : "";
@@ -73,7 +73,7 @@ std::string publish(int localPort, int publicPort)
         const Answer serve = run({"serve", "--bg", "--https=" + port, localAddress(localPort)});
         if (!serve.ok) throw std::runtime_error("Tailscale no pudo publicar la página: " + serve.text.substr(0, 300));
     }
-    return "https://" + name + ":" + port;
+    return {"https://" + name + ":" + port, ownAddress(status.text)};
 }
 
 void withdraw(int localPort, int publicPort)

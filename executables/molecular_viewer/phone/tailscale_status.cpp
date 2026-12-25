@@ -61,4 +61,11 @@ std::string ownName(const std::string& statusJson)
     return name;
 }
 
+std::string ownAddress(const std::string& statusJson)
+{
+    const std::string json = packed(statusJson);
+    const size_t self = json.find("\"Self\":{");
+    return self == std::string::npos ? std::string() : textAfter(json, "\"TailscaleIPs\":[\"", self, json.size());
+}
+
 }  // namespace viewer::tailscale

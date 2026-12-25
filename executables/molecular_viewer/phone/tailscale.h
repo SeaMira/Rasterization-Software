@@ -13,8 +13,14 @@ namespace viewer
 namespace tailscale
 {
 
-/** @return the address, "https://name:port". @throws std::runtime_error, with the reason in Spanish. */
-std::string publish(int localPort, int publicPort);
+struct Place
+{
+    std::string page;     ///< "https://name:port"
+    std::string address;  ///< Of this computer in that network, as numbers.
+};
+
+/** @throws std::runtime_error, with the reason in Spanish. */
+Place publish(int localPort, int publicPort);
 
 /** Removes what publish() did, if it is still there. */
 void withdraw(int localPort, int publicPort);
@@ -27,6 +33,9 @@ std::string targetOf(const std::string& statusJson, int publicPort);
 
 /** Name of this computer in `tailscale status --json`, without the last dot; empty if there is none. */
 std::string ownName(const std::string& statusJson);
+
+/** First address of this computer in the same text; empty if there is none. */
+std::string ownAddress(const std::string& statusJson);
 
 }  // namespace tailscale
 

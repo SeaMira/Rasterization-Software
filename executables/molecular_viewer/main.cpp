@@ -47,6 +47,7 @@ void phoneFromConsole(viewer::App& app, int argc, char** argv)
 {
     viewer::Phone& phone = app.phone();
     phone.settings.onlyHere = flag(argc, argv, "--phone-only-here");
+    phone.settings.video = !flag(argc, argv, "--phone-no-video");
     if (const char* port = option(argc, argv, "--phone-port")) phone.settings.port = std::stoi(port);
     if (const char* minutes = option(argc, argv, "--phone-minutes")) phone.settings.keySeconds = 60.0 * std::stod(minutes);
     phone.turnOn();
@@ -65,7 +66,7 @@ int main(int argc, char** argv)
         enterAssetsFolder();
         std::vector<viewer::Version> list = viewer::allVersions(argc, argv);
         if (test) list.push_back(viewer::brokenVersion());
-        viewer::App app(std::move(list), test != nullptr);
+        viewer::App app(std::move(list), test != nullptr, flag(argc, argv, "--minimized"));
         if (const char* wanted = option(argc, argv, "--version"))
         {
             const auto& versions = app.session().versions();

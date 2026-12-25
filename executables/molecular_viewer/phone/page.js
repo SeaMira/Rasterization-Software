@@ -2,7 +2,7 @@
 // The page of the phone. The computer decides everything: this sends gestures and orders, and shows what comes back.
 // The messages are described in docs/molecular_viewer.md.
 
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 const $ = selector => document.querySelector(selector);
 const canvas = $('#image'), pen = canvas.getContext('2d', { alpha: false });
 const make = (tag, properties = {}, ...children) => {
@@ -41,6 +41,7 @@ function connect() {
     if (mine !== socket) return;
     socket = null;
     forgetGestures();
+    hangUp();
     if (event.code === 4001) return stop('Este código ya no sirve.\nLee uno nuevo en el PC: menú Teléfono.');
     if (event.code === 4002) return stop('Otro teléfono está usando el visor.', 'Usarlo aquí');
     if (event.code === 4003) return stop('El visor se cerró en el PC.', 'Conectar otra vez');
@@ -81,7 +82,7 @@ async function keepAwake() {
 // ---------------------------------------------------------------- what the computer says
 
 let status = {}, scenes = [], options = [], values = {}, off = new Set(), problemShown = '';
-const numbers = { fps: 0, trip: null, delay: [], images: 0, bytes: 0, shown: 0, rate: 0, size: '', level: 0 };
+const numbers = { fps: 0, trip: null, delay: [], images: 0, total: 0, bytes: 0, shown: 0, rate: 0, size: '', level: 0, video: false, kbps: 0, wait: 0, encode: 0, decode: null, hold: null };
 
 const handlers = {
   welcome(message) {
@@ -93,6 +94,8 @@ const handlers = {
     shownImage = -1;
     say('');
     sendSize();
+    hangUp();
+    if (canShowVideo()) send({ type: 'video', value: true });
     if (document.hidden) send({ type: 'visible', value: false });
     keepAwake();
   },
@@ -122,7 +125,8 @@ const handlers = {
     if (before.scene !== message.scene || before.atoms !== message.atoms || before.undo !== message.undo || before.redo !== message.redo) draw('scene');
     draw('data');
   },
-  times(message) { numbers.fps = message.fps; numbers.level = message.level; },
+  times(message) { Object.assign(numbers, message); },
+  offer(message) { answer(message.sdp).catch(() => { hangUp(); send({ type: 'video', value: false }); }); },
   busy(message) { if (message.text || !problemShown) say(message.text); },
   ok() {},
   err(message) {
@@ -152,18 +156,18 @@ function toast(text) {
 
 // ---------------------------------------------------------------- image
 
-let received = 0, parts = null, shownImage = -1, shown = null, place = { x: 0, y: 0, width: 1, height: 1 };
+let received = 0, parts = null, shownImage = -1, shown = null, shownTime = 0, place = { x: 0, y: 0, width: 1, height: 1 };
 const sentAt = new Map();  // gestures that no image shows yet
 
 function imagePart(buffer) {
-  const head = new DataView(buffer, 0, 24), word = i => head.getUint32(4 * i, true);
+  const head = new DataView(buffer, 0, 28), word = i => head.getUint32(4 * i, true);
   const number = word(0), start = word(1), total = word(2);
-  const bytes = new Uint8Array(buffer, 24);
+  const bytes = new Uint8Array(buffer, 28);
   received += bytes.length;
   send({ type: 'seen', bytes: received });
   if (!parts || parts.number !== number) {
     if (start !== 0) return;  // the rest of one that was given up
-    parts = { number, data: new Uint8Array(total), have: 0, gesture: word(3), sharp: word(5) === 1 };
+    parts = { number, data: new Uint8Array(total), have: 0, gesture: word(3), sharp: word(5) === 1, time: word(6) };
   }
   parts.data.set(bytes, start);
   parts.have += bytes.length;
@@ -173,34 +177,125 @@ function imagePart(buffer) {
 async function show(image) {
   let bitmap;
   try { bitmap = await createImageBitmap(new Blob([image.data], { type: 'image/jpeg' })); } catch { return; }
-  if (image.number < shownImage) return bitmap.close();  // a later one was ready first
+  // A later one was ready first, or the video already shows something newer.
+  if (image.number < shownImage || (videoTime !== null && later32(videoTime, image.time))) return bitmap.close();
   shownImage = image.number;
   if (shown) shown.close();
   shown = bitmap;
+  shownTime = image.time;
+  canvas.classList.remove('clear');
   paint();
-  const now = performance.now();
-  for (const [gesture, time] of sentAt) {
-    if (gesture > image.gesture) continue;
-    numbers.delay.push(now - time);
-    if (numbers.delay.length > 60) numbers.delay.shift();
-    sentAt.delete(gesture);
-  }
-  numbers.images++;
+  arrived(image.gesture, performance.now());
   numbers.bytes += image.data.length;
   numbers.size = `${bitmap.width} × ${bitmap.height}`;
+}
+
+/** Counts an image, and how long the gestures that it shows had to wait. */
+function arrived(gesture, now) {
+  for (const [number, time] of sentAt) {
+    if (number > gesture) continue;
+    numbers.delay.push(now - time);
+    if (numbers.delay.length > 60) numbers.delay.shift();
+    sentAt.delete(number);
+  }
+  numbers.images++;
+  numbers.total++;
+}
+
+/** Where an image of this size is in the page. The proportion is the one of the computer for a moment after turning the phone. */
+function setPlace(width, height) {
+  const scale = Math.min(canvas.width / width, canvas.height / height);
+  width *= scale;
+  height *= scale;
+  place = { x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width, height };
 }
 
 function paint() {
   pen.fillStyle = '#0c0d0f';
   pen.fillRect(0, 0, canvas.width, canvas.height);
   if (!shown) return;
-  // The proportion of the image is the one of the computer for a moment after turning the phone.
-  const scale = Math.min(canvas.width / shown.width, canvas.height / shown.height);
-  const width = shown.width * scale, height = shown.height * scale;
-  place = { x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width, height };
+  setPlace(shown.width, shown.height);
   pen.imageSmoothingQuality = 'medium';
-  pen.drawImage(shown, place.x, place.y, width, height);
+  pen.drawImage(shown, place.x, place.y, place.width, place.height);
 }
+
+// ---------------------------------------------------------------- video
+
+// What moves comes as video, by packets that do not wait for a lost one. The computer offers it after the welcome.
+// Without it everything works the same with the images of above.
+const video = $('#video');
+let call = null, channel = null, videoTime = null, counted = null;
+const gestureOf = new Map();  // time of an image of the video -> last gesture that it shows
+/** The clock of the images turns around: the nearest way says which one is later. */
+const later32 = (a, b) => ((a - b) | 0) > 0;
+
+function canShowVideo() {
+  return 'RTCPeerConnection' in window && 'requestVideoFrameCallback' in HTMLVideoElement.prototype &&
+    !!RTCRtpReceiver.getCapabilities('video')?.codecs.some(codec => codec.mimeType.toLowerCase() === 'video/h264');
+}
+
+function hangUp() {
+  if (call) call.close();
+  call = channel = videoTime = counted = null;
+  video.srcObject = null;
+  gestureOf.clear();
+  canvas.classList.remove('clear');
+}
+
+async function answer(sdp) {
+  hangUp();
+  const mine = call = new RTCPeerConnection();
+  mine.ontrack = event => {
+    try { event.receiver.jitterBufferTarget = 0; } catch { /* an older browser decides by itself */ }
+    video.srcObject = new MediaStream([event.track]);
+    video.play().catch(() => {});
+  };
+  mine.ondatachannel = event => {
+    channel = event.channel;
+    channel.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      gestureOf.set(message.time, message.gesture);
+      if (gestureOf.size > 200) gestureOf.delete(gestureOf.keys().next().value);
+    };
+  };
+  await mine.setRemoteDescription({ type: 'offer', sdp });
+  await mine.setLocalDescription(await mine.createAnswer());
+  if (mine === call) send({ type: 'answer', sdp: mine.localDescription.sdp });
+}
+
+function videoFrame(now, frame) {
+  video.requestVideoFrameCallback(videoFrame);
+  if (!call) return;
+  if (frame.rtpTimestamp === undefined) {  // it could not be known which one is newer, the video or the complete image
+    hangUp();
+    send({ type: 'video', value: false });
+    return;
+  }
+  if (shown && !later32(frame.rtpTimestamp, shownTime)) return;
+  videoTime = frame.rtpTimestamp;
+  canvas.classList.add('clear');
+  setPlace(frame.width, frame.height);
+  numbers.size = `${frame.width} × ${frame.height}`;
+  arrived(gestureOf.get(videoTime) ?? -1, frame.expectedDisplayTime);
+}
+if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(videoFrame);
+
+// Twice each second the computer learns what arrived, and with that it decides how much to send.
+setInterval(async () => {
+  const mine = call;
+  if (!mine || mine.connectionState !== 'connected' || document.hidden) { counted = null; return; }
+  const report = [...(await mine.getStats()).values()].find(entry => entry.type === 'inbound-rtp' && entry.kind === 'video');
+  if (!report || mine !== call) return;
+  const before = counted ?? report, since = name => Math.max(0, (report[name] ?? 0) - (before[name] ?? 0));
+  counted = report;
+  const frames = since('framesDecoded'), given = since('jitterBufferEmittedCount');
+  numbers.bytes += since('bytesReceived');
+  if (frames) numbers.decode = 1000 * since('totalDecodeTime') / frames;
+  if (given) numbers.hold = 1000 * since('jitterBufferDelay') / given;
+  send({ type: 'watch', received: since('packetsReceived'), // One that came when it was asked for again was lost too.
+    lost: Math.max(since('packetsLost'), since('retransmittedPacketsReceived')), frames });
+}, 500);
+
 
 let sizeTimer = 0;
 function sendSize() {
@@ -240,20 +335,24 @@ function beginGesture() {
   gesture = fingers.size ? { n: ++gestureCount, start: middle(), kind: fingers.size > 1 ? 'move' : 'turn', started: fingers.size > 1 } : null;
 }
 
-function sendGesture() {
+/** @param last Of this gesture: it goes by the connection that loses nothing. */
+function sendGesture(last = false) {
   waiting = false;
   if (!gesture || !gesture.started || !fingers.size) return;
   const now = middle(), start = gesture.start, from = inImage(start), height = place.height / devicePixelRatio;
   const message = { type: 'gesture', n: gesture.n, sequence: ++sequence, kind: gesture.kind, x: from.x, y: from.y,
     dx: (now.x - start.x) / height, dy: (now.y - start.y) / height,
     scale: Math.min(1000, Math.max(.001, now.spread / Math.max(start.spread, 1))) };
-  if (send(message)) sentAt.set(sequence, performance.now());
+  if (!last && channel && channel.readyState === 'open') channel.send(JSON.stringify(message));
+  else if (!send(message)) return;
+  sentAt.set(sequence, performance.now());
+  if (sentAt.size > 300) sentAt.delete(sentAt.keys().next().value);
 }
 
 canvas.addEventListener('pointerdown', event => {
   if (!status.control || fingers.size > 1) return;
   canvas.setPointerCapture(event.pointerId);
-  if (gesture) sendGesture();
+  if (gesture) sendGesture(true);
   fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   down = fingers.size === 1 ? { x: event.clientX, y: event.clientY, time: performance.now() } : null;
   beginGesture();
@@ -270,11 +369,11 @@ canvas.addEventListener('pointermove', event => {
     // Without the slack, so that the image does not jump when it starts to move.
     gesture.start = middle();
   }
-  if (!waiting) { waiting = true; requestAnimationFrame(sendGesture); }
+  if (!waiting) { waiting = true; requestAnimationFrame(() => sendGesture()); }
 });
 const release = event => {
   if (!fingers.has(event.pointerId)) return;
-  if (gesture) sendGesture();
+  if (gesture) sendGesture(true);
   fingers.delete(event.pointerId);
   const tapped = down && event.type === 'pointerup' && performance.now() - down.time < 400;
   if (tapped) tap(down);
@@ -360,7 +459,10 @@ const tabs = {
     const ms = value => value === null ? '–' : `${Math.round(value)} ms`;
     const rows = [['Dibujo en el PC', `${numbers.fps} cuadros/s`], ['Imagen completa', `${status.width} × ${status.height}`],
       ['Última imagen recibida', numbers.size || '–'], ['Imágenes por segundo', numbers.shown], ['Datos', `${numbers.rate.toFixed(1)} Mb/s`],
-      ['Del dedo a la imagen (mediana)', ms(median(numbers.delay))], ['Ida y vuelta de la red', ms(numbers.trip)], ['Nivel en movimiento', `${numbers.level + 1} de 6`]];
+      ['Del dedo a la imagen (mediana)', ms(median(numbers.delay))], ['Ida y vuelta de la red', ms(numbers.trip)],
+      ...numbers.video ? [['En movimiento', 'video'], ['Límite del video', `${(numbers.kbps / 1000).toFixed(1)} Mb/s`],
+        ['Esperar a la tarjeta y comprimir', `${numbers.wait} + ${numbers.encode} ms`], ['Guardar y descomprimir', `${ms(numbers.hold)} + ${ms(numbers.decode)}`]]
+        : [['En movimiento', `imágenes, nivel ${numbers.level + 1} de 6`]]];
     return [make('dl', {}, ...rows.flatMap(([name, value]) => [make('dt', { textContent: name }), make('dd', { textContent: value })]))];
   },
 };
