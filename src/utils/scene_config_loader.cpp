@@ -271,6 +271,8 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocPreload             = parseBool(oocSection, "preload", settings.oocPreload);
         settings.oocDataDir             = parseString(oocSection, "data_dir", settings.oocDataDir);
         settings.oocIoThreads           = parseInt(oocSection, "io_threads", settings.oocIoThreads);
+        settings.oocCompactBlocks       = parseBool(oocSection, "compact_blocks", settings.oocCompactBlocks);
+        settings.oocReadTogether        = parseInt(oocSection, "read_together", settings.oocReadTogether);
         settings.oocAtomsPerPart        = parseInt(oocSection, "atoms_per_part", settings.oocAtomsPerPart);
         settings.oocStatsAccumulateFrames = parseInt(oocSection, "stats_accumulate_frames", settings.oocStatsAccumulateFrames);
         settings.oocStatsCsvPath          = parseString(oocSection, "stats_csv_path", settings.oocStatsCsvPath);
@@ -371,6 +373,8 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"max_block_pool_slots\": " << settings.oocMaxBlockPoolSlots << ",\n";
     file << "        \"max_visible_blocks\": " << settings.oocMaxVisibleBlocks << ",\n";
     file << "        \"max_requests_per_frame\": " << settings.oocMaxRequestsPerFrame << ",\n";
+    file << "        \"read_together\": " << settings.oocReadTogether << ",\n";
+    file << "        \"compact_blocks\": " << (settings.oocCompactBlocks ? "true" : "false") << ",\n";
     file << "        \"visibility_threshold\": " << settings.oocVisibilityThreshold << ",\n";
     file << "        \"occlusion_method\": \"" << settings.oocOcclusionMethod << "\",\n";
     file << "        \"hierarchy\": \"" << settings.oocHierarchy << "\",\n";

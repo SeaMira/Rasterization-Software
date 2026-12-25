@@ -30,6 +30,7 @@ static constexpr float OOC_DEFAULT_VISIBILITY_THRESHOLD = 0.01f;
 static constexpr int   OOC_DEFAULT_LOD_MAX_ATOMS_PER_NODE = 64;
 static constexpr int   OOC_DEFAULT_MAX_VISIBLE_BLOCKS = 1 << 18;  ///< First room of the lists of visible blocks; they grow
 static constexpr int   OOC_DEFAULT_IO_THREADS         = 32;     ///< Blocks read from the disk at the same time
+static constexpr int   OOC_DEFAULT_READ_TOGETHER      = 8;      ///< Neighbouring blocks that one read may bring
 static constexpr float OOC_DEFAULT_LOD_AREA_THRESHOLD = 0.005f; ///< Projected area fraction below which LOD is used
 
 /**
@@ -43,10 +44,14 @@ static constexpr uint64_t OOC_BLOCK_FILE_MAGIC = 0x4F4F43424C4B4454ULL;
  *   1: per block [aabb, count, atoms]
  *   2: per block [aabb, count, atoms, original atom indices]
  *   3: per block [aabb, count, atoms, original atom indices, color table entries (1 byte each)]
+ *   4: a block may be in the compact form of block_codec.h instead; its size is in the metadata
  */
-static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 3;
+static constexpr uint32_t OOC_BLOCK_FILE_VERSION = 4;
 
-/** Bytes of a block of @p atoms atoms in the block file. */
+/** The pages of the disk: a block does not touch one more than it needs. */
+static constexpr uint64_t OOC_PAGE_BYTES = 4096;
+
+/** Bytes of a block of @p atoms atoms in the block file, in the exact form. The compact one is always smaller. */
 constexpr uint64_t oocBlockFileBytes(uint64_t atoms) {
     return 6 * sizeof(float) + sizeof(uint32_t) + atoms * (4 * sizeof(float) + sizeof(uint32_t) + 1);
 }
@@ -104,6 +109,7 @@ struct OocConfig {
     int   maxVisibleBlocks    = OOC_DEFAULT_MAX_VISIBLE_BLOCKS;  ///< 0: the whole scene
     int   maxRequestsPerFrame = OOC_DEFAULT_MAX_REQUESTS_PER_FRAME;
     int   ioThreads       = OOC_DEFAULT_IO_THREADS;
+    bool  compactBlocks       = true;   ///< Blocks in the form of block_codec.h; false: every float as it is
     float visibilityThreshold = OOC_DEFAULT_VISIBILITY_THRESHOLD;
     OocOcclusionMethod occlusionMethod = OocOcclusionMethod::NONE;
     OocHierarchy       hierarchy       = OocHierarchy::BVH;
@@ -118,6 +124,7 @@ struct OocBlockMetadata {
     uint32_t  atomCount;
     uint64_t  fileOffset;
     uint32_t  blockId;
+    uint32_t  fileBytes;   ///< oocBlockFileBytes(atomCount) if it is in the exact form
 };
 
 // The box of a block is 6 contiguous floats in the GPU array of OocBlockMetadata, so with a stride of

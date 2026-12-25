@@ -257,11 +257,15 @@ void Control::addOptions()
     outOfCore("outofcore.atoms_per_part", "Átomos por parte", "Tamaño de las partes al preparar escenas enormes: unos 50 bytes de memoria por átomo.",
               &SceneSettings::oocAtomsPerPart, 1 << 20, 1 << 30);
     outOfCore("outofcore.data_dir", "Dónde guarda los bloques", "auto, un disco (S:) o una carpeta.", &SceneSettings::oocDataDir, 0, 0);
-    // These three change while the version runs: when it is the live one, its own options take their place.
+    // These five change while the version runs: when it is the live one, its own options take their place.
     for (Option* option : {
              &setting("outofcore.occlusion_method", "Versión", "Descarte de lo oculto", "", &SceneSettings::oocOcclusionMethod, Effect::None)})
         choices(*option, {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"}, {})
             .versions = {"ooc"};
+    range(setting("outofcore.read_together", "Versión", "Bloques por lectura", "", &SceneSettings::oocReadTogether, Effect::None), 1, 32)
+        .versions = {"ooc"};
+    setting("outofcore.compact_blocks", "Versión", "Bloques comprimidos en el disco", "", &SceneSettings::oocCompactBlocks, Effect::None)
+        .versions = {"ooc"};
     choices(setting("outofcore.hierarchy", "Versión", "Reparto en bloques", "", &SceneSettings::oocHierarchy, Effect::None),
             {"bvh", "octree"}, {}).versions = {"ooc"};
     range(setting("outofcore.visibility_threshold", "Versión", "Umbral de visibilidad", "", &SceneSettings::oocVisibilityThreshold,

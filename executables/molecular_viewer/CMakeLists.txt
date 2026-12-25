@@ -118,6 +118,7 @@ if(BUILD_CUDA_VERSION)
         CXX
             ${OOC}/async_block_loader.cpp
             ${OOC}/atom_source.cpp
+            ${OOC}/block_codec.cpp
             ${OOC}/block_file_io.cpp
             ${OOC}/bvh_builder.cpp
             ${OOC}/color_table.cpp

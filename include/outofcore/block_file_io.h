@@ -7,10 +7,13 @@
  *
  * Layout (OOC_BLOCK_FILE_VERSION):
  *   [OocBlockFileHeader]
- *   [Block 0: aabbMin, aabbMax, atomCount, atoms..., originalIndices...]
+ *   [Block 0: aabbMin, aabbMax, atomCount, atoms..., originalIndices..., colors...]
  *   [Block 1: ...]
  *   ...
- * The atoms of a block are in Morton order; originalIndices[i] is the position
+ * or, for the blocks whose metadata say fewer bytes than that takes, the compact form of block_codec.h.
+ * There may be empty space between the compact ones, so that each touches as few pages of the disk as it can.
+ *
+ * The atoms of a block are in Morton order, or in that of their index if it is compact; originalIndices[i] is the position
  * of atom i in the scene that was preprocessed, so colors and picking ids can be
  * recovered after the reordering.
  */
@@ -27,7 +30,7 @@
 namespace ooc {
 
 /**
- * Write sorted atoms to a block file and populate block metadata.
+ * Write sorted atoms to a block file, in the exact form, and populate block metadata.
  *
  * @param originalIndices  Original index of each atom, or nullptr for the identity.
  * @param colors           Entry of the color table of each atom, or nullptr for 0.
@@ -86,9 +89,19 @@ public:
     uint32_t readBlockDirect(const OocBlockMetadata& meta, glm::vec4* outBuffer,
                              uint32_t* outOriginalIndices = nullptr, uint8_t* outColors = nullptr);
 
+    /**
+     * Brings @p count blocks that follow each other in the file with a single read of it; unpack() gives them.
+     * @param metas  Their metadata, in the order of the file.
+     */
+    bool readTogether(const OocBlockMetadata* metas, uint32_t count);
+
+    /** A block of the last readTogether(); the arguments and the result are those of readBlockDirect(). */
+    uint32_t unpack(const OocBlockMetadata& meta, glm::vec4* outBuffer, uint32_t* outOriginalIndices, uint8_t* outColors) const;
+
 private:
     FILE* m_file = nullptr;
-    std::vector<unsigned char> m_scratch;  ///< The last block as it is in the file
+    std::vector<unsigned char> m_scratch;  ///< The last read as it is in the file
+    uint64_t m_scratchOffset = 0;          ///< Where it starts in the file
 };
 
 } // namespace ooc

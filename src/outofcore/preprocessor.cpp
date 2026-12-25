@@ -21,6 +21,7 @@
 
 #include "outofcore/preprocessor.h"
 #include "outofcore/morton.h"
+#include "outofcore/block_codec.h"
 #include "outofcore/block_file_io.h"
 #include "outofcore/bvh_builder.h"
 #include "outofcore/color_table.h"
@@ -138,7 +139,7 @@ BlockWriter::~BlockWriter()
     if (m_file) fclose(m_file);
 }
 
-bool BlockWriter::open(const std::string& path, int atomsPerBlock)
+bool BlockWriter::open(const std::string& path, int atomsPerBlock, bool compact)
 {
     m_file = fopen(path.c_str(), "wb");
     if (!m_file) {
@@ -146,6 +147,7 @@ bool BlockWriter::open(const std::string& path, int atomsPerBlock)
         return false;
     }
     m_atomsPerBlock = static_cast<uint32_t>(atomsPerBlock);
+    m_compact = compact;
     m_numBlocks = 0;
     m_offset = sizeof(OocBlockFileHeader);
     const OocBlockFileHeader empty{};  // close() writes the real one
@@ -164,20 +166,39 @@ bool BlockWriter::append(const AtomView& view, const std::function<uint32_t(size
     blockRgb.resize(firstMeta + numBlocks, OOC_DEFAULT_ATOM_RGB);
 
     std::vector<unsigned char> buffer(static_cast<size_t>(std::min(kBatch, numBlocks) * fullBytes));
+    std::vector<unsigned char> packed;  // the blocks of the batch where they go in the file
     for (uint32_t first = 0; first < numBlocks; first += kBatch) {
         const uint32_t batch = std::min(kBatch, numBlocks - first);
         parallelChunks(batch, chunksFor(batch, 16), [&](int, size_t i0, size_t i1) {
             std::vector<glm::vec4> buf(apb), bufTmp(apb);
             std::vector<uint32_t>  from(apb), fromTmp(apb);
             std::vector<uint64_t>  keys(apb);
+            std::vector<uint8_t>   colors(apb);
             for (size_t i = i0; i < i1; i++) {
                 const size_t start = (first + i) * apb;
                 const uint32_t n = static_cast<uint32_t>(std::min<size_t>(apb, count - start));
-                for (uint32_t k = 0; k < n; k++) {
-                    from[k] = order(start + k);
-                    buf[k] = view.atoms[from[k]];
+                const auto idOf = [&view](uint32_t f) { return view.ids ? view.ids[f] : f; };
+                const auto gather = [&] {
+                    for (uint32_t k = 0; k < n; k++) {
+                        buf[k] = view.atoms[from[k]];
+                        colors[k] = view.colors ? view.colors[from[k]] : uint8_t(0);
+                    }
+                };
+                for (uint32_t k = 0; k < n; k++) from[k] = order(start + k);
+                bool compact = m_compact;
+                if (compact) {
+                    std::sort(from.begin(), from.begin() + n, [&](uint32_t a, uint32_t b) { return idOf(a) < idOf(b); });
+                    gather();
+                    compact = roundForCodec(buf.data(), colors.data(), n);
                 }
-                if (sortInBlock && n > 1) sortBlockByMorton(buf.data(), from.data(), n, keys, bufTmp, fromTmp);
+                if (!compact) {
+                    for (uint32_t k = 0; k < n; k++) from[k] = order(start + k);
+                    gather();
+                    if (sortInBlock && n > 1) {
+                        sortBlockByMorton(buf.data(), from.data(), n, keys, bufTmp, fromTmp);
+                        gather();  // the colors too
+                    }
+                }
 
                 OocBlockMetadata& block = blocks[firstMeta + first + i];
                 glm::vec3 lo(1e18f), hi(-1e18f), sum(0.0f);
@@ -191,22 +212,27 @@ bool BlockWriter::append(const AtomView& view, const std::function<uint32_t(size
                 block.aabbMax    = hi;
                 block.center     = sum / static_cast<float>(n);
                 block.atomCount  = n;
-                block.fileOffset = m_offset + i * fullBytes;  // only the last block of a call may be short
                 block.blockId    = m_numBlocks + first + static_cast<uint32_t>(i);
 
+                for (uint32_t k = 0; k < n; k++) fromTmp[k] = idOf(from[k]);
                 unsigned char* out = buffer.data() + i * fullBytes;
-                auto put = [&out](const void* data, size_t bytes) { std::memcpy(out, data, bytes); out += bytes; };
-                put(&lo, sizeof(lo));
-                put(&hi, sizeof(hi));
-                put(&n, sizeof(n));
-                put(buf.data(), n * sizeof(glm::vec4));
-                for (uint32_t k = 0; k < n; k++) fromTmp[k] = view.ids ? view.ids[from[k]] : from[k];
-                put(fromTmp.data(), n * sizeof(uint32_t));
+                const size_t exactBytes = static_cast<size_t>(oocBlockFileBytes(n));
+                size_t bytes = compact ? encodeBlock(buf.data(), fromTmp.data(), colors.data(), n, out, exactBytes - 1) : 0;
+                if (bytes == 0) {
+                    auto put = [&out](const void* data, size_t size) { std::memcpy(out, data, size); out += size; };
+                    put(&lo, sizeof(lo));
+                    put(&hi, sizeof(hi));
+                    put(&n, sizeof(n));
+                    put(buf.data(), n * sizeof(glm::vec4));
+                    put(fromTmp.data(), n * sizeof(uint32_t));
+                    put(colors.data(), n);
+                    bytes = exactBytes;
+                }
+                block.fileBytes = static_cast<uint32_t>(bytes);
+
                 uint64_t rgb[3] = {0, 0, 0};
-                for (uint32_t k = 0; k < n; k++) {
-                    out[k] = view.colors ? view.colors[from[k]] : uint8_t(0);
-                    if (!view.colors) continue;
-                    const uint32_t c = view.palette[out[k]];
+                for (uint32_t k = 0; view.colors && k < n; k++) {
+                    const uint32_t c = view.palette[colors[k]];
                     rgb[0] += c & 0xFFu;
                     rgb[1] += (c >> 8) & 0xFFu;
                     rgb[2] += (c >> 16) & 0xFFu;
@@ -217,9 +243,27 @@ bool BlockWriter::append(const AtomView& view, const std::function<uint32_t(size
                                                       (static_cast<uint32_t>(rgb[2] / n) << 16);
             }
         });
-        const uint32_t lastCount = blocks[firstMeta + first + batch - 1].atomCount;
-        const uint64_t bytes = (batch - 1) * fullBytes + oocBlockFileBytes(lastCount);
-        if (fwrite(buffer.data(), 1, static_cast<size_t>(bytes), m_file) != bytes) {
+        const OocBlockMetadata* metas = blocks.data() + firstMeta + first;
+        uint64_t end = m_offset;
+        for (uint32_t i = 0; i < batch; i++) {
+            OocBlockMetadata& block = blocks[firstMeta + first + i];
+            if (m_compact) {
+                const uint64_t skip = (OOC_PAGE_BYTES - end % OOC_PAGE_BYTES) % OOC_PAGE_BYTES;
+                const auto pages = [&block](uint64_t at) {
+                    return (at % OOC_PAGE_BYTES + block.fileBytes + OOC_PAGE_BYTES - 1) / OOC_PAGE_BYTES;
+                };
+                if (pages(end + skip) < pages(end)) end += skip;
+            }
+            block.fileOffset = end;
+            end += block.fileBytes;
+        }
+        const uint64_t bytes = end - m_offset;
+        packed.assign(static_cast<size_t>(bytes), 0);
+        parallelChunks(batch, chunksFor(batch, 16), [&](int, size_t i0, size_t i1) {
+            for (size_t i = i0; i < i1; i++)
+                std::memcpy(packed.data() + (metas[i].fileOffset - m_offset), buffer.data() + i * fullBytes, metas[i].fileBytes);
+        });
+        if (fwrite(packed.data(), 1, static_cast<size_t>(bytes), m_file) != bytes) {
             std::cerr << "[OOC] Could not write the block file (is the disk full?)" << std::endl;
             return false;
         }
@@ -397,7 +441,7 @@ PreprocessResult preprocess(const glm::vec4* atoms,
     const detail::AtomView view{atoms, nullptr, table.empty() ? nullptr : table.index.data(), table.palette.data()};
     detail::BlockWriter writer;
     auto writeBlocks = [&](const std::function<uint32_t(size_t)>& order, bool sortInBlock) {
-        return writer.open(result.blockFilePath, config.atomsPerBlock) &&
+        return writer.open(result.blockFilePath, config.atomsPerBlock, config.compactBlocks) &&
                writer.append(view, order, numAtoms, sortInBlock, result.blocks, blockRgb) &&
                writer.close(sceneMin, sceneMax);
     };

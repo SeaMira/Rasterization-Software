@@ -32,7 +32,7 @@ std::vector<std::array<float, 4>> sortedAtoms(const std::vector<glm::vec4>& atom
 struct Scene {
     TempDir dir;
     std::vector<glm::vec4> atoms;
-    OocConfig config;
+    OocConfig config{.compactBlocks = false};  // the atoms are compared bit by bit
     ooc::PreprocessResult result;
 
     std::vector<uint32_t> colors;  // Empty unless the test asked for colors.

@@ -65,6 +65,8 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_config.maxBlockPoolSlots   = std::max(1, settings.oocMaxBlockPoolSlots);
     m_config.maxVisibleBlocks    = std::max(0, settings.oocMaxVisibleBlocks);
     m_config.maxRequestsPerFrame = std::max(1, settings.oocMaxRequestsPerFrame);
+    m_config.compactBlocks       = settings.oocCompactBlocks;
+    m_streaming.setReadTogether(settings.oocReadTogether);
     m_config.ioThreads           = std::clamp(settings.oocIoThreads, 1, 64);
     m_config.visibilityThreshold = settings.oocVisibilityThreshold;
     m_config.occlusionMethod     = parseOcclusionMethod(settings.oocOcclusionMethod);
@@ -79,6 +81,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
               << " poolSlots=" << m_config.maxBlockPoolSlots
               << " maxReq=" << m_config.maxRequestsPerFrame
               << " ioThreads=" << m_config.ioThreads
+              << " compactBlocks=" << m_config.compactBlocks
               << " visThreshold=" << m_config.visibilityThreshold
               << " occlusion=" << methodName(m_config.occlusionMethod)
               << " hierarchy=" << hierarchyName(m_config.hierarchy) << std::endl;
@@ -821,6 +824,14 @@ std::vector<render::Param> OutOfCoreRenderer::params()
          [this] { return m_standIns; }, [this](bool on) { setStandIns(on); });
     flag("stream_priorities", "Leer primero lo más cercano", "Pide al disco antes los bloques más cercanos a la cámara.",
          [this] { return m_streaming.priorities(); }, [this](bool on) { m_streaming.setPriorities(on); });
+    Param together{"read_together", "Bloques por lectura", "Cuántos bloques vecinos en el disco puede traer una sola lectura. 1: de uno en uno.",
+                   OOC_DEFAULT_READ_TOGETHER};
+    together.get = [this] { return m_streaming.readTogether(); };
+    together.set = [this](const ParamValue& value) { m_streaming.setReadTogether(std::get<int>(value)); };
+    together.min = 1;
+    together.max = AsyncBlockLoader::kMostTogether;
+    together.advanced = true;
+    list.push_back(together);
     flag("prefetch", "Adelantarse a la cámara", "Lee los bloques que la cámara está por ver.",
          [this] { return m_prefetchOn; }, [this](bool on) {
              m_prefetchOn = on;
@@ -842,6 +853,14 @@ std::vector<render::Param> OutOfCoreRenderer::params()
     };
     hierarchy.slow = true;
     list.push_back(hierarchy);
+    flag("compact_blocks", "Bloques comprimidos en el disco",
+         "Cada bloque ocupa menos de la mitad y se lee antes; las posiciones se redondean a 0,00012 Å. Cambiarlo prepara otra vez la escena.",
+         [this] { return m_config.compactBlocks; }, [this](bool on) {
+             if (on == m_config.compactBlocks) return;
+             m_config.compactBlocks = on;
+             m_rebuildScene = true;
+         })
+        .slow = true;
     return list;
 }
 
