@@ -9,6 +9,7 @@
 #ifndef OOC_ASYNC_BLOCK_LOADER_H
 #define OOC_ASYNC_BLOCK_LOADER_H
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +36,8 @@ struct LoadedBlock {
 /**
  * Several producers (the I/O threads) and one consumer (the render thread) over a
  * ring of fixed-size chunks. The threads read at the same time, because a solid state
- * disk serves many small reads together much faster than one after another. Chunks are
+ * disk serves many small reads together much faster than one after another. Blocks that were asked for and
+ * follow each other in the file are read at once (setReadTogether). Chunks are
  * handed out, taken and released in the same FIFO order whatever read ends first, so the blocks of one takeCompleted() call occupy consecutive
  * chunks (modulo the ring size).
  */
@@ -73,6 +75,11 @@ public:
      */
     void request(const uint32_t* blockIds, std::size_t count);
 
+    /** Up to how many blocks a read may bring, 1 to kMostTogether. */
+    void setReadTogether(int blocks);
+    int readTogether() const { return m_together; }
+    static constexpr int kMostTogether = 32;
+
     /** Move up to `maxCount` finished blocks into `out`, oldest first, up to the first one still being read. */
     void takeCompleted(std::vector<LoadedBlock>& out, std::size_t maxCount);
 
@@ -103,9 +110,12 @@ private:
     std::deque<Reading>     m_reading;  ///< Started and not taken yet, in the order of the ring
     uint64_t                m_taken = 0;  ///< Blocks ever moved out of m_reading
     std::vector<uint8_t>    m_pending;  ///< Per block: being read or not yet released.
+    std::vector<uint8_t>    m_queued;   ///< Per block: in m_queue and not taken from it yet
     uint64_t                m_filled = 0;    ///< Chunks ever handed to the I/O threads.
     uint64_t                m_released = 0;  ///< Chunks ever returned.
     bool                    m_stop = false;
+
+    std::atomic<int>        m_together{OOC_DEFAULT_READ_TOGETHER};
 };
 
 } // namespace ooc

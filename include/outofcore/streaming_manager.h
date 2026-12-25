@@ -119,6 +119,10 @@ public:
     void setPriorities(bool on) { m_priorities = on; }
     bool priorities() const { return m_priorities; }
 
+    /** Neighbouring blocks that one read of the disk may bring; 1: each on its own. */
+    void setReadTogether(int blocks) { m_loader.setReadTogether(blocks); }
+    int readTogether() const { return m_loader.readTogether(); }
+
     glm::vec4* getAtomPool() const { return m_d_atomPool; }
     /** Original scene index of each pooled atom, parallel to getAtomPool(). */
     uint32_t*  getIdPool()   const { return m_d_idPool; }

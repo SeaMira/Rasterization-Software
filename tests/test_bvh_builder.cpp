@@ -29,6 +29,7 @@ struct BvhScene {
 
     BvhScene(std::vector<glm::vec4> a, int atomsPerBlock, int blocksPerLeaf = 4) : atoms(std::move(a)) {
         config.hierarchy = OocHierarchy::BVH;
+        config.compactBlocks = false;  // the atoms are compared bit by bit
         config.atomsPerBlock = atomsPerBlock;
         config.blocksPerLeaf = blocksPerLeaf;
         result = ooc::preprocess(atoms.data(), static_cast<uint32_t>(atoms.size()), dir.path.string(), config);

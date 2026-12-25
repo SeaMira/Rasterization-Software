@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <random>
 #include <thread>
 #include <vector>
 #include <glm/glm.hpp>
@@ -47,20 +48,25 @@ struct Loading {
 } // namespace
 
 TEST_CASE("every block arrives once, whole and in the order of the ring") {
-    for (const int threads : {1, 2, 8, 32}) {  // 32: more threads than chunks
+    for (const int threads : {1, 2, 8, 32}) for (const int together : {1, 3, 8, 32}) {  // 32: more than chunks
+        CAPTURE(threads);
+        CAPTURE(together);
         Loading l;
+        l.loader.setReadTogether(together);
         REQUIRE(l.start(threads));
         std::vector<int> seen(l.blocks.size(), 0);
         std::vector<uint32_t> missing;
         std::vector<ooc::LoadedBlock> batch;
         uint32_t next = 0;
         size_t taken = 0;
+        std::mt19937 rng(5);
         const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
         while (taken < l.blocks.size() && std::chrono::steady_clock::now() < limit) {
             // As the renderer: the whole list again every frame.
             missing.clear();
             for (uint32_t b = 0; b < seen.size(); ++b) if (!seen[b]) missing.push_back(b);
             std::reverse(missing.begin(), missing.end());
+            if (threads == 2) std::shuffle(missing.begin(), missing.end(), rng);
             l.loader.request(missing.data(), missing.size());
             l.loader.takeCompleted(batch, 10);
             CHECK(batch.size() <= 10);

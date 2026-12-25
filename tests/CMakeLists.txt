@@ -37,6 +37,7 @@ add_unit_test(test_preprocessor
     ${SRC}/outofcore/octree_builder.cpp
     ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -48,6 +49,7 @@ add_unit_test(test_data_disk
 add_unit_test(test_async_block_loader
     test_async_block_loader.cpp
     ${SRC}/outofcore/async_block_loader.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -57,6 +59,7 @@ add_unit_test(test_bvh_builder
     ${SRC}/outofcore/octree_builder.cpp
     ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -69,6 +72,7 @@ add_unit_test(test_preprocess_parts
     ${SRC}/outofcore/octree_builder.cpp
     ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -80,11 +84,18 @@ add_unit_test(test_prefetch
     ${SRC}/outofcore/octree_builder.cpp
     ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/bvh_builder.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
+)
+
+add_unit_test(test_block_codec
+    test_block_codec.cpp
+    ${SRC}/outofcore/block_codec.cpp
 )
 
 add_unit_test(test_block_file_io
     test_block_file_io.cpp
+    ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
 )
 
@@ -154,6 +165,7 @@ if(WIN32)
         ${SRC}/outofcore/color_table.cpp
     ${SRC}/outofcore/color_table.cpp
         ${SRC}/outofcore/bvh_builder.cpp
+        ${SRC}/outofcore/block_codec.cpp
         ${SRC}/outofcore/block_file_io.cpp
     )
     target_include_directories(ooc_preprocess_bench PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/extern/glm)

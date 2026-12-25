@@ -28,13 +28,14 @@ struct AtomView {
 class BlockWriter {
 public:
     ~BlockWriter();
-    bool open(const std::string& path, int atomsPerBlock);
+    /** @param compact  Blocks in the form of block_codec.h, except those that do not fit in it. */
+    bool open(const std::string& path, int atomsPerBlock, bool compact);
 
     /**
      * Cuts @p count atoms into blocks; block b of this call holds the positions [b * atomsPerBlock, ...).
      *
      * @param order        Position -> index in the view.
-     * @param sortInBlock  Orders the atoms inside every block along a Morton curve.
+     * @param sortInBlock  Orders the atoms inside every exact block along a Morton curve.
      * @param blocks, blockRgb  The metadata and the mean color of the new blocks are added at the end.
      */
     bool append(const AtomView& view, const std::function<uint32_t(size_t)>& order, uint32_t count, bool sortInBlock,
@@ -49,6 +50,7 @@ private:
     uint32_t m_atomsPerBlock = 0;
     uint32_t m_numBlocks = 0;
     uint64_t m_offset = 0;
+    bool     m_compact = false;
 };
 
 /**
