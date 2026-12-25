@@ -10,6 +10,7 @@
 
 #include "common/raycast.cuh"
 #include "outofcore/ooc_ellipsoid.cuh"
+#include "outofcore/ooc_packed_atom.cuh"
 
 /**
  * A sphere that covers many pixels: the raster leaves it here and launchNearRaster() draws it by
@@ -42,6 +43,17 @@ inline float oocExactBoxPad(float pxScale)
     const float rounding = 0.01f + 2.5f * ulp / (pxScale * pxScale);
     return rounding < 1.5f ? rounding - 0.5f : 1.0f;
 }
+
+/** The atoms on the GPU: atom i of a slot is at slot * atomsPerBlock + i. With words it is the compact pool. */
+struct OocPool {
+    const glm::vec4*          atoms = nullptr;
+    const unsigned char*      colors = nullptr;  ///< Entries of the color table
+    const unsigned int*       ids = nullptr;     ///< Original indices
+    const unsigned long long* words = nullptr;
+    const OocPackedBlock*     blocks = nullptr;  ///< One per slot
+    const OocAtomKind*        kinds = nullptr;
+    unsigned int              atomsPerBlock = 1;
+};
 
 /**
  * What is drawn in the place of a group of atoms: the ellipsoids when there are, the spheres otherwise. In the

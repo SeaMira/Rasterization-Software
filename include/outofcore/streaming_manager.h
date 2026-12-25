@@ -31,6 +31,10 @@
  * first, and when the list is longer than the pool only the first numSlots of them are kept and
  * asked for. Without them the order is the one in which the GPU threads wrote the list.
  *
+ * Compact pool (initialize, packed). An atom takes 8 bytes of GPU memory instead of 21, so the same memory holds 2.6
+ * times the blocks: position, radius and color go in one word (ooc_packed_atom.cuh). The original indices, which only
+ * picking and outlines read, stay in the memory of the host, where the GPU reads the few it needs.
+ *
  * The host staging memory of an upload (pinned) is only reused once the GPU work
  * that reads it has finished (an event per upload set, polled, never waited for).
  * With every set busy no upload is started that frame.
@@ -47,6 +51,8 @@
 
 #include "outofcore/outofcore_types.h"
 #include "outofcore/async_block_loader.h"
+#include "outofcore/ooc_raster_constants.h"
+#include "outofcore/pool_codec.h"
 
 namespace ooc {
 
@@ -76,6 +82,7 @@ public:
      * @param atomsPerBlock        Capacity of one slot.
      * @param maxRequestsPerFrame  Upper bound of blocks uploaded per frame.
      * @param ioThreads            Blocks read from the disk at the same time.
+     * @param packed               Compact pool; canPackPool() must be true.
      */
     void initialize(int numSlots,
                     int totalBlocks,
@@ -83,7 +90,8 @@ public:
                     const std::vector<OocBlockMetadata>& blockMeta,
                     int atomsPerBlock,
                     int maxRequestsPerFrame,
-                    int ioThreads);
+                    int ioThreads,
+                    bool packed);
 
     /** Stops the I/O thread and frees everything. The render stream must be idle. */
     void destroy();
@@ -123,11 +131,9 @@ public:
     void setReadTogether(int blocks) { m_loader.setReadTogether(blocks); }
     int readTogether() const { return m_loader.readTogether(); }
 
-    glm::vec4* getAtomPool() const { return m_d_atomPool; }
-    /** Original scene index of each pooled atom, parallel to getAtomPool(). */
-    uint32_t*  getIdPool()   const { return m_d_idPool; }
-    /** Color table entry of each pooled atom, parallel to getAtomPool(). */
-    uint8_t*   getColorPool() const { return m_d_colorPool; }
+    /** How the kernels find the atom i of a slot. */
+    OocPool    getPool() const;
+    bool       packed() const { return m_packed; }
     int32_t*   getSlotMap()  const { return m_d_slotMap; }
 
     int getNumSlots() const { return m_numSlots; }
@@ -155,6 +161,10 @@ private:
     void moveToMostRecent(int slot);
     void releaseFinishedSets();
     void freeEverything();
+    void allocatePool();
+    /** Copies chunks of the ring, @p count from @p first on, to the start of a device buffer; at most two copies. */
+    template <class T>
+    void copyFromRing(T* device, const T* ring, std::size_t perChunk, std::size_t first, std::size_t count);
 
     AsyncBlockLoader              m_loader;
     std::vector<OocBlockMetadata> m_blockMeta;
@@ -167,6 +177,21 @@ private:
     glm::vec4*    m_d_atomPool    = nullptr;
     uint32_t*     m_d_idPool      = nullptr;
     uint8_t*      m_d_colorPool   = nullptr;
+    // The compact pool has these in place of the atom and color pools
+    bool                m_packed = false;
+    unsigned long long* m_d_words = nullptr;
+    OocPackedBlock*     m_d_packedBlocks = nullptr;  ///< One per slot
+    OocAtomKind*        m_d_kinds = nullptr;
+    unsigned long long* m_d_stagingWords = nullptr;
+    OocPackedBlock*     m_d_stagingBlocks = nullptr;
+    unsigned long long* m_h_ringWords = nullptr;
+    OocPackedBlock*     m_h_ringBlocks = nullptr;
+    OocAtomKind*        m_h_kinds = nullptr;
+    uint32_t*           m_h_idPool = nullptr;        ///< Pinned; m_d_idPool is this one when it is not null
+    AtomKinds           m_kinds;
+    PackedRing          m_packedRing;
+    uint32_t            m_kindsSent = 0;             ///< Entries of the table that are on the GPU
+
     int32_t*      m_d_slotMap     = nullptr;  ///< block id -> slot, -1 if absent
     glm::vec4*    m_d_staging     = nullptr;
     uint32_t*     m_d_stagingIds  = nullptr;

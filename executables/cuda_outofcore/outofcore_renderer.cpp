@@ -74,6 +74,7 @@ OutOfCoreRenderer::OutOfCoreRenderer(const SceneSettings& settings, bool useGrap
     m_visibilityThreshold        = m_config.visibilityThreshold;
     if (settings.oocProxies != "ellipsoids" && settings.oocProxies != "spheres")
         std::cerr << "[OOC] unknown outofcore.proxies \"" << settings.oocProxies << "\": using ellipsoids" << std::endl;
+    m_packedPool                 = settings.oocCompactPool;
     m_ellipsoids                 = settings.oocProxies != "spheres";
     m_ellipsoidsPerBlock         = validEllipsoidsPerBlock(settings.oocEllipsoidsPerBlock);
     m_lodArea                    = std::max(0.0f, settings.oocLodArea);
@@ -227,8 +228,11 @@ void OutOfCoreRenderer::setScene(const scene::SceneData& scene)
 
     m_gpu.create(prep, ellipsoids ? &shapes : nullptr, m_config.maxVisibleBlocks > 0 ? m_config.maxVisibleBlocks : m_totalBlocks,
                  m_config.occlusionMethod);
+    const bool packedPool = m_packedPool && canPackPool(prep.blocks);
+    if (m_packedPool && !packedPool)
+        std::cerr << "[OOC] compact_pool needs every block in the compact form (compact_blocks): using the normal pool" << std::endl;
     m_streaming.initialize(m_poolSlots, m_totalBlocks, prep.blockFilePath, prep.blocks,
-                           m_config.atomsPerBlock, m_config.maxRequestsPerFrame, m_config.ioThreads);
+                           m_config.atomsPerBlock, m_config.maxRequestsPerFrame, m_config.ioThreads, packedPool);
     if (!prep.palette.empty()) {
         PF_MEMORY("scene");
         m_palette.allocate(prep.palette.size());
@@ -325,8 +329,7 @@ bool OutOfCoreRenderer::cullsProxies() const
 DrawSource OutOfCoreRenderer::drawSource() const
 {
     DrawSource source;
-    source.pool = m_streaming.getAtomPool();
-    source.poolIds = m_streaming.getIdPool();
+    source.pool = m_streaming.getPool();
     source.slotMap = m_streaming.getSlotMap();
     source.atomsPerBlock = m_config.atomsPerBlock;
     source.width = m_width;
@@ -744,7 +747,7 @@ void OutOfCoreRenderer::render(Camera& camera, const render::FrameOptions& optio
         PF_PUSH_CUDA("Resolve");
         const Targets::Surfaces surfaces = m_targets.map(stream, options.auxiliaryTargets);
         const DrawSource source = drawSource();
-        launchResolveOoc(m_visibility.get(), source.pool, source.poolIds, source.proxies, m_streaming.getColorPool(), m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
+        launchResolveOoc(m_visibility.get(), source.pool, source.proxies, m_palette.get(), m_width, m_height, surfaces.color, surfaces.viewDepth, surfaces.entityId,
                          options.auxiliaryTargets, stream);
         // Nothing reads the pool after the resolve: the next scatter may overwrite slots.
         m_streaming.markFrameEnd(stream);
@@ -921,6 +924,14 @@ std::vector<render::Param> OutOfCoreRenderer::params()
              m_rebuildScene = true;
          })
         .slow = true;
+    flag("compact_pool", "Bloques comprimidos en la tarjeta",
+         "Un átomo ocupa 8 bytes de la tarjeta y no 21: caben 2,6 veces más bloques. Necesita los bloques comprimidos en el disco. Cambiarlo carga otra vez la escena.",
+         [this] { return m_packedPool; }, [this](bool on) {
+             if (on == m_packedPool) return;
+             m_packedPool = on;
+             m_rebuildScene = true;
+         })
+        .slow = true;
     return list;
 }
 
@@ -979,7 +990,7 @@ void OutOfCoreRenderer::drawGui()
         ImGui::TextUnformatted("The graph could not be built: using the stream path.");
     else if (m_graphs.valid())
         ImGui::Text("Graphs built in %.1f ms (%s)", m_graphs.buildMs(), methodName(m_config.occlusionMethod));
-    ImGui::Text("Blocks: %d, pool slots: %d", m_totalBlocks, m_poolSlots);
+    ImGui::Text("Blocks: %d, pool slots: %d%s", m_totalBlocks, m_poolSlots, m_streaming.packed() ? " (compact)" : "");
     drawDiskGui();
     if (m_ready) {
         const StreamingStats& ss = m_streaming.stats();

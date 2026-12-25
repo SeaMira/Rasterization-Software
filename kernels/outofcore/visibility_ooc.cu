@@ -14,6 +14,7 @@
 #include <cuda_runtime.h>
 #include <device_launch_parameters.h>
 #include <glm/glm.hpp>
+#include <type_traits>
 
 #include "outofcore/outofcore_types.h"
 #include "outofcore/ooc_raster_constants.h"
@@ -38,6 +39,32 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
     // All bits set is rc::kEmptyVisibility.
     cudaMemsetAsync(d_visibility, 0xFF,
                     static_cast<size_t>(width) * height * sizeof(unsigned long long), stream);
+}
+
+// ─────────────────── Atoms of the pool ───────────────────
+
+template <bool Packed>
+__device__ __forceinline__ glm::vec4 poolAtom(const OocPool& pool, unsigned int slot, unsigned int index)
+{
+    if (!Packed) return pool.atoms[index];
+    const OocPackedBlock block = pool.blocks[slot];
+    const unsigned long long word = pool.words[index];
+    return glm::vec4(ooc::packedPosition(block, word), pool.kinds[ooc::packedKind(block, word)].radius);
+}
+
+template <bool Packed>
+__device__ __forceinline__ unsigned int poolColor(const OocPool& pool, unsigned int slot, unsigned int index)
+{
+    if (!Packed) return pool.colors[index];
+    return pool.kinds[ooc::packedKind(pool.blocks[slot], pool.words[index])].color;
+}
+
+/** Calls @p f with two constants, so that a kernel for each case can be chosen. */
+template <class F>
+auto withConstants(bool a, bool b, const F& f)
+{
+    if (a) return b ? f(std::true_type(), std::true_type()) : f(std::true_type(), std::false_type());
+    return b ? f(std::false_type(), std::true_type()) : f(std::false_type(), std::false_type());
 }
 
 // ─────────────────── Raster ───────────────────
@@ -180,9 +207,9 @@ __device__ __forceinline__ bool rasterProxy(const rc::RayCamera& cam, const OocP
  * ceil(atomsPerBlock / 256) thread groups. A block that is not resident is counted, and with
  * drawStandIns its proxies fill the pixels where nothing else is drawn.
  */
-template <bool DepthFirst, bool Ellipsoids>
+template <bool DepthFirst, bool Ellipsoids, bool Packed>
 __global__ void blockRasterKernel(
-    const glm::vec4*    __restrict__ pool,
+    OocPool                          pool,
     const int32_t*      __restrict__ slotMap,
     const unsigned int* __restrict__ filteredBlockIds,
     const unsigned int* __restrict__ d_first,
@@ -221,22 +248,24 @@ __global__ void blockRasterKernel(
     if (i >= count) return;
 
     const unsigned int index = static_cast<unsigned int>(slot) * atomsPerBlock + i;
-    if (rasterShape<DepthFirst>(cam, sphereShape(cam, pool[index]), index, visibility, nearSpheres, nearCount))
+    if (rasterShape<DepthFirst>(cam, sphereShape(cam, poolAtom<Packed>(pool, static_cast<unsigned int>(slot), index)), index, visibility, nearSpheres, nearCount))
         atomicAdd(rasterAtomCount, 1u);
 }
 
 extern "C" void launchBlockRaster(
-    const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
+    const OocPool& pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
     const OocProxies& proxies, unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
     OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     bool depthFirst, cudaStream_t stream)
 {
     if (entryBound == 0) return;
-    const auto kernel = proxies.ellipsoids ? (depthFirst ? blockRasterKernel<true, true> : blockRasterKernel<false, true>)
-                                           : (depthFirst ? blockRasterKernel<true, false> : blockRasterKernel<false, false>);
+    const auto kernel = withConstants(proxies.ellipsoids != nullptr, pool.words != nullptr, [&](auto ellipsoids, auto packed) {
+        constexpr bool E = decltype(ellipsoids)::value, P = decltype(packed)::value;
+        return depthFirst ? &blockRasterKernel<true, E, P> : &blockRasterKernel<false, E, P>;
+    });
     kernel<<<entryBound * ((atomsPerBlock + 255) / 256), 256, 0, stream>>>(
-        d_pool, d_slotMap, d_filteredBlockIds, d_first, d_last, d_blockAtomCounts,
+        pool, d_slotMap, d_filteredBlockIds, d_first, d_last, d_blockAtomCounts,
         proxies, atomsPerBlock,
         d_visibility, d_nearSpheres, d_nearCount, d_rasterAtomCount, d_activeCount, d_missingCount);
 }
@@ -298,9 +327,9 @@ extern "C" void launchLodRaster(
  * written, sorted and counted first. Here near spheres are few and cover most of the screen, so
  * the pairs would be many and the list is short: each tile just reads it.
  */
-template <bool Ellipsoids>
+template <bool Ellipsoids, bool Packed>
 __global__ void nearRasterKernel(
-    const glm::vec4*    __restrict__ pool,
+    OocPool                          pool,
     OocProxies                       proxies,
     OocNearSphere*      __restrict__ nearSpheres,
     const unsigned int* __restrict__ nearCount,
@@ -358,7 +387,8 @@ __global__ void nearRasterKernel(
                     shAxes[2 * k] = glm::vec4(e.axis[0].y, e.axis[0].z, e.axis[1].x, e.axis[1].y);
                     shAxes[2 * k + 1] = glm::vec4(e.axis[1].z, e.axis[2]);
                 } else {
-                    const SphereShape s = sphereShape(cam, proxy ? proxies.spheres[place - proxies.first] : pool[place]);
+                    const SphereShape s = sphereShape(cam, proxy ? proxies.spheres[place - proxies.first]
+                                                                : poolAtom<Packed>(pool, place / pool.atomsPerBlock, place));
                     shSphere[k] = glm::vec4(s.center, s.radius);
                 }
                 shNearest[k] = s.nearest;
@@ -414,15 +444,17 @@ __global__ void nearRasterKernel(
 }
 
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, const OocProxies& proxies,
+    const OocPool& pool, const OocProxies& proxies,
     OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream)
 {
     const dim3 block(OOC_NEAR_TILE, OOC_NEAR_TILE);
     const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
-    const auto kernel = proxies.ellipsoids ? nearRasterKernel<true> : nearRasterKernel<false>;
-    kernel<<<grid, block, 0, stream>>>(d_pool, proxies, d_nearSpheres, d_nearCount, d_visibility, d_rasterAtomCount);
+    const auto kernel = withConstants(proxies.ellipsoids != nullptr, pool.words != nullptr, [](auto ellipsoids, auto packed) {
+        return &nearRasterKernel<decltype(ellipsoids)::value, decltype(packed)::value>;
+    });
+    kernel<<<grid, block, 0, stream>>>(pool, proxies, d_nearSpheres, d_nearCount, d_visibility, d_rasterAtomCount);
 }
 
 // ─────────────────── Resolve ───────────────────
@@ -434,13 +466,11 @@ __device__ inline glm::vec3 unpackRgb(unsigned int rgb)
                      ((rgb >> 16) & 0xFFu) * (1.0f / 255.0f));
 }
 
-template <bool Aux, bool Ellipsoids>
+template <bool Aux, bool Ellipsoids, bool Packed>
 __global__ void resolveOocKernel(
     const unsigned long long* __restrict__ visibility,
-    const glm::vec4*          __restrict__ pool,
-    const unsigned int*       __restrict__ poolIds,
+    OocPool                                pool,
     OocProxies                             proxies,
-    const unsigned char*      __restrict__ poolColors,  // entry of the color table
     const unsigned int*       __restrict__ palette,     // 256 colors, or null
     cudaSurfaceObject_t                    colorImage,
     cudaSurfaceObject_t                    viewDepthImage,
@@ -470,16 +500,18 @@ __global__ void resolveOocKernel(
             base = ooc::ellipsoidColor(e);
             hit = ellipsoidShape(cam, e).intersect(cam.position, rd);
         } else {
+            const unsigned int slot = idx / pool.atomsPerBlock;
             if (proxy)
                 base = unpackRgb(proxies.info[idx - proxies.first] & OOC_INFO_COLOR_MASK);
             else if (palette)
-                base = unpackRgb(palette[poolColors[idx]]);
-            hit = sphereShape(cam, proxy ? proxies.spheres[idx - proxies.first] : pool[idx]).intersect(cam.position, rd);
+                base = unpackRgb(palette[poolColor<Packed>(pool, slot, idx)]);
+            hit = sphereShape(cam, proxy ? proxies.spheres[idx - proxies.first] : poolAtom<Packed>(pool, slot, idx))
+                      .intersect(cam.position, rd);
         }
         color = rc::shadeLambert(base, hit.normal, rd);
         if (Aux) {
             depth = rc::visibilityDepth(word & ~kStandInBit);
-            if (!proxy) entity = poolIds[idx];
+            if (!proxy) entity = pool.ids[idx];
         }
     }
 
@@ -493,10 +525,8 @@ __global__ void resolveOocKernel(
 
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility,
-    const glm::vec4*          d_pool,
-    const unsigned int*       d_poolIds,
+    const OocPool&            pool,
     const OocProxies&         proxies,
-    const unsigned char*      d_poolColors,
     const unsigned int*       d_palette,
     unsigned int              width,
     unsigned int              height,
@@ -508,9 +538,11 @@ extern "C" void launchResolveOoc(
 {
     const dim3 block(16, 16);
     const dim3 grid((width + block.x - 1) / block.x, (height + block.y - 1) / block.y);
-    const auto kernel = proxies.ellipsoids ? (auxiliary ? resolveOocKernel<true, true> : resolveOocKernel<false, true>)
-                                           : (auxiliary ? resolveOocKernel<true, false> : resolveOocKernel<false, false>);
-    kernel<<<grid, block, 0, stream>>>(d_visibility, d_pool, d_poolIds, proxies, d_poolColors, d_palette,
+    const auto kernel = withConstants(proxies.ellipsoids != nullptr, pool.words != nullptr, [&](auto ellipsoids, auto packed) {
+        constexpr bool E = decltype(ellipsoids)::value, P = decltype(packed)::value;
+        return auxiliary ? &resolveOocKernel<true, E, P> : &resolveOocKernel<false, E, P>;
+    });
+    kernel<<<grid, block, 0, stream>>>(d_visibility, pool, proxies, d_palette,
                                        colorImage, viewDepthImage, entityImage);
 }
 

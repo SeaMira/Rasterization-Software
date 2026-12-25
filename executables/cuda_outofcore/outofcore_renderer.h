@@ -201,6 +201,7 @@ private:
     bool m_aroundOn = true;      ///< Load what is just outside the view when there is nothing more urgent
     int m_nextSide = 0;
     bool m_standIns = true;  ///< Draw the proxies of a block until the block arrives
+    bool m_packedPool = false;    ///< Wanted; m_streaming.packed() says if the scene allows it
     bool m_ellipsoids = true;     ///< The proxies are ellipsoids and not spheres
     int m_ellipsoidsPerBlock = 8;
     float m_lodArea = OOC_DEFAULT_LOD_AREA_THRESHOLD;  ///< Part of the screen under which a node is drawn with its proxies

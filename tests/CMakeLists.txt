@@ -51,7 +51,15 @@ add_unit_test(test_async_block_loader
     ${SRC}/outofcore/async_block_loader.cpp
     ${SRC}/outofcore/block_codec.cpp
     ${SRC}/outofcore/block_file_io.cpp
+    ${SRC}/outofcore/pool_codec.cpp
 )
+target_include_directories(test_async_block_loader PRIVATE ${CMAKE_SOURCE_DIR}/kernels)
+
+add_unit_test(test_pool_codec
+    test_pool_codec.cpp
+    ${SRC}/outofcore/pool_codec.cpp
+)
+target_include_directories(test_pool_codec PRIVATE ${CMAKE_SOURCE_DIR}/kernels)
 
 add_unit_test(test_bvh_builder
     test_bvh_builder.cpp

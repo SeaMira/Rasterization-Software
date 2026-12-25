@@ -26,6 +26,8 @@
 
 namespace ooc {
 
+struct PackedRing;
+
 /** A block that has been read into chunk `chunk` of the staging ring. */
 struct LoadedBlock {
     uint32_t blockId;
@@ -60,11 +62,13 @@ public:
      * @param chunkCount     Number of chunks in the ring.
      * @param atomsPerChunk  Capacity of one chunk.
      * @param threads        Reads at the same time (at least 1).
+     * @param packed         If not null, the blocks are left there in the form of the compact pool, and only their
+     *                       indices in @p ringIds: @p ring and @p ringColors are not used. Must outlive the loader.
      */
     bool start(const std::string& blockFilePath,
                const std::vector<OocBlockMetadata>& blockMeta,
                glm::vec4* ring, uint32_t* ringIds, uint8_t* ringColors, uint32_t chunkCount, uint32_t atomsPerChunk,
-               int threads);
+               int threads, const PackedRing* packed = nullptr);
 
     /** Stop and join the I/O threads. Safe to call twice. */
     void stop();
@@ -98,6 +102,7 @@ private:
     glm::vec4*                           m_ring = nullptr;
     uint32_t*                            m_ringIds = nullptr;
     uint8_t*                             m_ringColors = nullptr;
+    const PackedRing*                    m_packed = nullptr;
     uint32_t                             m_chunkCount = 0;
     uint32_t                             m_atomsPerChunk = 0;
 

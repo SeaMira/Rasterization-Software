@@ -42,6 +42,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [36](36-bloques-comprimidos.md) | Out-of-core: bloques de 4 KB y lecturas de varios bloques, casi cuatro veces menos huecos | hecho, [PR #51](https://github.com/SeaMira/Rasterization-Software/pull/51) |
 | [37](37-formula-rayo-esfera.md) | Una fórmula rayo-esfera que no pierde decimales lejos de la cámara | hecho; falta medir en la tarjeta |
 | [38](38-elipsoides.md) | Elipsoides en lugar de esferas grandes para los grupos de átomos | hecho; falta medir en la tarjeta |
+| [39](39-bloques-comprimidos-en-la-tarjeta.md) | Bloques comprimidos también en la memoria de la tarjeta | hecho y apagado; falta medir en la tarjeta |
 
 ## Cómo leer las entradas
 

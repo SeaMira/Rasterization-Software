@@ -121,6 +121,8 @@ struct SceneSettings
     int oocReadTogether = 8;
     /** Blocks in the disk in the compact form (positions rounded to 1/4096); false: every float as it is. */
     bool oocCompactBlocks = true;
+    /** Atoms of 8 bytes in the pool of the GPU instead of 21; needs oocCompactBlocks. */
+    bool oocCompactPool = false;
     /** What a far group of atoms, or a block on its way, is drawn as: "ellipsoids" or "spheres" (one per block). */
     std::string oocProxies = "ellipsoids";
     /** 1, 2, 4 or 8. */

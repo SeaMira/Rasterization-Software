@@ -272,6 +272,7 @@ SceneSettings SceneConfigLoader::loadFromFile(const std::string& configPath)
         settings.oocDataDir             = parseString(oocSection, "data_dir", settings.oocDataDir);
         settings.oocIoThreads           = parseInt(oocSection, "io_threads", settings.oocIoThreads);
         settings.oocCompactBlocks       = parseBool(oocSection, "compact_blocks", settings.oocCompactBlocks);
+        settings.oocCompactPool         = parseBool(oocSection, "compact_pool", settings.oocCompactPool);
         settings.oocReadTogether        = parseInt(oocSection, "read_together", settings.oocReadTogether);
         settings.oocProxies             = parseString(oocSection, "proxies", settings.oocProxies);
         settings.oocEllipsoidsPerBlock  = parseInt(oocSection, "ellipsoids_per_block", settings.oocEllipsoidsPerBlock);
@@ -378,6 +379,7 @@ void SceneConfigLoader::saveToFile(const SceneSettings& settings, const std::str
     file << "        \"max_requests_per_frame\": " << settings.oocMaxRequestsPerFrame << ",\n";
     file << "        \"read_together\": " << settings.oocReadTogether << ",\n";
     file << "        \"compact_blocks\": " << (settings.oocCompactBlocks ? "true" : "false") << ",\n";
+    file << "        \"compact_pool\": " << (settings.oocCompactPool ? "true" : "false") << ",\n";
     file << "        \"proxies\": \"" << settings.oocProxies << "\",\n";
     file << "        \"ellipsoids_per_block\": " << settings.oocEllipsoidsPerBlock << ",\n";
     file << "        \"lod_area\": " << settings.oocLodArea << ",\n";

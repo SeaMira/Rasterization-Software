@@ -83,6 +83,7 @@ include/outofcore/
   prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
   prefetch_worker.h      – Hilo que calcula la precarga
   stand_ins.h            – Qué esfera se dibuja mientras llega cada bloque
+  pool_codec.h           – Pasa un bloque a la forma comprimida del pool
   ellipsoids.h           – Los elipsoides que representan grupos de átomos
   data_disk.h            – Discos del equipo y dónde va el archivo de bloques
 
@@ -98,6 +99,7 @@ src/outofcore/
   streaming_manager.cpp  – Gestión del pool con LRU
   prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
   prefetch_worker.cpp, stand_ins.cpp, data_disk.cpp
+  pool_codec.cpp
   ellipsoids.cpp         – Ajuste a los átomos de cada bloque y archivo donde se guardan
 
 kernels/outofcore/
@@ -105,6 +107,7 @@ kernels/outofcore/
                            en una o dos fases, probabilística)
   visibility_ooc.cu      – Visibility buffer: raster de esferas, resolve, HiZ
   streaming_scatter.cu   – Reparto del staging a los slots del pool
+  ooc_packed_atom.cuh    – Un átomo del pool en 8 bytes
   ooc_ellipsoid.cuh      – Un elipsoide en 16 bytes: su extensión en pantalla y su prueba con un rayo
   ooc_raster_constants.h – Constantes del raster/resolve (usa common/raycast.cuh)
 
@@ -332,6 +335,13 @@ El frame de render nunca espera al disco.
    ese evento y aplica en un kernel las actualizaciones del slot map
    (evicciones y nuevas asignaciones).
 4. En lugar de un bloque que no está en el slot map se dibuja su forma aproximada, detrás de todo (`stand_ins`).
+
+### Pool comprimido (`compact_pool`, apagado por defecto)
+
+Un átomo ocupa 8 bytes de la tarjeta y no 21, así que caben 2,6 veces más bloques (hay que subir
+`max_block_pool_slots`). Posición, radio y color van en una palabra que se lee sola (`ooc_packed_atom.cuh`), y los índices
+originales quedan en memoria pinned del host. Necesita que todos los bloques estén comprimidos en el disco; si no, avisa y usa el
+pool normal (`docs/bitacora/39-bloques-comprimidos-en-la-tarjeta.md`).
 
 ### Seguridad de los slots (LRU)
 

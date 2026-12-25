@@ -31,6 +31,14 @@ extern "C" void launchScatterStagingToPool(
     const unsigned int* d_atomCounts, unsigned int numUploads,
     int atomsPerBlock, cudaStream_t stream);
 
+extern "C" void launchScatterPackedToPool(
+    const unsigned long long* d_staging, const OocPackedBlock* d_stagingBlocks, const uint32_t* ringIds,
+    unsigned int firstChunk, unsigned int ringChunks,
+    unsigned long long* d_words, OocPackedBlock* d_blocks, uint32_t* idPool,
+    const unsigned int* d_slotOffsets, const int32_t* d_slotIds,
+    const unsigned int* d_atomCounts, unsigned int numUploads,
+    int atomsPerBlock, cudaStream_t stream);
+
 extern "C" void launchApplySlotMapUpdates(
     int32_t* d_blockSlotMap, const uint32_t* d_blockIds,
     const int32_t* d_slots, unsigned int numUpdates,
@@ -62,7 +70,8 @@ void StreamingManager::initialize(int numSlots,
                                   const std::vector<OocBlockMetadata>& blockMeta,
                                   int atomsPerBlock,
                                   int maxRequestsPerFrame,
-                                  int ioThreads)
+                                  int ioThreads,
+                                  bool packed)
 {
     destroy();
 
@@ -71,30 +80,21 @@ void StreamingManager::initialize(int numSlots,
     m_blockMeta           = blockMeta;
     m_atomsPerBlock       = atomsPerBlock;
     m_maxRequestsPerFrame = maxRequestsPerFrame;
+    m_packed              = packed;
 
-    const size_t slotAtoms     = static_cast<size_t>(numSlots) * atomsPerBlock;
-    const size_t blockBytes    = static_cast<size_t>(atomsPerBlock) * sizeof(glm::vec4);
-    const size_t atomPoolBytes = slotAtoms * sizeof(glm::vec4);
-    const size_t slotMapBytes  = static_cast<size_t>(totalBlocks) * sizeof(int32_t);
     const size_t mr            = static_cast<size_t>(maxRequestsPerFrame);
     const size_t stagingAtoms  = mr * atomsPerBlock;
-
-    {
-        PF_MEMORY("block pool");
-        OOC_CUDA_CHECK(cudaMalloc(&m_d_atomPool, atomPoolBytes));
-        OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, atomPoolBytes));
-        OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
-        OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
-        OOC_CUDA_CHECK(cudaMalloc(&m_d_colorPool, slotAtoms));
-        OOC_CUDA_CHECK(cudaMemset(m_d_colorPool, 0, slotAtoms));
-        OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
-        OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
-    }
+    allocatePool();
 
     PF_MEMORY("staging");
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     stagingAtoms * sizeof(glm::vec4)));
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingIds,  stagingAtoms * sizeof(uint32_t)));
-    OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingColors, stagingAtoms));
+    if (m_packed) {
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingWords,  stagingAtoms * sizeof(unsigned long long)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingBlocks, mr * sizeof(OocPackedBlock)));
+    } else {
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_staging,     stagingAtoms * sizeof(glm::vec4)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingIds,  stagingAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_stagingColors, stagingAtoms));
+    }
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotOffsets, mr * sizeof(unsigned int)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_slotIds,     mr * sizeof(int32_t)));
     OOC_CUDA_CHECK(cudaMalloc(&m_d_atomCounts,  mr * sizeof(unsigned int)));
@@ -103,9 +103,18 @@ void StreamingManager::initialize(int numSlots,
 
     m_ringChunks = static_cast<uint32_t>(RING_BATCHES * maxRequestsPerFrame);
     const size_t ringAtoms = static_cast<size_t>(m_ringChunks) * atomsPerBlock;
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ring,    ringAtoms * sizeof(glm::vec4), cudaHostAllocDefault));
     OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringIds, ringAtoms * sizeof(uint32_t),  cudaHostAllocDefault));
-    OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringColors, ringAtoms, cudaHostAllocDefault));
+    if (m_packed) {
+        OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringWords, ringAtoms * sizeof(unsigned long long), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringBlocks, m_ringChunks * sizeof(OocPackedBlock), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&m_h_kinds, OOC_MOST_ATOM_KINDS * sizeof(OocAtomKind), cudaHostAllocDefault));
+        m_kinds.reset(m_h_kinds);
+        m_kindsSent = 0;
+        m_packedRing = {m_h_ringWords, m_h_ringBlocks, &m_kinds};
+    } else {
+        OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ring,    ringAtoms * sizeof(glm::vec4), cudaHostAllocDefault));
+        OOC_CUDA_CHECK(cudaHostAlloc(&m_h_ringColors, ringAtoms, cudaHostAllocDefault));
+    }
     for (UploadSet& s : m_sets) {
         OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotOffsets, mr * sizeof(unsigned int), cudaHostAllocDefault));
         OOC_CUDA_CHECK(cudaHostAlloc(&s.h_slotIds,     mr * sizeof(int32_t), cudaHostAllocDefault));
@@ -141,14 +150,58 @@ void StreamingManager::initialize(int numSlots,
     m_speculative.assign(totalBlocks, 0);
 
     if (!m_loader.start(blockFilePath, m_blockMeta, m_h_ring, m_h_ringIds, m_h_ringColors, m_ringChunks,
-                        static_cast<uint32_t>(atomsPerBlock), ioThreads))
+                        static_cast<uint32_t>(atomsPerBlock), ioThreads, m_packed ? &m_packedRing : nullptr))
         std::cerr << "[OOC] StreamingManager: I/O thread not started." << std::endl;
 
+    const size_t ringAtomBytes = sizeof(uint32_t) + (m_packed ? sizeof(unsigned long long) : sizeof(glm::vec4) + 1);
     std::cout << "[OOC] StreamingManager: " << numSlots << " slots, "
-              << totalBlocks << " blocks, pool = "
-              << (atomPoolBytes / (1024 * 1024)) << " MB, staging ring = "
-              << (m_ringChunks * (blockBytes + atomsPerBlock * (sizeof(uint32_t) + 1)) / (1024 * 1024))
-              << " MB." << std::endl;
+              << totalBlocks << " blocks, " << (m_packed ? "compact pool = " : "pool = ")
+              << (deviceMemoryBytes() / (1024 * 1024)) << " MB of GPU memory";
+    if (m_h_idPool) std::cout << " and " << (static_cast<size_t>(numSlots) * atomsPerBlock * sizeof(uint32_t) / (1024 * 1024)) << " MB of RAM";
+    std::cout << ", staging ring = " << (ringAtoms * ringAtomBytes / (1024 * 1024)) << " MB." << std::endl;
+}
+
+void StreamingManager::allocatePool()
+{
+    PF_MEMORY("block pool");
+    const size_t slotAtoms    = static_cast<size_t>(m_numSlots) * m_atomsPerBlock;
+    const size_t slotMapBytes = static_cast<size_t>(m_totalBlocks) * sizeof(int32_t);
+    if (m_packed) {
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_words, slotAtoms * sizeof(unsigned long long)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_packedBlocks, static_cast<size_t>(m_numSlots) * sizeof(OocPackedBlock)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_kinds, OOC_MOST_ATOM_KINDS * sizeof(OocAtomKind)));
+        // A slot is only read once it holds a block, so nothing is cleared.
+        if (cudaHostAlloc(&m_h_idPool, slotAtoms * sizeof(uint32_t), cudaHostAllocDefault) == cudaSuccess) {
+            m_d_idPool = m_h_idPool;
+        } else {
+            m_h_idPool = nullptr;
+            cudaGetLastError();
+            std::cerr << "[OOC] no room in RAM for the indices of the atoms: they go to the GPU" << std::endl;
+            OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
+        }
+    } else {
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_atomPool, slotAtoms * sizeof(glm::vec4)));
+        OOC_CUDA_CHECK(cudaMemset(m_d_atomPool, 0, slotAtoms * sizeof(glm::vec4)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_idPool, slotAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMemset(m_d_idPool, 0, slotAtoms * sizeof(uint32_t)));
+        OOC_CUDA_CHECK(cudaMalloc(&m_d_colorPool, slotAtoms));
+        OOC_CUDA_CHECK(cudaMemset(m_d_colorPool, 0, slotAtoms));
+    }
+    OOC_CUDA_CHECK(cudaMalloc(&m_d_slotMap, slotMapBytes));
+    OOC_CUDA_CHECK(cudaMemset(m_d_slotMap, 0xFF, slotMapBytes)); // every entry -1
+}
+
+OocPool StreamingManager::getPool() const
+{
+    OocPool pool;
+    pool.atoms = m_d_atomPool;
+    pool.colors = m_d_colorPool;
+    pool.ids = m_d_idPool;
+    pool.words = m_d_words;
+    pool.blocks = m_d_packedBlocks;
+    pool.kinds = m_d_kinds;
+    pool.atomsPerBlock = static_cast<unsigned int>(m_atomsPerBlock);
+    return pool;
 }
 
 size_t StreamingManager::deviceMemoryBytes() const
@@ -156,11 +209,16 @@ size_t StreamingManager::deviceMemoryBytes() const
     if (m_numSlots <= 0 || m_totalBlocks <= 0)
         return 0;
 
-    const size_t atomBytes = sizeof(glm::vec4) + sizeof(uint32_t) + 1;
-    const size_t blockBytes = static_cast<size_t>(m_atomsPerBlock) * atomBytes;
+    const size_t apb = static_cast<size_t>(m_atomsPerBlock);
+    const size_t slots = static_cast<size_t>(m_numSlots);
     const size_t mr = static_cast<size_t>(m_maxRequestsPerFrame);
-    const size_t pool = static_cast<size_t>(m_numSlots) * blockBytes +
-                        static_cast<size_t>(m_totalBlocks) * sizeof(int32_t);
+    const size_t blockBytes = m_packed ? apb * sizeof(unsigned long long) + sizeof(OocPackedBlock)
+                                       : apb * (sizeof(glm::vec4) + sizeof(uint32_t) + 1);
+    size_t pool = slots * blockBytes + static_cast<size_t>(m_totalBlocks) * sizeof(int32_t);
+    if (m_packed) {
+        pool += OOC_MOST_ATOM_KINDS * sizeof(OocAtomKind);
+        if (!m_h_idPool) pool += slots * apb * sizeof(uint32_t);
+    }
     const size_t scatter =
         mr * sizeof(unsigned int) + mr * sizeof(int32_t) + mr * sizeof(unsigned int) +
         mr * 2u * sizeof(uint32_t) + mr * 2u * sizeof(int32_t);
@@ -188,7 +246,17 @@ void StreamingManager::freeEverything()
     auto freeDevice = [](auto*& p) { if (p) { cudaFree(p); p = nullptr; } };
     auto freeHost   = [](auto*& p) { if (p) { cudaFreeHost(p); p = nullptr; } };
     freeDevice(m_d_atomPool);
+    if (m_h_idPool) m_d_idPool = nullptr;  // the same memory, freed below
     freeDevice(m_d_idPool);
+    freeHost(m_h_idPool);
+    freeDevice(m_d_words);
+    freeDevice(m_d_packedBlocks);
+    freeDevice(m_d_kinds);
+    freeDevice(m_d_stagingWords);
+    freeDevice(m_d_stagingBlocks);
+    freeHost(m_h_ringWords);
+    freeHost(m_h_ringBlocks);
+    freeHost(m_h_kinds);
     freeDevice(m_d_colorPool);
     freeDevice(m_d_slotMap);
     freeDevice(m_d_staging);
@@ -239,6 +307,17 @@ void StreamingManager::releaseFinishedSets()
         s.busy = false;
     }
     cudaGetLastError(); // cudaEventQuery reports "not ready" through the error state
+}
+
+template <class T>
+void StreamingManager::copyFromRing(T* device, const T* ring, std::size_t perChunk, std::size_t first, std::size_t count)
+{
+    const std::size_t head = std::min<std::size_t>(count, m_ringChunks - first);
+    OOC_CUDA_CHECK(cudaMemcpyAsync(device, ring + first * perChunk, head * perChunk * sizeof(T),
+                                   cudaMemcpyHostToDevice, m_copyStream));
+    if (head < count)
+        OOC_CUDA_CHECK(cudaMemcpyAsync(device + head * perChunk, ring, (count - head) * perChunk * sizeof(T),
+                                       cudaMemcpyHostToDevice, m_copyStream));
 }
 
 void StreamingManager::beginUploads()
@@ -308,28 +387,23 @@ void StreamingManager::beginUploads()
     set->busy          = true;
     m_current          = set;
 
-    // The batch occupies consecutive chunks: at most two copies (ring wrap).
+    // The batch occupies consecutive chunks.
     const size_t apb   = static_cast<size_t>(m_atomsPerBlock);
     const size_t first = batch.front().chunk;
-    const size_t head  = std::min(batch.size(), m_ringChunks - first);
-    const size_t tail  = batch.size() - head;
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_staging, m_h_ring + first * apb,
-                                   head * apb * sizeof(glm::vec4),
-                                   cudaMemcpyHostToDevice, m_copyStream));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds, m_h_ringIds + first * apb,
-                                   head * apb * sizeof(uint32_t),
-                                   cudaMemcpyHostToDevice, m_copyStream));
-    OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingColors, m_h_ringColors + first * apb, head * apb,
-                                   cudaMemcpyHostToDevice, m_copyStream));
-    if (tail > 0) {
-        OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_staging + head * apb, m_h_ring,
-                                       tail * apb * sizeof(glm::vec4),
-                                       cudaMemcpyHostToDevice, m_copyStream));
-        OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingIds + head * apb, m_h_ringIds,
-                                       tail * apb * sizeof(uint32_t),
-                                       cudaMemcpyHostToDevice, m_copyStream));
-        OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_stagingColors + head * apb, m_h_ringColors, tail * apb,
-                                       cudaMemcpyHostToDevice, m_copyStream));
+    if (m_packed) {
+        copyFromRing(m_d_stagingWords, m_h_ringWords, apb, first, batch.size());
+        copyFromRing(m_d_stagingBlocks, m_h_ringBlocks, 1, first, batch.size());
+        // The kinds of these blocks were added before the blocks were given as read.
+        const uint32_t kinds = m_kinds.count();
+        if (kinds > m_kindsSent)
+            OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_kinds + m_kindsSent, m_h_kinds + m_kindsSent,
+                                           (kinds - m_kindsSent) * sizeof(OocAtomKind),
+                                           cudaMemcpyHostToDevice, m_copyStream));
+        m_kindsSent = kinds;
+    } else {
+        copyFromRing(m_d_staging, m_h_ring, apb, first, batch.size());
+        copyFromRing(m_d_stagingIds, m_h_ringIds, apb, first, batch.size());
+        copyFromRing(m_d_stagingColors, m_h_ringColors, apb, first, batch.size());
     }
 
     OOC_CUDA_CHECK(cudaMemcpyAsync(m_d_slotOffsets, set->h_slotOffsets,
@@ -346,10 +420,17 @@ void StreamingManager::beginUploads()
     // slots that frame may still be reading, so it waits for the frame to end.
     if (m_frameEndRecorded)
         OOC_CUDA_CHECK(cudaStreamWaitEvent(m_copyStream, m_frameEnd, 0));
-    launchScatterStagingToPool(
-        m_d_staging, m_d_stagingIds, m_d_stagingColors, m_d_atomPool, m_d_idPool, m_d_colorPool,
-        m_d_slotOffsets, m_d_slotIds, m_d_atomCounts, numUploads,
-        m_atomsPerBlock, m_copyStream);
+    if (m_packed)
+        launchScatterPackedToPool(
+            m_d_stagingWords, m_d_stagingBlocks, m_h_ringIds, static_cast<unsigned int>(first), m_ringChunks,
+            m_d_words, m_d_packedBlocks, m_d_idPool,
+            m_d_slotOffsets, m_d_slotIds, m_d_atomCounts, numUploads,
+            m_atomsPerBlock, m_copyStream);
+    else
+        launchScatterStagingToPool(
+            m_d_staging, m_d_stagingIds, m_d_stagingColors, m_d_atomPool, m_d_idPool, m_d_colorPool,
+            m_d_slotOffsets, m_d_slotIds, m_d_atomCounts, numUploads,
+            m_atomsPerBlock, m_copyStream);
 
     OOC_CUDA_CHECK(cudaEventRecord(set->copyDone, m_copyStream));
 }
