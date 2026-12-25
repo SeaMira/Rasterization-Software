@@ -4,6 +4,7 @@
  */
 
 #include "outofcore/async_block_loader.h"
+#include "outofcore/pool_codec.h"
 
 #include <algorithm>
 #include <functional>
@@ -19,7 +20,8 @@ AsyncBlockLoader::~AsyncBlockLoader()
 bool AsyncBlockLoader::start(const std::string& blockFilePath,
                              const std::vector<OocBlockMetadata>& blockMeta,
                              glm::vec4* ring, uint32_t* ringIds, uint8_t* ringColors,
-                             uint32_t chunkCount, uint32_t atomsPerChunk, int threads)
+                             uint32_t chunkCount, uint32_t atomsPerChunk, int threads,
+                             const PackedRing* packed)
 {
     stop();
     for (int t = 0; t < std::max(1, threads); t++) {
@@ -34,6 +36,7 @@ bool AsyncBlockLoader::start(const std::string& blockFilePath,
     m_ring          = ring;
     m_ringIds       = ringIds;
     m_ringColors    = ringColors;
+    m_packed        = packed;
     m_chunkCount    = chunkCount;
     m_atomsPerChunk = atomsPerChunk;
 
@@ -109,6 +112,8 @@ void AsyncBlockLoader::release(const std::vector<LoadedBlock>& blocks)
 
 void AsyncBlockLoader::run(BlockFileReader& reader)
 {
+    std::vector<glm::vec4> atoms(m_packed ? m_atomsPerChunk : 0);  // a block on its way to the compact form
+    std::vector<uint8_t> colors(atoms.size());
     std::unique_lock<std::mutex> lock(m_mutex);
     for (;;) {
         m_wake.wait(lock, [this] {
@@ -142,8 +147,15 @@ void AsyncBlockLoader::run(BlockFileReader& reader)
         const bool read = reader.readTogether(metas, blocks);
         for (uint32_t i = 0; i < blocks; i++) {
             if (read && metas[i].atomCount <= m_atomsPerChunk) {
-                const std::size_t at = static_cast<std::size_t>((ticket + i) % m_chunkCount) * m_atomsPerChunk;
-                counts[i] = reader.unpack(metas[i], m_ring + at, m_ringIds + at, m_ringColors + at);
+                const std::size_t chunk = static_cast<std::size_t>((ticket + i) % m_chunkCount);
+                const std::size_t at = chunk * m_atomsPerChunk;
+                if (m_packed) {
+                    counts[i] = reader.unpack(metas[i], atoms.data(), m_ringIds + at, colors.data());
+                    if (counts[i] > 0)
+                        packBlock(atoms.data(), colors.data(), counts[i], *m_packed->kinds, m_packed->blocks[chunk], m_packed->words + at);
+                } else {
+                    counts[i] = reader.unpack(metas[i], m_ring + at, m_ringIds + at, m_ringColors + at);
+                }
             }
             if (counts[i] == 0)
                 std::cerr << "[OOC] Failed to read block " << first + i << std::endl;

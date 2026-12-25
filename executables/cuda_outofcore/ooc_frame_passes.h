@@ -36,8 +36,7 @@ struct HizView
 /** Where the streamed atoms live and how the visibility buffer numbers them. */
 struct DrawSource
 {
-    const glm::vec4* pool = nullptr;
-    const uint32_t*  poolIds = nullptr;
+    OocPool          pool;
     const int32_t*   slotMap = nullptr;
     int atomsPerBlock = 0;
     int width = 0;   ///< Of the screen

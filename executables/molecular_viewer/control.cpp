@@ -266,6 +266,8 @@ void Control::addOptions()
         .versions = {"ooc"};
     setting("outofcore.compact_blocks", "Versión", "Bloques comprimidos en el disco", "", &SceneSettings::oocCompactBlocks, Effect::None)
         .versions = {"ooc"};
+    setting("outofcore.compact_pool", "Versión", "Bloques comprimidos en la tarjeta", "", &SceneSettings::oocCompactPool, Effect::None)
+        .versions = {"ooc"};
     choices(setting("outofcore.proxies", "Versión", "Forma de los grupos lejanos", "", &SceneSettings::oocProxies, Effect::None),
             {"ellipsoids", "spheres"}, {}).versions = {"ooc"};
     range(setting("outofcore.ellipsoids_per_block", "Versión", "Elipsoides por bloque", "", &SceneSettings::oocEllipsoidsPerBlock, Effect::None), 1, 8)

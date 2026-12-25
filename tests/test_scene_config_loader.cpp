@@ -56,6 +56,7 @@ void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.oocOcclusionMethod == b.oocOcclusionMethod);
     CHECK(a.oocHierarchy == b.oocHierarchy);
     CHECK(a.oocPreload == b.oocPreload);
+    CHECK(a.oocCompactPool == b.oocCompactPool);
     CHECK(a.oocProxies == b.oocProxies);
     CHECK(a.oocEllipsoidsPerBlock == b.oocEllipsoidsPerBlock);
     CHECK(a.oocLodArea == b.oocLodArea);
@@ -109,6 +110,7 @@ SceneSettings fullSettings() {
     s.oocOcclusionMethod = "hiz_probabilistic";
     s.oocHierarchy = "octree";
     s.oocPreload = true;
+    s.oocCompactPool = true;
     s.oocProxies = "spheres";
     s.oocEllipsoidsPerBlock = 4;
     s.oocLodArea = 0.01f;

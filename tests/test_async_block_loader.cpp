@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <random>
 #include <thread>
@@ -8,6 +9,7 @@
 
 #include "doctest/doctest.h"
 #include "outofcore/async_block_loader.h"
+#include "outofcore/pool_codec.h"
 #include "synthetic_atoms.h"
 #include "temp_dir.h"
 
@@ -112,4 +114,48 @@ TEST_CASE("it can be stopped with a full ring and started again") {
     }
     CHECK_FALSE(l.loader.start(l.dir.file("none.bin"), l.blocks, l.ring.data(), l.ids.data(), l.ringColors.data(),
                                kChunks, kAtomsPerBlock, 4));
+}
+
+TEST_CASE("for the compact pool the blocks arrive packed") {
+    Loading l;
+    // As a molecule: few different atoms, so that everything fits without rounding.
+    for (uint32_t i = 0; i < kAtoms; i++) {
+        for (int c = 0; c < 3; c++) l.atoms[i][c] = std::round(l.atoms[i][c] / ooc::kPositionStep) * ooc::kPositionStep;
+        l.atoms[i].w = 1.0f + 0.1f * static_cast<float>(i % 5);
+        l.colors[i] = static_cast<uint8_t>(i % 5 * 40);
+    }
+    REQUIRE(ooc::writeBlockFile(l.path(), l.atoms.data(), kAtoms, glm::vec3(-100), glm::vec3(100), kAtomsPerBlock, l.blocks,
+                                nullptr, l.colors.data()));
+    std::vector<OocAtomKind> storage(OOC_MOST_ATOM_KINDS);
+    std::vector<unsigned long long> words(kChunks * kAtomsPerBlock);
+    std::vector<OocPackedBlock> packed(kChunks);
+    ooc::AtomKinds kinds;
+    kinds.reset(storage.data());
+    const ooc::PackedRing ring{words.data(), packed.data(), &kinds};
+    REQUIRE(l.loader.start(l.path(), l.blocks, nullptr, l.ids.data(), nullptr, kChunks, kAtomsPerBlock, 8, &ring));
+
+    uint32_t next = 0;
+    std::vector<ooc::LoadedBlock> batch;
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (next < l.blocks.size() && std::chrono::steady_clock::now() < limit) {
+        std::vector<uint32_t> wanted;
+        for (uint32_t b = next; b < std::min<size_t>(l.blocks.size(), next + 10); b++) wanted.push_back(b);
+        l.loader.request(wanted.data(), wanted.size());
+        while (batch.empty() && std::chrono::steady_clock::now() < limit) l.loader.takeCompleted(batch, 1);
+        for (const ooc::LoadedBlock& b : batch) {
+            const size_t from = size_t(b.chunk) * kAtomsPerBlock, first = size_t(b.blockId) * kAtomsPerBlock;
+            REQUIRE(b.atomCount == l.blocks[b.blockId].atomCount);
+            for (uint32_t i = 0; i < b.atomCount; i++) {
+                const OocAtomKind kind = storage[ooc::packedKind(packed[b.chunk], words[from + i])];
+                CHECK(ooc::packedPosition(packed[b.chunk], words[from + i]) == glm::vec3(l.atoms[first + i]));
+                CHECK(kind.radius == l.atoms[first + i].w);
+                CHECK(kind.color == l.colors[first + i]);
+                CHECK(l.ids[from + i] == first + i);
+            }
+            next++;
+        }
+        l.loader.release(batch);
+        batch.clear();
+    }
+    CHECK(next == l.blocks.size());
 }

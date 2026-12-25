@@ -124,6 +124,7 @@ if(BUILD_CUDA_VERSION)
             ${OOC}/color_table.cpp
             ${OOC}/ellipsoids.cpp
             ${OOC}/octree_builder.cpp
+            ${OOC}/pool_codec.cpp
             ${OOC}/prefetch.cpp
             ${OOC}/prefetch_worker.cpp
             ${OOC}/stand_ins.cpp

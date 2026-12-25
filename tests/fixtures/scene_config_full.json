@@ -53,6 +53,7 @@
         "occlusion_method": "hiz_probabilistic",
         "hierarchy": "octree",
         "preload": true,
+        "compact_pool": true,
         "proxies": "spheres",
         "ellipsoids_per_block": 4,
         "lod_area": 0.01,
