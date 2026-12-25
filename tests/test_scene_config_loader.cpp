@@ -56,6 +56,9 @@ void checkEqual(const SceneSettings& a, const SceneSettings& b) {
     CHECK(a.oocOcclusionMethod == b.oocOcclusionMethod);
     CHECK(a.oocHierarchy == b.oocHierarchy);
     CHECK(a.oocPreload == b.oocPreload);
+    CHECK(a.oocProxies == b.oocProxies);
+    CHECK(a.oocEllipsoidsPerBlock == b.oocEllipsoidsPerBlock);
+    CHECK(a.oocLodArea == b.oocLodArea);
     CHECK(a.oocStatsAccumulateFrames == b.oocStatsAccumulateFrames);
     CHECK(a.oocStatsCsvPath == b.oocStatsCsvPath);
     CHECK(a.oocPreprocessStatsCsvPath == b.oocPreprocessStatsCsvPath);
@@ -106,6 +109,9 @@ SceneSettings fullSettings() {
     s.oocOcclusionMethod = "hiz_probabilistic";
     s.oocHierarchy = "octree";
     s.oocPreload = true;
+    s.oocProxies = "spheres";
+    s.oocEllipsoidsPerBlock = 4;
+    s.oocLodArea = 0.01f;
     s.oocStatsAccumulateFrames = 90;
     s.oocStatsCsvPath = "out/stats.csv";
     s.oocPreprocessStatsCsvPath = "out/preprocess.csv";

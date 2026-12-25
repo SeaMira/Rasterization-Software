@@ -41,6 +41,7 @@ poder reutilizarlo en la tesis y en publicaciones.
 | [34](34-control-desde-el-telefono.md) | El visor desde el teléfono: gestos, opciones y una imagen que sigue a la red | hecho; falta probarlo en un teléfono real |
 | [36](36-bloques-comprimidos.md) | Out-of-core: bloques de 4 KB y lecturas de varios bloques, casi cuatro veces menos huecos | hecho, [PR #51](https://github.com/SeaMira/Rasterization-Software/pull/51) |
 | [37](37-formula-rayo-esfera.md) | Una fórmula rayo-esfera que no pierde decimales lejos de la cámara | hecho; falta medir en la tarjeta |
+| [38](38-elipsoides.md) | Elipsoides en lugar de esferas grandes para los grupos de átomos | hecho; falta medir en la tarjeta |
 
 ## Cómo leer las entradas
 
@@ -77,6 +78,6 @@ los números, lo que significan y sus límites. Hay tres tipos de números y sie
 * **SAH**: regla para construir un BVH. Prefiere los cortes que dejan cajas con poca superficie, porque la
   probabilidad de que un rayo toque una caja es proporcional a su superficie.
 * **Orden Morton**: forma de recorrer el espacio en una sola línea, de modo que puntos cercanos suelan quedar cerca.
-* **Proxy o representante**: esfera que se dibuja en lugar de un bloque entero cuando está muy lejos.
+* **Proxy o representante**: esfera o elipsoide que se dibuja en lugar de un bloque entero cuando está muy lejos.
 * **Mediana, media, p95**: la mediana es el cuadro típico; la media incluye los cuadros lentos; el 95 % de los cuadros
   tarda menos que el p95.

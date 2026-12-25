@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include "common/raycast.cuh"
+#include "outofcore/ooc_ellipsoid.cuh"
 
 /**
  * A sphere that covers many pixels: the raster leaves it here and launchNearRaster() draws it by
@@ -42,6 +43,20 @@ inline float oocExactBoxPad(float pxScale)
     return rounding < 1.5f ? rounding - 0.5f : 1.0f;
 }
 
+/**
+ * What is drawn in the place of a group of atoms: the ellipsoids when there are, the spheres otherwise. In the
+ * visibility buffer, proxy i has the index first + i.
+ */
+struct OocProxies {
+    const glm::vec4*    spheres = nullptr;
+    const unsigned int* info = nullptr;        ///< Colors of the spheres
+    const unsigned int* standIn = nullptr;     ///< The sphere of every block
+    const OocEllipsoid* ellipsoids = nullptr;  ///< Those of block b are perBlock from b * perBlock
+    unsigned int        perBlock = 1;
+    unsigned int        first = 0;
+    bool                drawStandIns = true;   ///< Draw the ones of a block that is not in the pool yet
+};
+
 /** Uploaded once per frame to the __constant__ block of visibility_ooc.cu. */
 struct OocRasterConstants {
     glm::mat3 rayView;  ///< From the camera position to the camera space of the rays (see makeRasterConstants)
@@ -54,6 +69,7 @@ struct OocRasterConstants {
      *  pixels: 1, or oocExactBoxPad() to keep only the pixels whose center can be inside. */
     float     boxPad;
     float     farPlane;  ///< View depth reported where nothing was drawn.
+    OocEllipsoidFrame ellipsoidFrame;
 };
 
 #endif // OOC_RASTER_CONSTANTS_H

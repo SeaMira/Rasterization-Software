@@ -44,17 +44,20 @@ struct DrawSource
     int height = 0;
     bool nearTiles = true;      ///< Spheres that cover many pixels are drawn by tiles
     bool depthFirst = true;     ///< Skip a pixel that already has something nearer before making its ray
-    unsigned int firstProxy = 0;  ///< Atoms the pool can hold; proxy i of the scene has the index firstProxy + i
+    OocProxies proxies;          ///< proxies.first: atoms the pool can hold
     bool cullProxies = false;    ///< Far nodes pass the HiZ in two phases too (needs that method and a HiZ)
-    bool standIns = true;            ///< Draw the proxy of a block that is not in the pool yet
 };
 
-/** Constants of the culling kernels for @p camera (uploaded with uploadOocConstants). */
+/**
+ * Constants of the culling kernels for @p camera (uploaded with uploadOocConstants). A node that covers less than
+ * @p lodArea of the screen is drawn with its proxies.
+ */
 OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuResources& gpu,
-                               const OocConfig& config, int poolSlots, float visibilityThreshold);
+                               const OocConfig& config, int poolSlots, float visibilityThreshold, float lodArea);
 
 /** Constants of the raster and resolve kernels, ray set-up included. */
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox);
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox,
+                                       const OocEllipsoidFrame& ellipsoidFrame);
 
 /**
  * Breadth-first frustum culling of the octree. Fills gpu.visibleBlockIds / visibleBlockCount

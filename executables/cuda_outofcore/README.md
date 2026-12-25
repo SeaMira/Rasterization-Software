@@ -82,7 +82,8 @@ include/outofcore/
   streaming_manager.h    – LRU, copy stream, eventos y prioridades
   prefetch.h             – Cámara extrapolada y bloques que verá (precarga)
   prefetch_worker.h      – Hilo que calcula la precarga
-  stand_ins.h            – Qué proxy se dibuja mientras llega cada bloque
+  stand_ins.h            – Qué esfera se dibuja mientras llega cada bloque
+  ellipsoids.h           – Los elipsoides que representan grupos de átomos
   data_disk.h            – Discos del equipo y dónde va el archivo de bloques
 
 src/outofcore/
@@ -97,12 +98,14 @@ src/outofcore/
   streaming_manager.cpp  – Gestión del pool con LRU
   prefetch.cpp           – Recorrido de la jerarquía en CPU para la precarga
   prefetch_worker.cpp, stand_ins.cpp, data_disk.cpp
+  ellipsoids.cpp         – Ajuste a los átomos de cada bloque y archivo donde se guardan
 
 kernels/outofcore/
   outofcore_kernels.cu   – Kernels: frustum cull, depth/area, oclusión (Hi-Z
                            en una o dos fases, probabilística)
   visibility_ooc.cu      – Visibility buffer: raster de esferas, resolve, HiZ
   streaming_scatter.cu   – Reparto del staging a los slots del pool
+  ooc_ellipsoid.cuh      – Un elipsoide en 16 bytes: su extensión en pantalla y su prueba con un rayo
   ooc_raster_constants.h – Constantes del raster/resolve (usa common/raycast.cuh)
 
 executables/cuda_outofcore/
@@ -328,7 +331,7 @@ El frame de render nunca espera al disco.
 3. **Evento**: `publishUploads()` hace que el render stream espere únicamente
    ese evento y aplica en un kernel las actualizaciones del slot map
    (evicciones y nuevas asignaciones).
-4. En lugar de un bloque que no está en el slot map se dibuja la esfera de su grupo, detrás de todo (`stand_ins`).
+4. En lugar de un bloque que no está en el slot map se dibuja su forma aproximada, detrás de todo (`stand_ins`).
 
 ### Seguridad de los slots (LRU)
 
@@ -449,10 +452,17 @@ cada píxel se lee antes de calcular su rayo y se salta si ya hay algo más cerc
 encendidos por defecto (GUI o `--toggle`). No cambian la imagen; ganan en escenas densas y `depth_first` pierde un poco
 en las que casi no se tapan (`docs/bitacora/33-caja-exacta-y-profundidad.md`).
 
+### Forma de los grupos lejanos (`proxies`, `ellipsoids_per_block`, `lod_area`)
+
+Un nodo que ocupa menos de `lod_area` de la pantalla (0,005), o un bloque que no ha llegado, se dibuja con **8 elipsoides por
+bloque** ajustados a sus átomos, así que un brazo fino sigue siendo fino. Con `proxies=spheres` es una esfera por bloque, como
+antes. Los elipsoides (16 bytes cada uno) se calculan leyendo el archivo de bloques y, en las escenas por partes, se
+guardan en `parts_ellipsoids.bin` (`docs/bitacora/38-elipsoides.md`).
+
 ### Nodos lejanos (`proxy_occlusion`)
 
 Con `hiz_two_phase`, los nodos que se dibujan con sus proxies pasan las mismas dos fases que los bloques
-(`cullProxies()`, `testRejectedProxies()`). La caja de cada nodo se agranda con el radio de su proxy mayor
+(`cullProxies()`, `testRejectedProxies()`). La caja de cada nodo se agranda con lo que sobresalen sus proxies
 (`OocOctreeNode::lodRadius`), porque los proxies sobresalen. Encendido por defecto (GUI o `--toggle`); en escenas con menos
 de 4096 nodos internos no se lanza (`docs/bitacora/32-oclusion-de-nodos-lejanos.md`).
 
@@ -476,7 +486,7 @@ Cambiar de método no reconstruye el renderer ni gasta nada en los que no se usa
   sin usar desde hace 60 frames.
 * **Alrededor de la vista** (`prefetch_around`): pide también lo que queda en el sentido del giro o, si
   la cámara no gira, justo fuera de la imagen, un lado cada vez.
-* **Esferas de relleno** (`stand_ins`): mientras un bloque no llega se dibuja la esfera de su grupo, con el
+* **Relleno** (`stand_ins`): mientras un bloque no llega se dibuja su forma aproximada, con el
   bit 63 de la palabra de visibilidad encendido. Así queda detrás de cualquier átomo real, y el Hi-Z la toma por vacío.
 * **Carga inicial** (`outofcore.preload`, apagada por defecto): llena el pool antes del primer frame.
 

@@ -122,6 +122,7 @@ if(BUILD_CUDA_VERSION)
             ${OOC}/block_file_io.cpp
             ${OOC}/bvh_builder.cpp
             ${OOC}/color_table.cpp
+            ${OOC}/ellipsoids.cpp
             ${OOC}/octree_builder.cpp
             ${OOC}/prefetch.cpp
             ${OOC}/prefetch_worker.cpp

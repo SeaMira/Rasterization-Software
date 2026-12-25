@@ -41,7 +41,7 @@ constexpr int kNearPixels = 1024;
 } // namespace
 
 OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuResources& gpu,
-                               const OocConfig& config, int poolSlots, float visibilityThreshold)
+                               const OocConfig& config, int poolSlots, float visibilityThreshold, float lodArea)
 {
     const Frustum frustum(camera);
 
@@ -68,12 +68,13 @@ OocConstants makeCullConstants(Camera& camera, int width, int height, const GpuR
     cst.occlusionMethod = static_cast<int>(config.occlusionMethod);
     cst.nearPlane       = camera.getNear();
     cst.farPlane        = camera.getFar();
-    cst.lodAreaThreshold = OOC_DEFAULT_LOD_AREA_THRESHOLD;
+    cst.lodAreaThreshold = lodArea;
     cst.lodTotalAtoms    = gpu.lodTotalAtoms;
     return cst;
 }
 
-OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox)
+OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bool nearTiles, bool exactBox,
+                                       const OocEllipsoidFrame& ellipsoidFrame)
 {
     OocRasterConstants cst{};
     cst.proj = camera.getProjection();
@@ -81,6 +82,7 @@ OocRasterConstants makeRasterConstants(Camera& camera, int width, int height, bo
     cst.screenHeight = height;
     cst.nearPixels = nearTiles ? kNearPixels : std::numeric_limits<int>::max();
     cst.farPlane  = camera.getFar();
+    cst.ellipsoidFrame = ellipsoidFrame;
 
     // ray(px, py) = rayStart + (px + 0.5) * dx + (py + 0.5) * dy, in camera space
     rc::RayCamera& ray = cst.camera;
@@ -262,7 +264,7 @@ void rasterizeBlocks(const GpuResources& gpu, const DrawSource& source, unsigned
     Range range("Sphere Raster OOC");
     launchBlockRaster(source.pool, source.slotMap, gpu.filteredBlockIds.get(), gpu.firstPhaseCount.get(),
                       gpu.filteredCount.get(), gpu.blockAtomCounts.get(),
-                      gpu.lodAtoms.get(), source.standIns ? gpu.standIn.get() : nullptr, source.firstProxy, bound,
+                      source.proxies, bound,
                       static_cast<unsigned int>(source.atomsPerBlock), visibility,
                       gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), gpu.activeCount.get(), gpu.missingCount.get(),
                       source.depthFirst, stream);
@@ -273,7 +275,7 @@ void rasterizeNear(const GpuResources& gpu, const DrawSource& source, unsigned l
 {
     if (!source.nearTiles) return;
     Range range("Sphere Raster OOC near");
-    launchNearRaster(source.pool, gpu.lodAtoms.get(), source.firstProxy, gpu.nearSpheres.get(),
+    launchNearRaster(source.pool, source.proxies, gpu.nearSpheres.get(),
                      gpu.nearCount.get(), source.width, source.height, visibility, gpu.rasterAtomCount.get(), stream);
 }
 
@@ -283,7 +285,7 @@ void rasterizeLod(const GpuResources& gpu, const DrawSource& source, unsigned in
     Range range("Sphere Raster OOC LOD");
     launchLodRaster(gpu.octree.get(), (source.cullProxies ? gpu.lodDrawn : gpu.lodNodes).get(), gpu.lodFirstPhaseCount.get(),
                     (source.cullProxies ? gpu.lodDrawnCount : gpu.lodNodeCount).get(), bound,
-                    gpu.lodAtoms.get(), source.firstProxy, visibility,
+                    source.proxies, visibility,
                     gpu.nearSpheres.get(), gpu.nearCount.get(), gpu.rasterAtomCount.get(), source.depthFirst, stream);
 }
 

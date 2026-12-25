@@ -104,33 +104,32 @@ extern "C" void launchClearVisibility(unsigned long long* d_visibility, unsigned
 
 /**
  * Draws entries [*d_first, *d_last) of the filtered list from the pool; @p entryBound sizes the launch.
- * A block that is not in the pool is drawn as d_lodAtoms[d_standIn[block]], or not at all when d_standIn is null.
+ * A block that is not in the pool is drawn as its proxies, or not at all without proxies.drawStandIns.
  */
 extern "C" void launchBlockRaster(
     const glm::vec4* d_pool, const int32_t* d_slotMap, const unsigned int* d_filteredBlockIds,
     const unsigned int* d_first, const unsigned int* d_last, const unsigned int* d_blockAtomCounts,
-    const glm::vec4* d_lodAtoms, const unsigned int* d_standIn, unsigned int firstProxy,
-    unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
+    const OocProxies& proxies, unsigned int entryBound, unsigned int atomsPerBlock, unsigned long long* d_visibility,
     OocNearSphere* d_nearSpheres, unsigned int* d_nearCount, unsigned int* d_rasterAtomCount, unsigned int* d_activeCount, unsigned int* d_missingCount,
     bool depthFirst, cudaStream_t stream);
 
 /** Draws the spheres that launchBlockRaster() and launchLodRaster() left in the list of near spheres. */
 extern "C" void launchNearRaster(
-    const glm::vec4* d_pool, const glm::vec4* d_lodAtoms, unsigned int firstProxy, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
+    const glm::vec4* d_pool, const OocProxies& proxies, OocNearSphere* d_nearSpheres, const unsigned int* d_nearCount,
     unsigned int width, unsigned int height, unsigned long long* d_visibility,
     unsigned int* d_rasterAtomCount, cudaStream_t stream);
 
 /** Draws the proxies of the entries [*d_first, *d_last) of @p d_lodNodes; @p bound sizes the launch. */
 extern "C" void launchLodRaster(
     const OocOctreeNode* d_octree, const unsigned int* d_lodNodes, const unsigned int* d_first, const unsigned int* d_last, unsigned int bound,
-    const glm::vec4* d_lodAtoms, unsigned int firstProxy,
+    const OocProxies& proxies,
     unsigned long long* d_visibility, OocNearSphere* d_nearSpheres, unsigned int* d_nearCount,
     unsigned int* d_rasterAtomCount, bool depthFirst, cudaStream_t stream);
 
-/** Indices below @p firstProxy are atoms of the pool, the others proxies of the scene. */
+/** Indices below proxies.first are atoms of the pool, the others proxies of the scene. */
 extern "C" void launchResolveOoc(
     const unsigned long long* d_visibility, const glm::vec4* d_pool, const unsigned int* d_poolIds,
-    const glm::vec4* d_lodAtoms, const unsigned int* d_lodInfo, unsigned int firstProxy,
+    const OocProxies& proxies,
     const unsigned char* d_poolColors, const unsigned int* d_palette, unsigned int width, unsigned int height,
     cudaSurfaceObject_t colorImage, cudaSurfaceObject_t viewDepthImage,
     cudaSurfaceObject_t entityImage, bool auxiliary, cudaStream_t stream);

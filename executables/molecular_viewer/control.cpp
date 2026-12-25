@@ -257,7 +257,7 @@ void Control::addOptions()
     outOfCore("outofcore.atoms_per_part", "Átomos por parte", "Tamaño de las partes al preparar escenas enormes: unos 50 bytes de memoria por átomo.",
               &SceneSettings::oocAtomsPerPart, 1 << 20, 1 << 30);
     outOfCore("outofcore.data_dir", "Dónde guarda los bloques", "auto, un disco (S:) o una carpeta.", &SceneSettings::oocDataDir, 0, 0);
-    // These five change while the version runs: when it is the live one, its own options take their place.
+    // These change while the version runs: when it is the live one, its own options take their place.
     for (Option* option : {
              &setting("outofcore.occlusion_method", "Versión", "Descarte de lo oculto", "", &SceneSettings::oocOcclusionMethod, Effect::None)})
         choices(*option, {"none", "probabilistic", "probabilistic_overlap", "hiz", "hiz_probabilistic", "hiz_two_phase"}, {})
@@ -265,6 +265,12 @@ void Control::addOptions()
     range(setting("outofcore.read_together", "Versión", "Bloques por lectura", "", &SceneSettings::oocReadTogether, Effect::None), 1, 32)
         .versions = {"ooc"};
     setting("outofcore.compact_blocks", "Versión", "Bloques comprimidos en el disco", "", &SceneSettings::oocCompactBlocks, Effect::None)
+        .versions = {"ooc"};
+    choices(setting("outofcore.proxies", "Versión", "Forma de los grupos lejanos", "", &SceneSettings::oocProxies, Effect::None),
+            {"ellipsoids", "spheres"}, {}).versions = {"ooc"};
+    range(setting("outofcore.ellipsoids_per_block", "Versión", "Elipsoides por bloque", "", &SceneSettings::oocEllipsoidsPerBlock, Effect::None), 1, 8)
+        .versions = {"ooc"};
+    range(setting("outofcore.lod_area", "Versión", "Tamaño de un grupo lejano", "", &SceneSettings::oocLodArea, Effect::None), 0, 0.05)
         .versions = {"ooc"};
     choices(setting("outofcore.hierarchy", "Versión", "Reparto en bloques", "", &SceneSettings::oocHierarchy, Effect::None),
             {"bvh", "octree"}, {}).versions = {"ooc"};
