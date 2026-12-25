@@ -669,6 +669,7 @@ void Interface::phoneWindow()
                 ImGui::TextWrapped("Conectado: %s", status.device.c_str());
                 muted(m_phone.hasControl() ? "El teléfono tiene el control. Usar el mouse sobre la imagen lo recupera."
                                            : "El control está en este PC. El teléfono puede pedirlo.");
+                muted(m_phone.videoOn() ? "Lo que se mueve llega como video." : "Lo que se mueve llega como imágenes sueltas.");
                 if (ImGui::Button("Desconectar y olvidar")) m_phone.forget();
                 tooltip("Cierra la conexión. Para volver, el teléfono tendrá que leer un código nuevo.");
             }

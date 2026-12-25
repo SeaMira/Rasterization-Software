@@ -181,6 +181,7 @@ void PhoneImages::compress()
             result.image.width = order.width;
             result.image.height = order.height;
             result.image.gesture = order.gesture;
+            result.image.time = order.time;
             result.image.sharp = order.sharp;
             result.image.window = order.window;
         }

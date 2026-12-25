@@ -9,9 +9,13 @@ button:active { background: #2c3038; }
 button:disabled { color: #6d727d; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-#image { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#image, #video { position: fixed; inset: 0; width: 100%; height: 100%; }
+#image { touch-action: none; }
+#video { object-fit: contain; }
+/* The complete image goes over the video. Clear, and not hidden, because it is what the fingers touch. */
+#image.clear { opacity: 0; }
 /* The image keeps to the free place, so that what the options change can be seen. */
-body:has(#sheet:not([hidden])) #image { height: calc(48% + 14px); }
+body:has(#sheet:not([hidden])) :is(#image, #video) { height: calc(48% + 14px); }
 
 #top { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0; display: flex; justify-content: space-between; gap: 12px;
   padding: 8px 14px; font-size: 14px; pointer-events: none; }
@@ -69,7 +73,7 @@ body:has(#sheet:not([hidden])) #selection { display: none; }
 #toast.shown { opacity: 1; }
 
 @media (orientation: landscape) and (max-height: 560px) {
-  body:has(#sheet:not([hidden])) #image { height: 100%; width: calc(100% - min(380px, 50%) + 14px); }
+  body:has(#sheet:not([hidden])) :is(#image, #video) { height: 100%; width: calc(100% - min(380px, 50%) + 14px); }
   #sheet { left: auto; right: 0; top: 0; width: min(380px, 50%); height: auto; border-radius: 14px 0 0 14px; border-top: 0; border-left: 1px solid var(--line);
     padding-right: env(safe-area-inset-right); }
   #sheet header button { padding: 0 9px; font-size: 15px; }

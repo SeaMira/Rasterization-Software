@@ -168,3 +168,9 @@ add_unit_test(test_phone_message
     ${CMAKE_SOURCE_DIR}/executables/molecular_viewer/phone/message.cpp
     ${CMAKE_SOURCE_DIR}/executables/molecular_viewer/phone/tailscale_status.cpp
 )
+
+# How many bits the video of the phone may use.
+add_unit_test(test_phone_rate
+    test_phone_rate.cpp
+    ${CMAKE_SOURCE_DIR}/executables/molecular_viewer/phone/rate.cpp
+)

@@ -22,7 +22,7 @@ class App
 {
 public:
     /** Throws std::exception if there is no window, no OpenGL 4.5 or no scene. @p unattended: for the self test. */
-    App(std::vector<Version> versions, bool unattended);
+    App(std::vector<Version> versions, bool unattended, bool minimized = false);
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;

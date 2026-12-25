@@ -17,6 +17,7 @@ struct PhoneImage
     std::string jpeg;
     int width = 0, height = 0;
     uint32_t gesture = 0;    ///< Last gesture that the image already shows.
+    uint32_t time = 0;       ///< When it was drawn, in 1/90000 s: the page compares it with the one of the video.
     bool sharp = false;      ///< Complete resolution, with the camera still. A moving one takes its place.
     size_t window = 131072;  ///< Bytes that may travel without an answer of the phone.
 };
@@ -77,6 +78,8 @@ public:
     /** True if another image would leave soon. */
     bool wantsImage() const;
     void send(PhoneImage image);
+    /** Gives up a complete image that is not there yet: something moves again and the video shows it. */
+    void dropSharp();
     PhoneDelivery delivery();
 
 private:

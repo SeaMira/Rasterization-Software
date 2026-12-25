@@ -76,4 +76,6 @@ TEST_CASE("what Tailscale answers")
     CHECK(tailscale::targetOf("{}", 8443) == "");
     CHECK(tailscale::ownName(R"({"Self": {"HostName": "pc", "DNSName": "pc.net.ts.net."}})") == "pc.net.ts.net");
     CHECK(tailscale::ownName("not connected") == "");
+    CHECK(tailscale::ownAddress(R"({"Self": {"DNSName": "pc.", "TailscaleIPs": ["100.1.2.3", "fd7a::1"]}, "Peer": null})") == "100.1.2.3");
+    CHECK(tailscale::ownAddress("not connected") == "");
 }
