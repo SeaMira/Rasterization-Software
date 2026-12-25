@@ -8,6 +8,7 @@
 
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
+#include <qrcodegen.hpp>
 
 #include "render/param_widget.h"
 #include "ux/cinematic/checkpoint_file.h"
@@ -78,6 +79,26 @@ std::string plain(const std::string& text)
     return result;
 }
 
+/** Draws a QR code of a width, with the white border that the cameras need. */
+void qrCode(const std::string& text, float width)
+{
+    const qrcodegen::QrCode code = qrcodegen::QrCode::encodeText(text.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    constexpr int border = 4;
+    const float side = std::floor(width / static_cast<float>(code.getSize() + 2 * border));
+    const float total = side * static_cast<float>(code.getSize() + 2 * border);
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(corner, ImVec2(corner.x + total, corner.y + total), IM_COL32_WHITE);
+    for (int y = 0; y < code.getSize(); ++y)
+        for (int x = 0; x < code.getSize(); ++x)
+        {
+            if (!code.getModule(x, y)) continue;
+            const ImVec2 at(corner.x + side * static_cast<float>(x + border), corner.y + side * static_cast<float>(y + border));
+            list->AddRectFilled(at, ImVec2(at.x + side, at.y + side), IM_COL32_BLACK);
+        }
+    ImGui::Dummy(ImVec2(total, total));
+}
+
 std::vector<std::string> filesIn(const char* folder, bool onlyJson)
 {
     std::vector<std::string> names;
@@ -94,8 +115,8 @@ std::vector<std::string> filesIn(const char* folder, bool onlyJson)
 
 }  // namespace
 
-Interface::Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator)
-    : m_window(window), m_session(session), m_control(control), m_camera(camera), m_navigator(navigator)
+Interface::Interface(SDL_Window* window, Session& session, Control& control, Camera& camera, Navigator& navigator, Phone& phone)
+    : m_window(window), m_session(session), m_control(control), m_camera(camera), m_navigator(navigator), m_phone(phone)
 {
     m_mergeFrames = session.settings().frameMode == "merge_all";
     refreshFiles();
@@ -164,6 +185,7 @@ void Interface::draw(float seconds, const std::string& busy)
         if (m_showLog) logPanel();
     }
     imagePanel(seconds, busy);
+    if (m_showPhone) phoneWindow();
     if (m_showDemo) ImGui::ShowDemoWindow(&m_showDemo);
 
     if (!ImGui::GetIO().WantTextInput)
@@ -239,6 +261,11 @@ void Interface::menu()
         if (ImGui::MenuItem("Vista anterior", "Retroceso", false, m_navigator.canGoBack()))
             m_control.push({Command::Action::PreviousView});
         if (ImGui::MenuItem("Guardar vista", "F8")) saveView();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Teléfono"))
+    {
+        ImGui::MenuItem("Usar desde el teléfono…", nullptr, &m_showPhone);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Ayuda"))
@@ -377,20 +404,22 @@ void Interface::statusBar()
                            m_session.renderer() ? m_session.version().name.c_str() : "Sin versión activa",
                            thousands(m_session.atoms()).c_str(), m_session.width(), m_session.height(),
                            ms > 0.0f ? 1000.0f / ms : 0.0f, ms);
+        if (m_phone.state() == Phone::State::On)
+        {
+            const PhoneServer::Status phone = m_phone.status();
+            ImGui::SameLine();
+            ImGui::TextColored(kWarning, "   |   Teléfono: %s", phone.connected ? phone.device.c_str() : "activado, nadie conectado");
+        }
     }
     ImGui::End();
 }
 
 // ---------------------------------------------------------------- image
 
-glm::vec3 Interface::pointUnder(const ImVec2& pointer)
+glm::vec3 Interface::pointUnder(const ImVec2& pointer) const
 {
-    // On the plane of the pivot, for the places where there is nothing to touch.
-    const float top = std::tan(glm::radians(m_camera.getFov()) * 0.5f);
-    const float x = (2.0f * (pointer.x - m_imageRect.x) / m_imageRect.z - 1.0f) * top * m_imageRect.z / m_imageRect.w;
-    const float y = (1.0f - 2.0f * (pointer.y - m_imageRect.y) / m_imageRect.w) * top;
-    const float depth = std::max(glm::dot(m_navigator.pivot() - m_camera.getPosition(), m_camera.getFront()), 0.5f);
-    return m_camera.getPosition() + depth * (m_camera.getFront() + x * m_camera.getRight() + y * m_camera.getUp());
+    return m_navigator.pointAt({(pointer.x - m_imageRect.x) / m_imageRect.z, (pointer.y - m_imageRect.y) / m_imageRect.w},
+                               m_imageRect.z / m_imageRect.w);
 }
 
 void Interface::mouse(float seconds)
@@ -425,6 +454,7 @@ void Interface::mouse(float seconds)
 
     if (ImGui::IsItemActivated())
     {
+        m_touched = true;
         m_press.reset();
         m_selectWhenKnown = m_focusWhenKnown = false;
         ask(Asked::Press);
@@ -440,7 +470,7 @@ void Interface::mouse(float seconds)
         m_selectWhenKnown = false;
         if (m_focusWhenKnown)
             if (const std::optional<SelectionInfo> info = m_session.selection())
-                m_navigator.focus(info->center, std::max(info->radius * 10.0f, 3.0f));
+                m_navigator.focus(*info);
         m_focusWhenKnown = false;
     }
 
@@ -456,7 +486,11 @@ void Interface::mouse(float seconds)
         else if (turning) m_navigator.orbit(dx * 4.0f, -dy * 4.0f);
     }
 
-    if (hovered && io.MouseWheel != 0.0f) m_wheel += io.MouseWheel;
+    if (hovered && io.MouseWheel != 0.0f)
+    {
+        m_touched = true;
+        m_wheel += io.MouseWheel;
+    }
     if (m_wheel != 0.0f)
     {
         // One question for each burst of the wheel while the pointer stays still.
@@ -486,6 +520,7 @@ void Interface::mouse(float seconds)
             return static_cast<float>(ImGui::IsKeyDown(plus)) - static_cast<float>(ImGui::IsKeyDown(minus));
         };
         glm::vec3 direction(axis(ImGuiKey_D, ImGuiKey_A), axis(ImGuiKey_E, ImGuiKey_Q), axis(ImGuiKey_W, ImGuiKey_S));
+        if (direction != glm::vec3(0.0f)) m_touched = true;
         m_navigator.fly(direction * (io.KeyShift ? 4.0f : 1.0f), seconds);
     }
 }
@@ -569,6 +604,21 @@ void Interface::openFile(const std::string& path)
     m_control.push(openCommands(path));
 }
 
+std::vector<std::string> Interface::sceneNames()
+{
+    refreshFiles();
+    std::vector<std::string> names = m_files;
+    names.insert(names.end(), m_configs.begin(), m_configs.end());
+    return names;
+}
+
+void Interface::openScene(size_t index)
+{
+    if (index < m_files.size()) openFile(m_files[index]);
+    else if (index - m_files.size() < m_configs.size())
+        m_control.push({Command::Action::LoadFile, "assets/config/" + m_configs[index - m_files.size()]});
+}
+
 // The answers of the system dialogs come from another thread: they only leave orders.
 
 void Interface::askForFile()
@@ -600,6 +650,49 @@ void Interface::askForSettings(bool save)
         static_cast<Interface*>(self)->m_control.push({Command::Action::SaveFile, path});
     };
     SDL_ShowSaveFileDialog(chosen, this, m_window, filters, 2, nullptr);
+}
+
+void Interface::phoneWindow()
+{
+    using State = Phone::State;
+    const float unit = ImGui::GetFontSize();
+    ImGui::SetNextWindowSize(ImVec2(unit * 24.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("Teléfono###phone", &m_showPhone, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoDocking))
+    {
+        const State state = m_phone.state();
+        if (state == State::On)
+        {
+            const PhoneServer::Status status = m_phone.status();
+            if (status.connected)
+            {
+                ImGui::TextWrapped("Conectado: %s", status.device.c_str());
+                muted(m_phone.hasControl() ? "El teléfono tiene el control. Usar el mouse sobre la imagen lo recupera."
+                                           : "El control está en este PC. El teléfono puede pedirlo.");
+                if (ImGui::Button("Desconectar y olvidar")) m_phone.forget();
+                tooltip("Cierra la conexión. Para volver, el teléfono tendrá que leer un código nuevo.");
+            }
+            else
+            {
+                ImGui::TextWrapped("Lee este código con la cámara del teléfono, que debe tener Tailscale encendido.");
+                qrCode(m_phone.link(), ImGui::GetContentRegionAvail().x);
+                ImGui::TextColored(kMuted, "Sirve una sola vez. Cambia en %.0f s.", m_phone.linkSeconds());
+                if (ImGui::Button("Copiar el enlace")) ImGui::SetClipboardText(m_phone.link().c_str());
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Desactivar")) m_phone.turnOff();
+            if (status.rejected > 0) ImGui::TextColored(kWarning, "Conexiones rechazadas: %d", status.rejected);
+        }
+        else
+        {
+            muted("Muestra la imagen en el teléfono y permite moverla y cambiar opciones. Solo pueden entrar los equipos de tu red de Tailscale.");
+            if (!m_phone.problem().empty()) ImGui::TextColored(kWarning, "%s", m_phone.problem().c_str());
+            ImGui::BeginDisabled(state != State::Off);
+            if (ImGui::Button(state == State::Off ? "Activar" : state == State::Starting ? "Activando…" : "Desactivando…")) m_phone.turnOn();
+            ImGui::EndDisabled();
+        }
+    }
+    ImGui::End();
 }
 
 void Interface::saveView()
@@ -849,7 +942,7 @@ void Interface::propertiesPanel()
             {
                 for (const std::string& line : info->lines) ImGui::TextWrapped("%s", line.c_str());
                 if (ImGui::Button("Acercar"))
-                    m_navigator.focus(info->center, std::max(info->radius * 10.0f, 3.0f));
+                    m_navigator.focus(*info);
                 ImGui::SameLine();
                 if (ImGui::Button("Soltar")) m_session.selected = render::NO_ENTITY;
             }

@@ -608,6 +608,20 @@ int selfTest(App& app, const char* folder, int argc, char** argv)
     waitForPanelSize(app);
     checks.picture("window_no_panels");
 
+    // The code for the phone, without publishing anything out of this computer.
+    Phone& phone = app.phone();
+    phone.settings.onlyHere = true;
+    phone.settings.port = 18769;
+    phone.turnOn();
+    checks.frames(60);
+    app.panels().showPhone(true);
+    checks.frames(5);
+    checks.row("phone_on", "-", "-", phone.problem(), phone.state() == Phone::State::On);
+    checks.picture("window_phone");
+    phone.turnOff();
+    checks.frames(60);
+    checks.row("phone_off", "-", "-", "", phone.state() == Phone::State::Off);
+
     std::cout << (checks.failed() ? "SELF TEST FAILED: " + std::to_string(checks.failed()) : std::string("SELF TEST OK"))
               << std::endl;
     return checks.failed() ? 1 : 0;

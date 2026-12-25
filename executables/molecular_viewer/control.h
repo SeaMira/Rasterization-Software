@@ -19,6 +19,8 @@ struct Option : render::Param
 {
     std::string group;                  ///< Where the panels show it.
     std::vector<std::string> versions;  ///< Versions that use it; empty: all of them.
+    /** The phone may change it. Not what is of the window, nor what can fill the memory or the disk. */
+    bool remote = true;
     /** What has to be done after setting it. */
     enum class Effect { None, Restart, Scene } effect = Effect::None;
 
@@ -39,7 +41,7 @@ struct Command
 
 /**
  * Everything that changes the viewer goes through here: the panels, the command line, the files
- * and later the phone make the same orders. They wait in a queue, and apply() does them at the
+ * and the phone make the same orders. They wait in a queue, and apply() does them at the
  * start of a frame, in the thread that owns OpenGL.
  *
  * Options are named "section.key". The sections of the scene configurations keep their names,

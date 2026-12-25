@@ -173,3 +173,10 @@ if(WIN32)
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
     target_link_libraries(ooc_preprocess_bench PRIVATE psapi)
 endif()
+
+# Messages of the phone in the molecular viewer.
+add_unit_test(test_phone_message
+    test_phone_message.cpp
+    ${CMAKE_SOURCE_DIR}/executables/molecular_viewer/phone/message.cpp
+    ${CMAKE_SOURCE_DIR}/executables/molecular_viewer/phone/tailscale_status.cpp
+)

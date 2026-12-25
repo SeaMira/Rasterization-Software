@@ -1,11 +1,13 @@
 #ifndef MOLECULAR_VIEWER_SESSION_H
 #define MOLECULAR_VIEWER_SESSION_H
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "molecule_loader/trajectory.h"
@@ -36,10 +38,14 @@ struct Wanted
     bool fitPanel = true;            ///< The image takes the size of its panel; if not, the fixed one.
     int fixedWidth = 0, fixedHeight = 0;
     int width = 0, height = 0;       ///< Of the panel.
+    int guestWidth = 0, guestHeight = 0;  ///< Of the phone while it has the control; then nothing else counts.
     bool vsync = true;
     render::FrameOptions options;
     render::PostEffects::Params effects;
 };
+
+/** Who asks what is under a pixel: each one gets its own answer. */
+enum class Asker { Mouse, Phone };
 
 /** What is under a pixel. */
 struct Pick
@@ -115,9 +121,12 @@ public:
     int width() const { return m_width; }
     int height() const { return m_height; }
 
-    /** Asks what is under a pixel; the answer is in takePick() after the next render(). */
-    void pick(glm::ivec2 pixel) { m_pickPixel = pixel; }
-    std::optional<Pick> takePick();
+    /**
+     * Asks what is under a pixel, or the nearest thing within @p reach pixels of it. The answer is in
+     * takePick() after the next render().
+     */
+    void pick(glm::ivec2 pixel, Asker who = Asker::Mouse, int reach = 0) { question(who).asked = {pixel, reach}; }
+    std::optional<Pick> takePick(Asker who = Asker::Mouse) { return std::exchange(question(who).answer, std::nullopt); }
     std::optional<SelectionInfo> selection() const;
 
     const std::vector<Version>& versions() const { return m_versions; }
@@ -154,7 +163,7 @@ private:
     void changeVersion();
     void resizeOutput(int width, int height);
     void applyPlaybackFrame(int frame);
-    void readPick(Camera& camera, const render::RenderTargets& targets);
+    Pick readPick(glm::ivec2 pixel, int reach, Camera& camera, const render::RenderTargets& targets);
     void fail(const std::string& what);
 
     std::vector<Version> m_versions;
@@ -183,8 +192,14 @@ private:
     std::unique_ptr<render::PostEffects> m_effects;
     glm::ivec2 m_effectsSize{0};
 
-    std::optional<glm::ivec2> m_pickPixel;
-    std::optional<Pick> m_pick;
+    struct Question
+    {
+        struct Place { glm::ivec2 pixel; int reach; };
+        std::optional<Place> asked;
+        std::optional<Pick> answer;
+    };
+    Question& question(Asker who) { return m_questions[static_cast<size_t>(who)]; }
+    std::array<Question, 2> m_questions;
     std::optional<int> m_nextFrame;
     float m_playbackTime = 0.0f;
     std::vector<glm::vec3> m_positions;  ///< Of the playback frame on screen; empty before the first.
